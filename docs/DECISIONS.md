@@ -108,3 +108,8 @@ Chronological decision log for the new Sailfish Assistant project. Status values
 - **Status:** Accepted (prototype detail)
 - **Decision:** The first `timers` and `notes` plugins are implemented as in-process Rust plugins implementing the same `Plugin` trait that a future WASM/native host adapter will use. Their generated metadata declares the target `wasm` runtime so contract/lint tooling is exercised now; the actual WASM loader/ABI and artifact packaging come in Stage 2. `tools/list` metadata is the same in both cases.
 - **Why:** Gets the text-only core, contract, policy, and reference capabilities testable on PC before investing in the WASM runtime integration.
+
+## D-022 — Local OpenAI-compatible HTTP adapter as first real LLM backend
+- **Status:** Accepted
+- **Decision:** Add an adapter for local OpenAI-compatible `/v1/chat/completions` servers with tool-calling support (e.g. llama.cpp server / local Ollama-compatible endpoint). It accepts only loopback plain HTTP endpoints (`127.0.0.1`, `localhost`, `[::1]`) to preserve the fully-local rule by construction. It sends the full transcript and tool schemas as function tools, maps the first returned tool call to `ModelAction::CallTool`, and passes malformed tool-argument JSON through as a string so the plugin rejects it with a structured error and the model can retry.
+- **Why:** Allows real local-model testing on PC without committing to an embedded runtime yet; the `Model` trait keeps the adapter replaceable.

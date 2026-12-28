@@ -4,6 +4,7 @@ members = [
     "crates/assistant-contract",
     "crates/assistant-core",
     "crates/assistant-plugins",
+    "crates/assistant-llm",
     "crates/mcp-lint",
     "crates/assistant-cli",
 ]
@@ -21,7 +22,9 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
 thiserror = "2"
+ureq = { version = "2.12", default-features = false, features = ["json"] }
 
 assistant-contract = { path = "crates/assistant-contract" }
 assistant-core = { path = "crates/assistant-core" }
 assistant-plugins = { path = "crates/assistant-plugins" }
+assistant-llm = { path = "crates/assistant-llm" }

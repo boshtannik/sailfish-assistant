@@ -9,6 +9,7 @@ description = "Text-first PC prototype CLI for Sailfish Assistant"
 anyhow.workspace = true
 assistant-contract.workspace = true
 assistant-core.workspace = true
+assistant-llm.workspace = true
 assistant-plugins.workspace = true
 clap.workspace = true
 serde_json.workspace = true

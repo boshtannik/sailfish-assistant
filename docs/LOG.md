@@ -48,3 +48,16 @@ Reviewed the docs as a new project member and adjusted:
 - Verified: `cargo test --workspace` (26 tests passing across contract/core/plugins/mcp-lint/CLI), `cargo clippy --workspace --all-targets -- -D warnings`, and end-to-end demo (`assistant-cli --demo`) plus `mcp-lint check/docs/badge` on exported metadata.
 - Built-in reference plugins run in-process for the prototype while declaring the target `wasm` runtime metadata; actual WASM packaging/runtime and real local LLM adapter are still TODO.
 - Added `.gitignore` (`/target/`, `/notes-data/`).
+
+## 2026-12-29 — Local OpenAI-compatible LLM adapter
+
+- Added `crates/assistant-llm`:
+  - `OpenAiLocalModel` implements `Model` against a local OpenAI-compatible `/v1/chat/completions` server with function/tool calling
+  - loopback-only validation (`http://127.0.0.1`, `localhost`, `[::1]`) — non-local endpoints rejected by construction
+  - transcript conversion: user/assistant messages, assistant tool_calls + `role: tool` results with matching ids, tool schemas passed as function definitions
+  - parses tool calls and plain replies; malformed tool-argument JSON is forwarded as a string so plugin validation returns `invalid_argument` and the model can retry
+  - configurable base URL, model, timeout, temperature, max tokens, system prompt
+- Added `--llm-model` / `--llm-url` flags to `assistant-cli`; dev model remains the default for interactive/demo use.
+- Added 4 local mock-server tests for request shape, tool-call parsing, tool-result transcript conversion, malformed arguments and loopback restriction.
+- Verified with an end-to-end mock local server through the CLI (tool call → timer → final reply).
+- `cargo test --workspace` now 30 tests passing; `cargo clippy --workspace --all-targets -- -D warnings` clean.

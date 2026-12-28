@@ -20,7 +20,7 @@
 
 ## Stage 1 — PC text prototype
 
-- [ ] Choose local LLM model/runtime for PC tests (non-thinking instruct with tool calling)
+- [ ] Choose local LLM model/runtime for PC tests (non-thinking instruct with tool calling; benchmark with local server)
 - [x] Set up Cargo workspace:
   - [x] core (conversation loop, tool registry, policy, confirmations)
   - [x] model adapter trait + deterministic scripted/dev model for tests
@@ -42,7 +42,9 @@
   - [x] destructive action blocked without host confirmation
   - [ ] prompt-injection content in tool output cannot bypass policy/confirmation (add explicit test; policy already external)
 - [x] End-to-end scripted demo on PC: timers + notes flow
-- [ ] Real local LLM adapter for PC (e.g. llama.cpp/Ollama-compatible process or embedded runtime) + adaptable prompt/tool-call format
+- [x] Local OpenAI-compatible HTTP adapter (`assistant-llm`) with loopback-only endpoint, tool-call parsing and transcript/tool-result mapping
+- [ ] Run/benchmark a real local model server (llama.cpp/Ollama-compatible) with `timers`/`notes` and tune system prompt/model choice
+- [ ] Consider streaming responses and/or embedded runtime later (not needed for first tests)
 - [ ] Persist transcript/session history and audit log to disk (currently in-memory only)
 - [ ] Wire `mcp-lint` validation into `PluginRegistry`/host install path (currently registry validates metadata internally; CLI needs install/load validation)
 

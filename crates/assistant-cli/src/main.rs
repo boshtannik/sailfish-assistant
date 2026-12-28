@@ -7,6 +7,7 @@ use assistant_core::{
     AutoConfirm, ConfirmationHandler, ConfirmationRequest, Core, Model, ModelAction, ModelContext,
     ModelError, PluginRegistry, TranscriptItem,
 };
+use assistant_llm::{OpenAiLocalConfig, OpenAiLocalModel};
 use assistant_plugins::{NotesPlugin, TimersPlugin};
 use clap::Parser;
 use serde_json::{json, Value};
@@ -20,6 +21,12 @@ struct Args {
     /// Run the scripted demo and exit
     #[arg(long)]
     demo: bool,
+    /// Model name for a local OpenAI-compatible server (e.g. llama.cpp server / Ollama)
+    #[arg(long)]
+    llm_model: Option<String>,
+    /// Local OpenAI-compatible base URL (loopback only; default http://127.0.0.1:8080/v1)
+    #[arg(long)]
+    llm_url: Option<String>,
 }
 
 fn main() -> Result<()> {
@@ -28,9 +35,9 @@ fn main() -> Result<()> {
     registry.register_with_all_permissions(Box::new(TimersPlugin::new()))?;
     registry.register_with_all_permissions(Box::new(NotesPlugin::open(&args.notes_dir)?))?;
     let mut core = Core::new(registry);
-    let mut model = DevModel;
 
     if args.demo {
+        let mut model = DevModel;
         let mut confirmation = AutoConfirm::new(true);
         for input in DEMO_INPUTS {
             println!("> {input}");
@@ -40,9 +47,26 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
-    println!("Sailfish Assistant prototype (dev text model)");
+    let mut model: Box<dyn Model> = if let Some(model_name) = args.llm_model.clone() {
+        let mut config = OpenAiLocalConfig::new(model_name);
+        if let Some(base_url) = args.llm_url.clone() {
+            config.base_url = base_url;
+        }
+        let llm = OpenAiLocalModel::new(config)?;
+        println!(
+            "Sailfish Assistant prototype (local LLM: {} at {})",
+            llm.config().model,
+            llm.config().base_url
+        );
+        Box::new(llm)
+    } else {
+        println!(
+            "Sailfish Assistant prototype (dev text model — pass --llm-model to use a local LLM)"
+        );
+        print_usage();
+        Box::new(DevModel)
+    };
     println!("Notes directory: {}", args.notes_dir.display());
-    print_usage();
     let mut confirmation = StdinConfirmation;
     loop {
         print!("> ");
@@ -64,7 +88,7 @@ fn main() -> Result<()> {
             }
             continue;
         }
-        match core.handle_user_message(&mut model, input, &mut confirmation) {
+        match core.handle_user_message(model.as_mut(), input, &mut confirmation) {
             Ok(reply) => println!("Assistant: {reply}\n"),
             Err(error) => println!("Error: {error}\n"),
         }
@@ -85,7 +109,7 @@ const DEMO_INPUTS: &[&str] = &[
 ];
 
 fn print_usage() {
-    println!("Dev model commands (replace with a real local LLM later):");
+    println!("Dev model commands (pass --llm-model for a local OpenAI-compatible LLM):");
     println!("  timer <seconds> <title>");
     println!("  timers");
     println!("  timer get <id>");

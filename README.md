@@ -2,7 +2,7 @@
 
 A fully local assistant for Sailfish OS: a local LLM core with a text-first interface, extensible through community MCP plugins that safely control the phone through host capabilities.
 
-**Status:** Stage 1 PC prototype skeleton implemented — text-only core, contract library, timers/notes reference plugins, `mcp-lint`, and a deterministic dev CLI. No real local LLM or WASM runtime yet.
+**Status:** Stage 1 PC prototype skeleton implemented — text-only core, contract library, timers/notes reference plugins, `mcp-lint`, a deterministic dev CLI, and a local OpenAI-compatible LLM adapter. WASM runtime/loader not yet implemented.
 
 This is a clean start. The earlier `glas` design is not carried forward as an architectural constraint.
 
@@ -58,6 +58,11 @@ cargo run -p assistant-cli -- --notes-dir /tmp/sa-notes
 # Or run the scripted demo end-to-end
 cargo run -p assistant-cli -- --notes-dir /tmp/sa-notes --demo
 
+# Use a local OpenAI-compatible model server (loopback HTTP only),
+# e.g. llama.cpp server or an Ollama-compatible /v1/chat/completions endpoint
+cargo run -p assistant-cli -- --notes-dir /tmp/sa-notes \
+  --llm-model local-model --llm-url http://127.0.0.1:8080/v1
+
 # Export generated package metadata for the built-in reference plugins
 cargo run -p assistant-plugins --bin export_metadata -- target/metadata
 
@@ -72,8 +77,9 @@ Current prototype layout:
 - `crates/assistant-contract` — contract types, strict JSON Schema helper, result/error envelopes, validation, generated help/docs
 - `crates/assistant-core` — model trait, transcript/audit, plugin registry, risk-based confirmation policy, bounded tool loop
 - `crates/assistant-plugins` — `timers` (in-memory PC backend) and `notes` (plain `.txt` files)
+- `crates/assistant-llm` — local OpenAI-compatible `/v1/chat/completions` adapter with tool-call support, loopback-only
 - `crates/mcp-lint` — strict contract checker, badge printer, docs generator
-- `crates/assistant-cli` — interactive text CLI + scripted demo using a deterministic dev model
+- `crates/assistant-cli` — interactive text CLI + scripted demo; deterministic dev model or `--llm-model` for a local server
 
 **Note:** The built-in `timers` and `notes` plugins currently run in-process and are described with `runtime = "wasm"` metadata as the target packaging model. The WASM loader/ABI and a real local LLM adapter are the next Stage 1/2 pieces.
 

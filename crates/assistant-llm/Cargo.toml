@@ -1,0 +1,15 @@
+[package]
+name = "assistant-llm"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Local OpenAI-compatible chat/tool-calling model adapter for Sailfish Assistant"
+
+[dependencies]
+assistant-core.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+ureq.workspace = true
+
+[dev-dependencies]
+assistant-contract.workspace = true
