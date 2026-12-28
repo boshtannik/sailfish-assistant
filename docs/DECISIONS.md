@@ -1,0 +1,105 @@
+# Decisions
+
+Chronological decision log for the new Sailfish Assistant project. Status values: `Accepted`, `Proposed`, `Superseded`.
+
+## D-001 — Fresh start
+- **Status:** Accepted
+- **Date:** 2026-12-29
+- **Decision:** Start a new project and design from scratch. The old `glas` architecture/decisions are not carried forward as constraints.
+- **Why:** Old project accumulated coupling between UI, model runtime, skills, and voice; a clean design is simpler and focused.
+
+## D-002 — Fully local assistant for Sailfish OS
+- **Status:** Accepted
+- **Decision:** The assistant runs fully locally by default: local LLM, local STT/TTS later, local plugins, no cloud dependency.
+- **Why:** Privacy, offline use, and independence from external services.
+
+## D-003 — Text-only core first
+- **Status:** Accepted
+- **Decision:** Build the core with a text interface first on PC; add voice only after the tool-call loop and plugin boundary are reliable.
+- **Why:** Deterministic testing, faster iteration, fewer moving parts in the first vertical slice.
+
+## D-004 — First MCP plugins: timers and notes
+- **Status:** Accepted
+- **Decision:** The first two capabilities are `timers` (create/list/get/cancel via Sailfish timed) and `notes` (plain `.txt` files: list/search/get/create/append; no delete in v1). System notifications are not part of the MVP.
+- **Why:** Both are local, low-risk, useful, and easy to demonstrate on PC and phone.
+
+## D-005 — WASM primary, native binaries fallback
+- **Status:** Accepted
+- **Decision:** Community MCP plugins are written in statically typed Rust and compiled to WebAssembly as the primary format: one artifact works on all host architectures, runs sandboxed, and accesses the OS only through host capabilities. Native per-architecture binaries are an optional fallback.
+- **Why:** Avoids the multi-architecture packaging problem; improves sandboxing and permission enforcement.
+- **Consequence:** WASM plugins cannot call arbitrary OS/shell/network APIs; missing capabilities must be added to the host intentionally.
+
+## D-006 — Manifest declares runtime and architecture support
+- **Status:** Accepted
+- **Decision:** Every plugin package has a manifest declaring contract version, runtime (`wasm`/`native`), entry point or per-arch binaries, supported architectures, and permissions. The host checks compatibility before install/load and gives a clear error.
+- **Why:** Users must know whether a plugin works on their device; native fallback must not fail cryptically.
+
+## D-007 — Strict contract core, extensible edges
+- **Status:** Accepted
+- **Decision:** Shared MCP contract is strict (manifest, naming, shared arguments, error/result envelopes, permissions, annotations, versioning). Domain-specific resources/fields and additive growth are allowed within the contract.
+- **Why:** The model must see a consistent tool vocabulary across community MCPs, while the ecosystem must still be able to grow.
+
+## D-008 — Tool naming and vocabulary
+- **Status:** Accepted (v0.1)
+- **Decision:** Tool names are `<resource>_<verb>` where `<resource>` is the plugin manifest id. Standard verbs v0.1: `help`, `list`, `get`, `search`, `create`, `update`, `append`, `delete`, `cancel`, `send`. New verbs require a contract revision.
+- **Why:** Predictable names/tool calls for local models and simpler validation.
+
+## D-009 — MCP validates calls; host enforces policy
+- **Status:** Accepted
+- **Decision:** The MCP plugin validates argument shapes, semantics, and preconditions before any side effect, returning structured errors. The host/core enforces permissions, confirmations, and limits; the LLM is never trusted to validate or authorize.
+- **Why:** Small local models produce malformed or guessing calls; errors must be deterministic and recoverable.
+
+## D-010 — Confirmations are risk-based, not blanket
+- **Status:** Accepted
+- **Decision:** Not every MCP or tool requires a confirmation. Read-only calls need none; routine writes are allowed under a granted capability without a per-call prompt by default; destructive/external/irreversible actions require confirmation; persistent permission grants, revocations, and plugin installation are host-UI-only. Voice may confirm low/medium-risk actions if policy requires, but never grants permissions or approves destructive actions.
+- **Why:** Avoid confirmation fatigue while keeping meaningful safety gates.
+
+## D-011 — `mcp-lint` as contract compiler
+- **Status:** Accepted
+- **Decision:** Build `mcp-lint` as a strict validator/generator, analogous to the `.qui` compiler: naming/schema/manifest/permission/annotation checks, hard errors vs style warnings, and generation of typed glue and documentation.
+- **Why:** Community plugins need a single enforceable contract and good diagnostics.
+
+## D-012 — Documentation generated from Rust source
+- **Status:** Accepted
+- **Decision:** Tool docs are generated from Rust doc comments, derived JSON Schemas, examples, and error definitions. Each plugin exposes a standard `<resource>_help` tool (read-only, generated payload) for detailed on-demand usage docs; `mcp-lint docs` emits Markdown for developers.
+- **Why:** Avoids docs drifting from code; keeps `tools/list` descriptions concise while giving the LLM an on-demand help path (`email_help`, etc.).
+
+## D-013 — Permission grant UX
+- **Status:** Accepted
+- **Decision:** Installing a plugin and granting/revoking its capabilities happens through a trusted host permission sheet, only while the device is unlocked. Plugins declare permissions from a known host capability list; the LLM cannot change permissions.
+- **Why:** Voice and model output are not authentication and can be spoofed or prompt-injected.
+
+## D-014 — PC-first prototype
+- **Status:** Accepted
+- **Decision:** Prototype the core and plugins on PC with Rust; keep host capabilities abstract so phone-specific backends (timed, Sailfish filesystem paths) plug in later.
+- **Why:** Faster iteration and testability; Rust/WASM runs the same on PC and Sailfish.
+
+## D-015 — WASM runtime candidate
+- **Status:** Proposed
+- **Decision:** Evaluate `wasmi` as the embedded WASM runtime for its small footprint, pure-Rust portability, and suitability for low-frequency tool calls; compare with `wasmtime` if needed.
+- **Why:** Runtime must build and run on Sailfish aarch64 (and ideally armv7hl) without heavy dependencies.
+
+## D-016 — Architecture inspirations
+- **Status:** Accepted (reference)
+- **Decision:** Use Home Assistant Assist (pipeline, tool registry, explicit exposure, MCP), Rhasspy/Wyoming (replaceable local voice services), and OpenVoiceOS/Mycroft (community plugin lifecycle lessons) as references. Do not copy their full complexity.
+- **Why:** Proven concepts without inheriting a large platform.
+
+## D-017 — Incremental contract versioning with multi-version host support
+- **Status:** Accepted
+- **Decision:** Version the MCP contract incrementally (`0.1`, `0.2`, `0.3`, …). A plugin declares one exact contract version in its manifest. The host keeps validators/adapters for all active contract versions and supports them concurrently, so old plugins continue working while new plugins target newer versions. Frozen specs are snapshotted under `docs/contracts/<version>.md`. Removing a version requires explicit deprecation, an announced support window, and a migration path.
+- **Why:** Community plugins must not break every time the contract grows; new features and old packages need to coexist.
+
+## D-018 — MCP role and transport boundary
+- **Status:** Accepted
+- **Decision:** The assistant core is the MCP host. Tool discovery/calls follow MCP tool concepts (`tools/list`, `tools/call`, JSON Schema, annotations, structured content). WASM plugins implement that interface through the Rust SDK/host ABI rather than necessarily running as separate JSON-RPC stdio servers; native fallback plugins may use standard stdio MCP transport. The core sees one uniform plugin interface regardless of runtime.
+- **Why:** Keeps MCP compatibility and a single tool model without pretending an in-process WASM module is a network server.
+
+## D-019 — Defense in depth and untrusted inputs
+- **Status:** Accepted
+- **Decision:** Treat LLM output, tool results (notes/email/calendar text), and community plugins as untrusted. The host capability layer re-validates arguments and boundaries independently of plugin validation. Tool output cannot grant permissions or bypass confirmation. Native fallback plugins are marked as having weaker isolation than WASM plugins.
+- **Why:** MCP validation protects tool ergonomics; only host-side policy/sandboxing protects the user.
+
+## D-020 — `mcp-lint` conformance badge on plugin install
+- **Status:** Accepted
+- **Decision:** Before enabling a downloaded/plugged-in MCP package, the host runs the `mcp-lint` contract checks locally and shows a conformance badge derived from that package (e.g. `mcp-lint ✓ · contract 0.1 · WASM (all architectures)`), separate from device-architecture compatibility and security warnings. Failed packages show diagnostics and are disabled/refused. The badge is computed from package contents/hash, never self-asserted, and certifies contract conformance only — not a security audit or trustworthiness.
+- **Why:** Users can see whether a community plugin is well-formed and compatible for a given contract version before granting anything; keeping it clearly separate from permission/risk prompts avoids “lint passed = safe” confusion.
