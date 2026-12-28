@@ -1,0 +1,17 @@
+[package]
+name = "assistant-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Text-first PC prototype CLI for Sailfish Assistant"
+
+[dependencies]
+anyhow.workspace = true
+assistant-contract.workspace = true
+assistant-core.workspace = true
+assistant-plugins.workspace = true
+clap.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

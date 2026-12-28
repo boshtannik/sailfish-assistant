@@ -103,3 +103,8 @@ Chronological decision log for the new Sailfish Assistant project. Status values
 - **Status:** Accepted
 - **Decision:** Before enabling a downloaded/plugged-in MCP package, the host runs the `mcp-lint` contract checks locally and shows a conformance badge derived from that package (e.g. `mcp-lint ✓ · contract 0.1 · WASM (all architectures)`), separate from device-architecture compatibility and security warnings. Failed packages show diagnostics and are disabled/refused. The badge is computed from package contents/hash, never self-asserted, and certifies contract conformance only — not a security audit or trustworthiness.
 - **Why:** Users can see whether a community plugin is well-formed and compatible for a given contract version before granting anything; keeping it clearly separate from permission/risk prompts avoids “lint passed = safe” confusion.
+
+## D-021 — Reference plugins run in-process during Stage 1
+- **Status:** Accepted (prototype detail)
+- **Decision:** The first `timers` and `notes` plugins are implemented as in-process Rust plugins implementing the same `Plugin` trait that a future WASM/native host adapter will use. Their generated metadata declares the target `wasm` runtime so contract/lint tooling is exercised now; the actual WASM loader/ABI and artifact packaging come in Stage 2. `tools/list` metadata is the same in both cases.
+- **Why:** Gets the text-only core, contract, policy, and reference capabilities testable on PC before investing in the WASM runtime integration.

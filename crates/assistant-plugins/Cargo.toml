@@ -1,0 +1,15 @@
+[package]
+name = "assistant-plugins"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "First-party reference MCP plugins: timers and plain-text notes"
+
+[dependencies]
+assistant-contract.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

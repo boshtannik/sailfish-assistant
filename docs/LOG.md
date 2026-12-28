@@ -35,3 +35,16 @@ Reviewed the docs as a new project member and adjusted:
 - Promoted D-008 (tool naming/vocabulary) to Accepted for v0.1.
 - Added D-018 (MCP transport boundary) and D-019 (defense in depth).
 - Added D-020 and documented the install-time `mcp-lint` conformance badge: host validates downloaded/plugged-in packages locally and displays a package-derived badge (contract conformance only, not a security audit), separate from architecture compatibility and permission/risk UI.
+
+## 2026-12-29 — Stage 1 Rust workspace and PC text prototype started
+
+- Initialized Cargo workspace at the repo root with five crates:
+  - `assistant-contract` — manifest/tool/result/error contract types, `schemars`-derived strict schemas, package validation, generated help/Markdown docs
+  - `assistant-core` — `Model` trait + `ScriptedModel`, transcript + audit log, plugin registry, risk-based confirmation policy (no prompt for writes, confirmation for dangerous/destructive), bounded tool loop
+  - `assistant-plugins` — `timers` (in-memory PC backend) and `notes` (plain `.txt` files; list/search/get/create/append; path confinement; atomic writes; no delete)
+  - `mcp-lint` — `check`, `docs`, `badge` commands, `--contract`, `--format json`; validates generated metadata and checks strict schemas/names/annotations/permissions/help tool
+  - `assistant-cli` — interactive text CLI + scripted demo using a deterministic dev model (no real LLM yet)
+- Added `export_metadata` binary in `assistant-plugins` to emit generated package metadata JSON for `mcp-lint`.
+- Verified: `cargo test --workspace` (26 tests passing across contract/core/plugins/mcp-lint/CLI), `cargo clippy --workspace --all-targets -- -D warnings`, and end-to-end demo (`assistant-cli --demo`) plus `mcp-lint check/docs/badge` on exported metadata.
+- Built-in reference plugins run in-process for the prototype while declaring the target `wasm` runtime metadata; actual WASM packaging/runtime and real local LLM adapter are still TODO.
+- Added `.gitignore` (`/target/`, `/notes-data/`).

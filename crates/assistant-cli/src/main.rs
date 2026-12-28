@@ -1,0 +1,233 @@
+use std::io::{self, Write};
+use std::path::PathBuf;
+
+use anyhow::Result;
+use assistant_contract::ToolResult;
+use assistant_core::{
+    AutoConfirm, ConfirmationHandler, ConfirmationRequest, Core, Model, ModelAction, ModelContext,
+    ModelError, PluginRegistry, TranscriptItem,
+};
+use assistant_plugins::{NotesPlugin, TimersPlugin};
+use clap::Parser;
+use serde_json::{json, Value};
+
+#[derive(Parser, Debug)]
+#[command(about = "Text-first PC prototype for Sailfish Assistant")]
+struct Args {
+    /// Directory for plain-text notes (created if missing)
+    #[arg(long, default_value = "notes-data")]
+    notes_dir: PathBuf,
+    /// Run the scripted demo and exit
+    #[arg(long)]
+    demo: bool,
+}
+
+fn main() -> Result<()> {
+    let args = Args::parse();
+    let mut registry = PluginRegistry::new();
+    registry.register_with_all_permissions(Box::new(TimersPlugin::new()))?;
+    registry.register_with_all_permissions(Box::new(NotesPlugin::open(&args.notes_dir)?))?;
+    let mut core = Core::new(registry);
+    let mut model = DevModel;
+
+    if args.demo {
+        let mut confirmation = AutoConfirm::new(true);
+        for input in DEMO_INPUTS {
+            println!("> {input}");
+            let reply = core.handle_user_message(&mut model, input, &mut confirmation)?;
+            println!("Assistant: {reply}\n");
+        }
+        return Ok(());
+    }
+
+    println!("Sailfish Assistant prototype (dev text model)");
+    println!("Notes directory: {}", args.notes_dir.display());
+    print_usage();
+    let mut confirmation = StdinConfirmation;
+    loop {
+        print!("> ");
+        io::stdout().flush()?;
+        let mut line = String::new();
+        if io::stdin().read_line(&mut line)? == 0 {
+            break;
+        }
+        let input = line.trim();
+        if input.is_empty() {
+            continue;
+        }
+        if input.eq_ignore_ascii_case("exit") || input.eq_ignore_ascii_case("quit") {
+            break;
+        }
+        if input.eq_ignore_ascii_case("audit") {
+            for event in core.audit() {
+                println!("{event:?}");
+            }
+            continue;
+        }
+        match core.handle_user_message(&mut model, input, &mut confirmation) {
+            Ok(reply) => println!("Assistant: {reply}\n"),
+            Err(error) => println!("Error: {error}\n"),
+        }
+    }
+    Ok(())
+}
+
+const DEMO_INPUTS: &[&str] = &[
+    "help timers",
+    "timer 300 Tea break",
+    "timers",
+    "timer get t1",
+    "note new Shopping | milk and bread",
+    "note append Shopping | eggs",
+    "notes search milk",
+    "note get Shopping",
+    "timer cancel t1",
+];
+
+fn print_usage() {
+    println!("Dev model commands (replace with a real local LLM later):");
+    println!("  timer <seconds> <title>");
+    println!("  timers");
+    println!("  timer get <id>");
+    println!("  timer cancel <id>");
+    println!("  note new <title> | <body>");
+    println!("  note append <id> | <text>");
+    println!("  note get <id>");
+    println!("  notes");
+    println!("  notes search <query>");
+    println!("  help timers | help notes");
+    println!("  audit | exit");
+    println!();
+}
+
+struct StdinConfirmation;
+
+impl ConfirmationHandler for StdinConfirmation {
+    fn confirm(&mut self, request: &ConfirmationRequest) -> bool {
+        println!(
+            "\nConfirmation required: {} ({})\n  {}",
+            request.tool_name,
+            request.risk.as_str(),
+            request.description
+        );
+        println!("  arguments: {}", request.arguments);
+        print!("Approve? [y/N]: ");
+        let _ = io::stdout().flush();
+        let mut answer = String::new();
+        if io::stdin().read_line(&mut answer).is_err() {
+            return false;
+        }
+        matches!(answer.trim().to_lowercase().as_str(), "y" | "yes")
+    }
+}
+
+/// Deterministic stand-in model for playing with the core before a real local LLM is wired in.
+struct DevModel;
+
+impl Model for DevModel {
+    fn next_action(&mut self, context: &ModelContext<'_>) -> Result<ModelAction, ModelError> {
+        match context.transcript.last() {
+            Some(TranscriptItem::ToolResult { name, result }) => {
+                Ok(ModelAction::Reply(format_tool_result(name, result)))
+            }
+            Some(TranscriptItem::User(text)) => Ok(parse_user_intent(text)),
+            _ => Ok(ModelAction::Reply(
+                "Dev model expected a user message or tool result.".to_string(),
+            )),
+        }
+    }
+}
+
+fn parse_user_intent(text: &str) -> ModelAction {
+    let trimmed = text.trim();
+    let lower = trimmed.to_lowercase();
+
+    if lower == "help timers" {
+        return call("timers_help", json!({}));
+    }
+    if lower == "help notes" {
+        return call("notes_help", json!({}));
+    }
+    if lower == "timers" || lower == "list timers" {
+        return call("timers_list", json!({}));
+    }
+    if let Some(rest) = trimmed.strip_prefix("timer cancel ") {
+        return call("timers_cancel", json!({ "id": rest.trim() }));
+    }
+    if let Some(rest) = trimmed.strip_prefix("cancel timer ") {
+        return call("timers_cancel", json!({ "id": rest.trim() }));
+    }
+    if let Some(rest) = trimmed.strip_prefix("timer get ") {
+        return call("timers_get", json!({ "id": rest.trim() }));
+    }
+    if let Some(rest) = trimmed.strip_prefix("timer ") {
+        let mut parts = rest.splitn(2, char::is_whitespace);
+        let seconds = parts.next().and_then(|s| s.parse::<u64>().ok());
+        let title = parts.next().unwrap_or("").trim();
+        if let Some(seconds) = seconds {
+            if !title.is_empty() {
+                return call(
+                    "timers_create",
+                    json!({ "title": title, "duration_seconds": seconds }),
+                );
+            }
+        }
+        return reply("Usage: timer <seconds> <title>");
+    }
+    if lower == "notes" || lower == "list notes" {
+        return call("notes_list", json!({}));
+    }
+    if let Some(rest) = trimmed.strip_prefix("notes search ") {
+        return call("notes_search", json!({ "query": rest.trim() }));
+    }
+    if let Some(rest) = trimmed.strip_prefix("note new ") {
+        return split_note_parts(rest)
+            .map(|(title, body)| call("notes_create", json!({ "title": title, "body": body })))
+            .unwrap_or_else(|| reply("Usage: note new <title> | <body>"));
+    }
+    if let Some(rest) = trimmed.strip_prefix("note append ") {
+        return split_note_parts(rest)
+            .map(|(id, body)| call("notes_append", json!({ "id": id, "body": body })))
+            .unwrap_or_else(|| reply("Usage: note append <id> | <text>"));
+    }
+    if let Some(rest) = trimmed.strip_prefix("note get ") {
+        return call("notes_get", json!({ "id": rest.trim() }));
+    }
+    reply(
+        "I don't understand that dev command. Type `help timers`, `help notes`, or `exit` to quit.",
+    )
+}
+
+fn split_note_parts(rest: &str) -> Option<(&str, &str)> {
+    let (first, second) = rest.split_once('|')?;
+    let title = first.trim();
+    if title.is_empty() {
+        return None;
+    }
+    Some((title, second.trim()))
+}
+
+fn call(name: &str, arguments: Value) -> ModelAction {
+    ModelAction::CallTool {
+        name: name.to_string(),
+        arguments,
+    }
+}
+
+fn reply(text: &str) -> ModelAction {
+    ModelAction::Reply(text.to_string())
+}
+
+fn format_tool_result(name: &str, result: &ToolResult) -> String {
+    if !result.ok {
+        return match &result.error {
+            Some(error) => format!("{} failed: {} ({})", name, error.message, error.code),
+            None => format!("{name} failed without an error message."),
+        };
+    }
+    let data = result.data.as_ref().cloned().unwrap_or(Value::Null);
+    if let Some(markdown) = data.get("markdown").and_then(Value::as_str) {
+        return markdown.to_string();
+    }
+    format!("Done: {}", serde_json::to_string(&data).unwrap_or_default())
+}

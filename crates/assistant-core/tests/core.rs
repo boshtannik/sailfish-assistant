@@ -1,0 +1,338 @@
+use std::sync::{Arc, Mutex};
+
+use assistant_contract::{
+    strict_schema, tool_metadata, ErrorCode, Manifest, PackageMetadata, Plugin, RiskClass, Runtime,
+    ToolError, ToolMetadata, ToolResult,
+};
+use assistant_core::{
+    AutoConfirm, ConfirmationHandler, ConfirmationRequest, Core, CoreError, Model, ModelAction,
+    ModelContext, ModelError, PluginRegistry, ScriptedModel, TranscriptItem,
+};
+use assistant_plugins::TimersPlugin;
+use schemars::JsonSchema;
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct EmptyArgs {}
+
+struct TestPlugin {
+    calls: Arc<Mutex<Vec<String>>>,
+}
+
+impl TestPlugin {
+    fn new(calls: Arc<Mutex<Vec<String>>>) -> Self {
+        Self { calls }
+    }
+
+    fn metadata() -> PackageMetadata {
+        let mut manifest = Manifest::new(
+            "demo",
+            "Demo",
+            Runtime::Wasm,
+            ["wasm32"],
+            ["notes.read", "notes.write"],
+        );
+        manifest.entry = Some("demo.wasm".to_string());
+        let tools: Vec<ToolMetadata> = vec![
+            tool_metadata(
+                "demo_help",
+                "Help",
+                strict_schema::<EmptyArgs>(),
+                RiskClass::Read,
+                &[],
+                true,
+                false,
+                true,
+                false,
+            ),
+            tool_metadata(
+                "demo_get",
+                "Read",
+                strict_schema::<EmptyArgs>(),
+                RiskClass::Read,
+                &["notes.read"],
+                true,
+                false,
+                true,
+                false,
+            ),
+            tool_metadata(
+                "demo_create",
+                "Write",
+                strict_schema::<EmptyArgs>(),
+                RiskClass::Write,
+                &["notes.write"],
+                false,
+                false,
+                false,
+                false,
+            ),
+            tool_metadata(
+                "demo_delete",
+                "Delete something",
+                strict_schema::<EmptyArgs>(),
+                RiskClass::Dangerous,
+                &["notes.write"],
+                false,
+                true,
+                false,
+                false,
+            ),
+        ];
+        PackageMetadata::new(manifest, tools)
+    }
+}
+
+impl Plugin for TestPlugin {
+    fn metadata(&self) -> PackageMetadata {
+        Self::metadata()
+    }
+
+    fn call(&mut self, tool: &str, arguments: Value) -> ToolResult {
+        self.calls.lock().unwrap().push(tool.to_string());
+        match tool {
+            "demo_help" | "demo_get" | "demo_create" | "demo_delete" => {
+                ToolResult::success(json!({"tool": tool, "arguments": arguments}))
+            }
+            _ => ToolResult::failure(ToolError::new(ErrorCode::NotFound, "unknown tool")),
+        }
+    }
+}
+
+fn registry_with_test_plugin(calls: Arc<Mutex<Vec<String>>>) -> PluginRegistry {
+    let mut registry = PluginRegistry::new();
+    registry
+        .register_with_all_permissions(Box::new(TestPlugin::new(calls)))
+        .unwrap();
+    registry
+}
+
+fn tool_errors(core: &Core) -> Vec<assistant_contract::ToolError> {
+    core.transcript()
+        .iter()
+        .filter_map(|item| match item {
+            TranscriptItem::ToolResult { result, .. } => result.error.clone(),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn write_tool_executes_without_confirmation() {
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let registry = registry_with_test_plugin(calls.clone());
+    let mut core = Core::new(registry);
+    let mut model = ScriptedModel::new([
+        ModelAction::CallTool {
+            name: "demo_create".into(),
+            arguments: json!({}),
+        },
+        ModelAction::Reply("done".into()),
+    ]);
+    let mut confirm = AutoConfirm::new(false);
+
+    let reply = core
+        .handle_user_message(&mut model, "write", &mut confirm)
+        .unwrap();
+    assert_eq!(reply, "done");
+    assert!(confirm.requests.is_empty());
+    assert_eq!(*calls.lock().unwrap(), vec!["demo_create"]);
+}
+
+#[test]
+fn dangerous_tool_requires_confirmation_and_denial_blocks_execution() {
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let registry = registry_with_test_plugin(calls.clone());
+    let mut core = Core::new(registry);
+    let mut model = ScriptedModel::new([
+        ModelAction::CallTool {
+            name: "demo_delete".into(),
+            arguments: json!({}),
+        },
+        ModelAction::Reply("cancelled".into()),
+    ]);
+    let mut confirm = AutoConfirm::new(false);
+
+    let reply = core
+        .handle_user_message(&mut model, "delete", &mut confirm)
+        .unwrap();
+    assert_eq!(reply, "cancelled");
+    assert_eq!(confirm.requests.len(), 1);
+    assert_eq!(confirm.requests[0].tool_name, "demo_delete");
+    assert!(calls.lock().unwrap().is_empty());
+    let errors = tool_errors(&core);
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].code, ErrorCode::PermissionDenied);
+    assert!(errors[0].message.contains("declined"));
+}
+
+#[test]
+fn dangerous_tool_executes_when_confirmed() {
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let registry = registry_with_test_plugin(calls.clone());
+    let mut core = Core::new(registry);
+    let mut model = ScriptedModel::new([
+        ModelAction::CallTool {
+            name: "demo_delete".into(),
+            arguments: json!({}),
+        },
+        ModelAction::Reply("deleted".into()),
+    ]);
+    let mut confirm = AutoConfirm::new(true);
+
+    let reply = core
+        .handle_user_message(&mut model, "delete", &mut confirm)
+        .unwrap();
+    assert_eq!(reply, "deleted");
+    assert_eq!(confirm.requests.len(), 1);
+    assert_eq!(*calls.lock().unwrap(), vec!["demo_delete"]);
+}
+
+#[test]
+fn missing_permission_blocks_before_confirmation() {
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let mut registry = PluginRegistry::new();
+    registry
+        .register(
+            Box::new(TestPlugin::new(calls.clone())),
+            Vec::<String>::new(),
+        )
+        .unwrap();
+    let mut core = Core::new(registry);
+    let mut model = ScriptedModel::new([
+        ModelAction::CallTool {
+            name: "demo_get".into(),
+            arguments: json!({}),
+        },
+        ModelAction::Reply("no access".into()),
+    ]);
+    let mut confirm = AutoConfirm::new(true);
+
+    let _ = core
+        .handle_user_message(&mut model, "read", &mut confirm)
+        .unwrap();
+    assert!(calls.lock().unwrap().is_empty());
+    assert!(confirm.requests.is_empty());
+    let errors = tool_errors(&core);
+    assert_eq!(errors[0].code, ErrorCode::PermissionDenied);
+    assert!(errors[0].message.contains("missing capability permission"));
+}
+
+#[test]
+fn unknown_tool_returns_not_found() {
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let registry = registry_with_test_plugin(calls);
+    let mut core = Core::new(registry);
+    let mut model = ScriptedModel::new([
+        ModelAction::CallTool {
+            name: "missing_tool".into(),
+            arguments: json!({}),
+        },
+        ModelAction::Reply("failed".into()),
+    ]);
+    let mut confirm = AutoConfirm::new(true);
+
+    let _ = core
+        .handle_user_message(&mut model, "do unknown", &mut confirm)
+        .unwrap();
+    let errors = tool_errors(&core);
+    assert_eq!(errors[0].code, ErrorCode::NotFound);
+}
+
+#[test]
+fn invalid_arguments_return_structured_error_and_model_can_retry() {
+    let mut registry = PluginRegistry::new();
+    registry
+        .register_with_all_permissions(Box::new(TimersPlugin::new()))
+        .unwrap();
+    let mut core = Core::new(registry);
+    let mut model = ScriptedModel::new([
+        ModelAction::CallTool {
+            name: "timers_create".into(),
+            arguments: json!({"title": "bad", "duration_seconds": 0}),
+        },
+        ModelAction::CallTool {
+            name: "timers_create".into(),
+            arguments: json!({"title": "good", "duration_seconds": 60}),
+        },
+        ModelAction::Reply("timer set".into()),
+    ]);
+    let mut confirm = AutoConfirm::new(true);
+
+    let reply = core
+        .handle_user_message(&mut model, "set a timer", &mut confirm)
+        .unwrap();
+    assert_eq!(reply, "timer set");
+    let errors = tool_errors(&core);
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].code, ErrorCode::InvalidArgument);
+    assert!(confirm.requests.is_empty());
+
+    let tool_results = core
+        .transcript()
+        .iter()
+        .filter_map(|item| match item {
+            TranscriptItem::ToolResult { result, .. } => Some(result),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(tool_results.len(), 2);
+    assert!(!tool_results[0].ok);
+    assert!(tool_results[1].ok);
+}
+
+#[test]
+fn step_limit_stops_a_looping_model() {
+    struct AlwaysCall;
+    impl Model for AlwaysCall {
+        fn next_action(&mut self, _context: &ModelContext<'_>) -> Result<ModelAction, ModelError> {
+            Ok(ModelAction::CallTool {
+                name: "demo_get".into(),
+                arguments: json!({}),
+            })
+        }
+    }
+
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let registry = registry_with_test_plugin(calls);
+    let mut core = Core::new(registry).with_max_steps(2);
+    let mut confirm = AutoConfirm::new(true);
+    let error = core
+        .handle_user_message(&mut AlwaysCall, "loop", &mut confirm)
+        .unwrap_err();
+    assert!(matches!(error, CoreError::StepLimit(2)));
+}
+
+#[test]
+fn transcript_and_audit_record_the_flow() {
+    struct CountConfirmation(usize);
+    impl ConfirmationHandler for CountConfirmation {
+        fn confirm(&mut self, _request: &ConfirmationRequest) -> bool {
+            self.0 += 1;
+            true
+        }
+    }
+
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let registry = registry_with_test_plugin(calls);
+    let mut core = Core::new(registry);
+    let mut model = ScriptedModel::new([
+        ModelAction::CallTool {
+            name: "demo_create".into(),
+            arguments: json!({}),
+        },
+        ModelAction::Reply("done".into()),
+    ]);
+    let mut confirm = CountConfirmation(0);
+    core.handle_user_message(&mut model, "write", &mut confirm)
+        .unwrap();
+    assert_eq!(confirm.0, 0);
+    assert!(matches!(core.transcript()[0], TranscriptItem::User(_)));
+    assert!(matches!(
+        core.transcript().last(),
+        Some(TranscriptItem::Assistant(_))
+    ));
+    assert!(core.audit().len() >= 4);
+}

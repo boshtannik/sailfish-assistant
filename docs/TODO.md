@@ -21,35 +21,41 @@
 ## Stage 1 — PC text prototype
 
 - [ ] Choose local LLM model/runtime for PC tests (non-thinking instruct with tool calling)
-- [ ] Set up Cargo workspace:
-  - [ ] core (conversation loop, tool registry, policy, confirmations)
-  - [ ] model adapter (replaceable, plus deterministic fake model for tests)
-  - [ ] plugin host / runtime abstraction
-  - [ ] CLI frontend
-- [ ] Implement `timers` MCP plugin:
-  - [ ] manifest + contract metadata
-  - [ ] tools: `timers_help`, `timers_create`, `timers_list`, `timers_get`, `timers_cancel`
-  - [ ] PC timer backend (fake/test)
+- [x] Set up Cargo workspace:
+  - [x] core (conversation loop, tool registry, policy, confirmations)
+  - [x] model adapter trait + deterministic scripted/dev model for tests
+  - [x] plugin host / runtime abstraction (`Plugin` trait, `PluginRegistry`)
+  - [x] CLI frontend (text prototype + demo)
+- [x] Implement `timers` MCP plugin:
+  - [x] manifest + contract metadata
+  - [x] tools: `timers_help`, `timers_create`, `timers_list`, `timers_get`, `timers_cancel`
+  - [x] PC timer backend (in-memory)
   - [ ] Sailfish timed backend later
-- [ ] Implement `notes` MCP plugin over plain `.txt` files:
-  - [ ] configured notes root, safe paths, atomic writes
-  - [ ] tools: `notes_help`, `notes_list`, `notes_search`, `notes_get`, `notes_create`, `notes_append`
-  - [ ] size limits and truncation
-- [ ] Tool-call loop tests:
-  - [ ] valid calls
-  - [ ] malformed arguments → structured error → limited retry
-  - [ ] confirmation required / denied / ambiguous
-  - [ ] destructive action blocked without host confirmation
-  - [ ] prompt-injection content in tool output cannot bypass policy/confirmation
-- [ ] End-to-end demo on PC: “set a timer for 5 minutes” and “save a note …”
+- [x] Implement `notes` MCP plugin over plain `.txt` files:
+  - [x] configured notes root, safe paths, atomic writes
+  - [x] tools: `notes_help`, `notes_list`, `notes_search`, `notes_get`, `notes_create`, `notes_append`
+  - [x] size limits and truncation
+- [x] Tool-call loop tests:
+  - [x] valid calls
+  - [x] malformed arguments → structured error → limited retry
+  - [x] confirmation required / denied
+  - [x] destructive action blocked without host confirmation
+  - [ ] prompt-injection content in tool output cannot bypass policy/confirmation (add explicit test; policy already external)
+- [x] End-to-end scripted demo on PC: timers + notes flow
+- [ ] Real local LLM adapter for PC (e.g. llama.cpp/Ollama-compatible process or embedded runtime) + adaptable prompt/tool-call format
+- [ ] Persist transcript/session history and audit log to disk (currently in-memory only)
+- [ ] Wire `mcp-lint` validation into `PluginRegistry`/host install path (currently registry validates metadata internally; CLI needs install/load validation)
 
 ## Stage 2 — Plugin tooling
 
-- [ ] Rust MCP plugin SDK: typed tool definitions, generated schema + docs + `<resource>_help`
-- [ ] `mcp-lint check` and `mcp-lint docs`
+- [x] Basic Rust contract SDK: typed tool definitions + `schemars` schema + docs/help rendering
+- [x] `mcp-lint check`, `docs`, `badge` on generated `PackageMetadata` JSON
+- [ ] `mcp.toml` manifest loading / package directory layout (`mcp.toml` + generated metadata) in `mcp-lint` (currently metadata JSON includes manifest)
+- [ ] Rust derive/macro SDK for typed tools and auto-generated `<resource>_help`
 - [ ] WASM plugin loader + host capability bridge prototype
 - [ ] Native fallback manifest/runtime support
 - [ ] Example community plugin template
+- [ ] Multi-version contract registry in host/linter (only 0.1 exists now)
 
 ## Stage 3 — Sailfish OS
 

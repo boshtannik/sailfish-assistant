@@ -1,0 +1,185 @@
+use assistant_contract::{
+    parse_args, render_help, strict_schema, tool_metadata, validate_package, ErrorCode, Manifest,
+    PackageMetadata, RiskClass, Runtime, ToolError, ToolResult,
+};
+use schemars::JsonSchema;
+use serde::Deserialize;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct EmptyArgs {}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct EchoArgs {
+    #[allow(dead_code)]
+    text: String,
+}
+
+fn valid_package() -> PackageMetadata {
+    let mut manifest = Manifest::new(
+        "demo",
+        "Demo",
+        Runtime::Wasm,
+        ["wasm32"],
+        ["notes.read", "notes.write"],
+    );
+    manifest.entry = Some("demo.wasm".to_string());
+    let tools = vec![
+        tool_metadata(
+            "demo_help",
+            "Help",
+            strict_schema::<EmptyArgs>(),
+            RiskClass::Read,
+            &[],
+            true,
+            false,
+            true,
+            false,
+        ),
+        tool_metadata(
+            "demo_get",
+            "Read something",
+            strict_schema::<EmptyArgs>(),
+            RiskClass::Read,
+            &["notes.read"],
+            true,
+            false,
+            true,
+            false,
+        ),
+        tool_metadata(
+            "demo_create",
+            "Write something",
+            strict_schema::<EchoArgs>(),
+            RiskClass::Write,
+            &["notes.write"],
+            false,
+            false,
+            false,
+            false,
+        ),
+        tool_metadata(
+            "demo_delete",
+            "Delete something",
+            strict_schema::<EmptyArgs>(),
+            RiskClass::Dangerous,
+            &["notes.write"],
+            false,
+            true,
+            false,
+            false,
+        ),
+    ];
+    PackageMetadata::new(manifest, tools)
+}
+
+#[test]
+fn valid_package_has_no_errors() {
+    let diagnostics = validate_package(&valid_package(), None);
+    assert!(
+        !diagnostics
+            .iter()
+            .any(|d| d.severity == assistant_contract::Severity::Error),
+        "{diagnostics:?}"
+    );
+}
+
+#[test]
+fn strict_schema_sets_additional_properties_false() {
+    let schema = strict_schema::<EchoArgs>();
+    assert_eq!(schema["type"], "object");
+    assert_eq!(schema["additionalProperties"], false);
+    assert_eq!(schema["required"][0], "text");
+}
+
+#[test]
+fn rejects_unknown_permission_and_non_manifest_permission() {
+    let mut package = valid_package();
+    package.manifest.permissions = vec!["notes.read".into(), "bogus.perm".into()];
+    let diagnostics = validate_package(&package, None);
+    assert!(diagnostics.iter().any(|d| d.code == "unknown_permission"));
+    // demo_read required notes.read (ok), demo_write requires notes.write (no longer in manifest)
+    assert!(diagnostics
+        .iter()
+        .any(|d| d.code == "permission_not_in_manifest"));
+
+    package.manifest.permissions = vec!["notes.read".into(), "notes.write".into()];
+    package.tools[1].permissions = vec!["notes.write".into()];
+    let diagnostics = validate_package(&package, None);
+    assert!(!diagnostics
+        .iter()
+        .any(|d| d.code == "permission_not_in_manifest"));
+}
+
+#[test]
+fn rejects_non_strict_schema_and_bad_names() {
+    let mut package = valid_package();
+    package.tools[1].input_schema["additionalProperties"] = serde_json::Value::Bool(true);
+    package.tools[2].name = "wrong_create".to_string();
+    let diagnostics = validate_package(&package, None);
+    assert!(diagnostics.iter().any(|d| d.code == "schema_not_strict"));
+    assert!(diagnostics.iter().any(|d| d.code == "tool_prefix"));
+}
+
+#[test]
+fn requires_help_tool_and_dangerous_annotations() {
+    let mut package = valid_package();
+    package.tools.retain(|tool| tool.name != "demo_help");
+    package.tools[1].risk = RiskClass::Write; // demo_delete after retain? index 2 now? find by name instead
+    let delete = package
+        .tools
+        .iter_mut()
+        .find(|tool| tool.name == "demo_delete")
+        .unwrap();
+    delete.risk = RiskClass::Write;
+    delete.read_only = false;
+    let diagnostics = validate_package(&package, None);
+    assert!(diagnostics.iter().any(|d| d.code == "missing_help_tool"));
+    assert!(diagnostics.iter().any(|d| d.code == "dangerous_verb_risk"));
+}
+
+#[test]
+fn rejects_contract_mismatch_and_bad_wasm_entry() {
+    let mut package = valid_package();
+    package.manifest.contract = "0.1".into();
+    package.manifest.entry = Some("demo.bin".into());
+    let diagnostics = validate_package(&package, Some("0.2"));
+    assert!(diagnostics.iter().any(|d| d.code == "contract_mismatch"));
+    assert!(diagnostics.iter().any(|d| d.code == "missing_entry"));
+}
+
+#[test]
+fn parse_args_maps_errors_to_contract_error_codes() {
+    let missing: Result<EchoArgs, ToolError> = parse_args(serde_json::json!({}));
+    assert_eq!(missing.unwrap_err().code, ErrorCode::MissingField);
+
+    let extra: Result<EchoArgs, ToolError> =
+        parse_args(serde_json::json!({"text": "hi", "extra": true}));
+    assert_eq!(extra.unwrap_err().code, ErrorCode::InvalidArgument);
+}
+
+#[test]
+fn help_rendering_contains_tools_and_filter() {
+    let package = valid_package();
+    let full = render_help(&package, None);
+    assert!(full.contains("`demo_create`"));
+    assert!(full.contains("`demo_get`"));
+    let filtered = render_help(&package, Some("demo_create"));
+    assert!(filtered.contains("`demo_create`"));
+    assert!(!filtered.contains("### `demo_get`"));
+}
+
+#[test]
+fn tool_result_shapes_are_stable() {
+    let ok = ToolResult::success(serde_json::json!({"x": 1}));
+    let value = serde_json::to_value(&ok).unwrap();
+    assert_eq!(value["ok"], true);
+    assert!(value.get("error").is_none());
+
+    let err = ToolResult::failure(ToolError::new(ErrorCode::NotFound, "missing"));
+    let value = serde_json::to_value(&err).unwrap();
+    assert_eq!(value["ok"], false);
+    assert!(value.get("data").is_none());
+    assert_eq!(value["error"]["code"], "not_found");
+}

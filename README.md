@@ -2,7 +2,7 @@
 
 A fully local assistant for Sailfish OS: a local LLM core with a text-first interface, extensible through community MCP plugins that safely control the phone through host capabilities.
 
-**Status:** design / documentation phase. No code yet.
+**Status:** Stage 1 PC prototype skeleton implemented — text-only core, contract library, timers/notes reference plugins, `mcp-lint`, and a deterministic dev CLI. No real local LLM or WASM runtime yet.
 
 This is a clean start. The earlier `glas` design is not carried forward as an architectural constraint.
 
@@ -45,6 +45,37 @@ If documents disagree, resolve the mismatch in the next change rather than relyi
 ### Contract versioning
 
 The MCP contract is versioned incrementally (`0.1`, `0.2`, `0.3`, …). The host keeps support for older contract versions while newer plugins can target newer ones. A plugin targets one contract version in its manifest; see `MCP_CONTRACT.md` §8 for the compatibility policy.
+
+## Quick start
+
+```bash
+# Run all tests
+cargo test --workspace
+
+# Play with the text-only prototype using the deterministic dev model
+cargo run -p assistant-cli -- --notes-dir /tmp/sa-notes
+
+# Or run the scripted demo end-to-end
+cargo run -p assistant-cli -- --notes-dir /tmp/sa-notes --demo
+
+# Export generated package metadata for the built-in reference plugins
+cargo run -p assistant-plugins --bin export_metadata -- target/metadata
+
+# Validate a package and generate its docs/badge
+cargo run -p mcp-lint -- check target/metadata/notes.json
+cargo run -p mcp-lint -- badge target/metadata/notes.json
+cargo run -p mcp-lint -- docs target/metadata/notes.json --out target/docs/notes.md
+```
+
+Current prototype layout:
+
+- `crates/assistant-contract` — contract types, strict JSON Schema helper, result/error envelopes, validation, generated help/docs
+- `crates/assistant-core` — model trait, transcript/audit, plugin registry, risk-based confirmation policy, bounded tool loop
+- `crates/assistant-plugins` — `timers` (in-memory PC backend) and `notes` (plain `.txt` files)
+- `crates/mcp-lint` — strict contract checker, badge printer, docs generator
+- `crates/assistant-cli` — interactive text CLI + scripted demo using a deterministic dev model
+
+**Note:** The built-in `timers` and `notes` plugins currently run in-process and are described with `runtime = "wasm"` metadata as the target packaging model. The WASM loader/ABI and a real local LLM adapter are the next Stage 1/2 pieces.
 
 ## Inspirations
 
