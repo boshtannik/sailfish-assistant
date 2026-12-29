@@ -73,6 +73,14 @@
 - [ ] Permissions/confirmation UI for dangerous plugin tools
 - [x] Voice: local STT (`whisper-cli`) + TTS (`piper`), model download/reuse, hold-to-talk and auto/button spoken replies
 
+## Design corrections (from docs/ARCHITECTURE.md review)
+
+- [ ] Restore model-first pipeline: local LLM proposes tool calls/replies through Core; move deterministic command routing out of the `Model` wrapper (explicit offline-command mode only, not a hidden fallback for natural language)
+- [ ] Benchmark and choose a genuinely reliable on-device LLM runtime/model on Xperia 10 IV (structured/constrained tool calls + latency budget); only list models as ready after on-device tool-call checks
+- [ ] Enforce per-turn wall-clock timeout/cancel and progress/streaming limits in the model worker (Core currently limits steps, not time)
+- [ ] Add on-screen confirmation UI for destructive tools (e.g. notes delete) before exposing `notes_delete`; keep notes delete out of v1 until then
+- [ ] Reconcile README/ROADMAP/DECISIONS with actual architecture; keep frozen contract snapshots immutable (normative error changes go to contract 0.2)
+
 ## Open questions
 
 - [ ] final app/project name and package id (remember Sailfish `APPLICATION` identifiers must avoid hyphens)

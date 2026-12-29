@@ -4,26 +4,45 @@ import Sailfish.Silica 1.0
 Page {
     id: page
 
+    // Sticky-bottom behaviour:
+    // - user at the bottom (or first load) => keep following new content;
+    // - user scrolled/flicked up into history => leave the viewport alone.
+    property bool stickToBottom: true
+    property bool userScrolling: false
+
     function scheduleScrollToBottom() {
-        scrollTimer.restart()
+        if (page.stickToBottom && !page.userScrolling)
+            scrollTimer.restart()
     }
 
     Timer {
         id: scrollTimer
         interval: 80
         repeat: false
-        onTriggered: list.positionViewAtEnd()
+        onTriggered: {
+            if (page.stickToBottom && !page.userScrolling)
+                list.positionViewAtEnd()
+        }
     }
 
     Connections {
         target: app
-        onMessagesChanged: page.scheduleScrollToBottom()
+        onMessagesChanged: {
+            if (app.messages.length === 0) {
+                page.userScrolling = false
+                page.stickToBottom = true
+            }
+            page.scheduleScrollToBottom()
+        }
         onListeningChanged: page.scheduleScrollToBottom()
         onTranscribingChanged: page.scheduleScrollToBottom()
         onSpeakingChanged: page.scheduleScrollToBottom()
     }
 
-    Component.onCompleted: page.scheduleScrollToBottom()
+    Component.onCompleted: {
+        page.stickToBottom = true
+        page.scheduleScrollToBottom()
+    }
 
     function submit() {
         var text = input.text
@@ -45,6 +64,13 @@ Page {
         onCountChanged: page.scheduleScrollToBottom()
         onHeightChanged: if (app.messages.length > 0) page.scheduleScrollToBottom()
         onContentHeightChanged: if (app.messages.length > 0) page.scheduleScrollToBottom()
+        onMovementStarted: page.userScrolling = true
+        onMovementEnded: {
+            page.userScrolling = false
+            page.stickToBottom = list.atYEnd
+            if (page.stickToBottom)
+                page.scheduleScrollToBottom()
+        }
 
         header: Column {
             width: list.width
