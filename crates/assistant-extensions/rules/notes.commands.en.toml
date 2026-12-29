@@ -83,6 +83,7 @@ action = "notes_append"
 patterns = [
   "(add|append) {body:rest} (to|into) [a|an|the|my] note {id:rest}",
   "(extend|add|append) [a|an|the|my] note {id:rest} (with|by) {body:rest}",
+  "(add|append) [a|an|the|my] note {id} [to|with] {body:rest}",
   "(add|append) [to|into] [a|an|the|my] note {id} {body:rest}",
   "(add|append) [a|an|the] (line|text|paragraph|item) [to|into] [a|an|the|my] note {id} {body:rest}",
   "(add|append) [a|an|the] (line|text|paragraph|item) {body:rest} [to|into] [a|an|the|my] note {id:rest}",
@@ -96,6 +97,7 @@ action = "notes_append_latest"
 patterns = [
   "(add|append) {body:rest} (to|into) [a|an|the|my] (last|latest|newest) note",
   "(extend|add|append) [a|an|the|my] (last|latest|newest) note (with|by) {body:rest}",
+  "(add|append) [a|an|the|my] (last|latest|newest) note [to|with] {body:rest}",
   "(add|append) [to|into] [a|an|the|my] (last|latest|newest) note {body:rest}",
   "(add|append) [a|an|the] (line|text|paragraph|item) [to|into] [a|an|the|my] (last|latest|newest) note {body:rest}",
   "(add|append) [a|an|the] (line|text|paragraph|item) {body:rest} [to|into] [a|an|the|my] (last|latest|newest) note",

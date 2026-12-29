@@ -554,6 +554,23 @@ fn damerau_levenshtein(a: &str, b: &str) -> usize {
     dp[rows][cols]
 }
 
+/// Normalize free-form input the same way rule slots do: tokenized words joined
+/// by single spaces (strips punctuation, keeps original token casing).
+pub fn normalize_phrase(input: &str) -> String {
+    tokenize(input)
+        .iter()
+        .map(|token| token.raw.clone())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Parse a standalone duration answer (e.g. "5 minutes", "half an hour").
+pub fn parse_duration_text(input: &str) -> Option<u64> {
+    let tokens = tokenize(input);
+    let texts: Vec<&str> = tokens.iter().map(|token| token.text.as_str()).collect();
+    parse_duration_tokens(&texts)
+}
+
 fn tokenize(input: &str) -> Vec<Token> {
     let mut tokens = Vec::new();
     let chars: Vec<(usize, char)> = input.char_indices().collect();

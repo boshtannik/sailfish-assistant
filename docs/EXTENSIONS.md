@@ -69,6 +69,16 @@ Rules are first tried as exact template matches (all tokens consumed), with the 
 
 This keeps exact grammar deterministic and fast, while tolerating ASR fillers, dropped/added articles, plurals and small transcription typos (e.g. `extend an last node with butter` → append to the last note). The threshold is deliberately conservative; destructive actions should still require explicit confirmation in the UI when real delete is added.
 
+### Clarification for missing or ambiguous arguments
+
+If a matched command cannot run because a required value is missing, invalid, or not found, the runtime asks a short clarifying question instead of showing a technical `action failed: ... Hint:` error:
+
+- Note id errors (`notes_append`, `notes_get`) list recent notes (`[id] title`) and ask which note; the user can answer with a note id, a unique phrase from a note body, or `last note`.
+- Timer id errors (`timers_get`, `timers_cancel`) list active timers and ask which timer; the user can answer with a timer id or words from its title.
+- Missing note body/search query/duration/timer title ask for just that value.
+- Any other action/template with a missing or invalid field gets a generic field clarification (including WASM extension actions).
+- The pending clarification is remembered for the next turn: ambiguous phrase matches list the candidates and ask again; `cancel`/`never mind` cancels; issuing a new command abandons the pending question and runs normally.
+
 ## WASM action ABI
 
 A WASM extension exports:

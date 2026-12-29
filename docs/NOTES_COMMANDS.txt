@@ -33,6 +33,12 @@ adds the following (in addition to the approximate/best-fit fallback matcher):
     unsupported; read-by-phrase is still PROPOSED.
   - approximate fallback tolerates fillers, dropped/extra words, plurals,
     homophones and small typos (e.g. "extend an last node with butter").
+  - release 0.1.0-74: if a note id is missing/invalid/unknown, the assistant
+    asks "Which note do you mean?" with recent notes [id] title and remembers
+    the pending command. Answer with a note id, unique words from a note body,
+    or "last note"; "cancel" cancels. Ambiguous phrase answers list matches
+    and ask again. Leading "to"/"with" after "last note"/"note <id>" is stripped
+    from the appended body (e.g. "append last note to buy milk" adds "buy milk").
 
 ------------------------------------------------------------
 1. CREATE A NOTE  (with content)

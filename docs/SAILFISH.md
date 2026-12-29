@@ -105,6 +105,8 @@ It uses timed timers, the Jolla Notes database, and persisted state automaticall
 
 - Release 73 adds conservative approximate/best-fit rule matching (scored fallback after exact match; 76% confidence threshold, ambiguity guard, typo/stem/homophone and filler tolerance) and notes append/extend grammar/actions (`notes_append_latest`, append/extend by last note or id, `add into a/the last note`, `extend a/an/the last note with`, search/read aliases). Seeded built-in rules upgrade in place via marker generation `builtin-rules-2` without recreating deleted built-ins. Verified installed/running on Xperia 10 IV: `notes` upgraded to v0.2.0 (`notes (rules, 8 actions, 8 commands)`), `time`/`timers` unchanged, real notes 30 untouched, no test timed events; workspace 100 tests passing, clippy/fmt clean.
 
+- Release 74 replaces raw argument errors with a general clarification flow (D-050): missing/invalid note id lists recent notes and accepts an id, unique body phrase, or “last note”; timer id lists active timers; missing body/query/duration/field prompts for that value; ambiguous matches re-ask; `cancel` cancels; a new command abandons the pending question. Append grammar strips optional leading `to`/`with` from the appended text. Verified release 74 installed/running on Xperia 10 IV: `notes` upgraded to v0.3.0 (`builtin-rules-3`), existing notes preserved, no QML errors, no test timed events; workspace 102 tests passing, clippy/fmt clean.
+
 ## Timed event details
 
 `TimedBackend` calls:

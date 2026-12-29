@@ -24,7 +24,10 @@ use assistant_contract::{parse_tool_args, ErrorCode, ToolError, ToolResult};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::rules::{compile_commands, find_match, render_arguments, render_reply, RulePack};
+use crate::rules::{
+    compile_commands, find_match, normalize_phrase, parse_duration_text, render_arguments,
+    render_reply, RulePack,
+};
 use crate::wasm::WasmExtension;
 
 struct BuiltinPackage {
@@ -123,6 +126,38 @@ struct LoadedExtension {
     error: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum PendingMissing {
+    NoteId,
+    TimerId,
+    Body,
+    Query,
+    Duration,
+    Field(String),
+}
+
+#[derive(Debug, Clone)]
+struct PendingClarification {
+    action: String,
+    arguments: BTreeMap<String, Value>,
+    reply: Option<String>,
+    missing: PendingMissing,
+    prompt: String,
+}
+
+enum PendingResolution {
+    Resolved(BTreeMap<String, Value>),
+    Ask(PendingClarification, String),
+    Reply(String),
+    Cancelled,
+    NotAnAnswer,
+}
+
+enum Clarification {
+    Ask(PendingClarification, String),
+    Reply(String),
+}
+
 pub struct ExtensionRuntime {
     timers: Arc<Mutex<TimerStore>>,
     notes: Arc<Mutex<NotesStore>>,
@@ -130,6 +165,7 @@ pub struct ExtensionRuntime {
     rules: Vec<rules::CompiledRule>,
     extensions: Vec<LoadedExtension>,
     action_owners: BTreeMap<String, String>,
+    pending: Option<PendingClarification>,
 }
 
 impl ExtensionRuntime {
@@ -147,6 +183,7 @@ impl ExtensionRuntime {
             rules: Vec::new(),
             extensions: Vec::new(),
             action_owners: BTreeMap::new(),
+            pending: None,
         };
         runtime.reload();
         runtime
@@ -156,6 +193,7 @@ impl ExtensionRuntime {
         self.rules.clear();
         self.extensions.clear();
         self.action_owners.clear();
+        self.pending = None;
         self.load_external();
     }
 
@@ -420,7 +458,44 @@ impl ExtensionRuntime {
     }
 
     pub fn handle_text(&mut self, text: &str) -> Result<TurnResult, String> {
-        let Some(matched) = find_match(&self.rules, text) else {
+        let input = text.trim();
+        if let Some(pending) = self.pending.take() {
+            match self.resolve_pending(&pending, input) {
+                PendingResolution::Resolved(arguments) => {
+                    let arguments_value = Value::Object(
+                        arguments
+                            .into_iter()
+                            .collect::<serde_json::Map<String, Value>>(),
+                    );
+                    return self.run_action(
+                        &pending.action,
+                        arguments_value,
+                        pending.reply.as_deref(),
+                    );
+                }
+                PendingResolution::Ask(updated, prompt) => {
+                    self.pending = Some(updated);
+                    return Ok(TurnResult {
+                        reply: prompt,
+                        trace: None,
+                    });
+                }
+                PendingResolution::Reply(reply) => {
+                    return Ok(TurnResult { reply, trace: None });
+                }
+                PendingResolution::Cancelled => {
+                    return Ok(TurnResult {
+                        reply: "Okay, cancelled.".to_string(),
+                        trace: None,
+                    });
+                }
+                PendingResolution::NotAnAnswer => {
+                    // User issued a new command instead of answering; fall through.
+                }
+            }
+        }
+
+        let Some(matched) = find_match(&self.rules, input) else {
             return Ok(TurnResult {
                 reply: "I don't know that command yet. Open Extensions to see available commands."
                     .to_string(),
@@ -428,7 +503,7 @@ impl ExtensionRuntime {
             });
         };
         if matched.approximate {
-            let preview: String = text.trim().chars().take(120).collect();
+            let preview: String = input.chars().take(120).collect();
             eprintln!(
                 "approximate command match ({:.0}%): `{}` -> {}",
                 matched.confidence * 100.0,
@@ -436,13 +511,30 @@ impl ExtensionRuntime {
                 matched.action
             );
         }
-        let arguments = render_arguments(&matched.arguments, &matched.captures)?;
+        let arguments = match render_arguments(&matched.arguments, &matched.captures) {
+            Ok(arguments) => arguments,
+            Err(_) => {
+                return Ok(TurnResult {
+                    reply: "I need a bit more information to do that. Could you add the missing detail?".to_string(),
+                    trace: None,
+                });
+            }
+        };
         let arguments_value = Value::Object(
             arguments
                 .into_iter()
                 .collect::<serde_json::Map<String, Value>>(),
         );
-        let result = if let Some(owner) = self.action_owners.get(&matched.action).cloned() {
+        self.run_action(&matched.action, arguments_value, matched.reply.as_deref())
+    }
+
+    fn run_action(
+        &mut self,
+        action: &str,
+        arguments: Value,
+        reply_template: Option<&str>,
+    ) -> Result<TurnResult, String> {
+        let result = if let Some(owner) = self.action_owners.get(action).cloned() {
             let Some(extension) = self
                 .extensions
                 .iter_mut()
@@ -459,32 +551,443 @@ impl ExtensionRuntime {
                     trace: None,
                 });
             };
-            wasm.invoke(&matched.action, arguments_value.clone())
+            wasm.invoke(action, arguments.clone())
         } else {
-            self.invoke_builtin(&matched.action, arguments_value.clone())
+            self.invoke_builtin(action, arguments.clone())
         };
-        let trace = if matched.action.starts_with("system_") {
+
+        if result.ok {
+            let data = result.data.clone().unwrap_or(Value::Null);
+            let reply = match reply_template {
+                Some(template) => render_reply(template, &data),
+                None => format_builtin_reply(action, &data),
+            };
+            let trace = if action.starts_with("system_") {
+                None
+            } else {
+                Some(ActionTrace {
+                    name: action.to_string(),
+                    arguments,
+                    result,
+                })
+            };
+            return Ok(TurnResult { reply, trace });
+        }
+
+        if let Some(clarification) =
+            self.clarify_for_failure(action, &arguments, reply_template, result.error.as_ref())
+        {
+            match clarification {
+                Clarification::Ask(pending, prompt) => {
+                    self.pending = Some(pending);
+                    return Ok(TurnResult {
+                        reply: prompt,
+                        trace: None,
+                    });
+                }
+                Clarification::Reply(reply) => {
+                    return Ok(TurnResult { reply, trace: None });
+                }
+            }
+        }
+
+        let reply = match &result.error {
+            Some(error) => format!("{action} failed: {}", error.message),
+            None => format!("{action} failed."),
+        };
+        let trace = if action.starts_with("system_") {
             None
         } else {
             Some(ActionTrace {
-                name: matched.action.clone(),
-                arguments: arguments_value.clone(),
-                result: result.clone(),
+                name: action.to_string(),
+                arguments,
+                result,
             })
         };
-        let reply = if result.ok {
-            let data = result.data.clone().unwrap_or(Value::Null);
-            match &matched.reply {
-                Some(template) => render_reply(template, &data),
-                None => format_builtin_reply(&matched.action, &data),
+        Ok(TurnResult { reply, trace })
+    }
+
+    fn clarify_for_failure(
+        &self,
+        action: &str,
+        arguments: &Value,
+        reply_template: Option<&str>,
+        error: Option<&ToolError>,
+    ) -> Option<Clarification> {
+        let error = error?;
+        if !matches!(
+            error.code,
+            ErrorCode::InvalidArgument | ErrorCode::MissingField | ErrorCode::NotFound
+        ) {
+            return None;
+        }
+        let field = error.field.as_deref();
+        let args = value_to_map(arguments);
+        let make_pending =
+            |arguments: BTreeMap<String, Value>, missing: PendingMissing, prompt: &str| {
+                PendingClarification {
+                    action: action.to_string(),
+                    arguments,
+                    reply: reply_template.map(str::to_string),
+                    missing,
+                    prompt: prompt.to_string(),
+                }
+            };
+
+        match action {
+            "notes_get" | "notes_append" if field == Some("id") => {
+                let notes = self.note_entries(5);
+                if notes.is_empty() {
+                    return Some(Clarification::Reply(
+                        "There are no notes in Jolla Notes yet. Create a note first.".to_string(),
+                    ));
+                }
+                let mut args = args;
+                let invalid_id = args.remove("id").map(|value| match value {
+                    Value::String(text) => text,
+                    other => other.to_string(),
+                });
+                if action == "notes_append" {
+                    if let Some(invalid_id) = invalid_id {
+                        let token = invalid_id.trim().to_lowercase();
+                        if !token.is_empty() && !is_ignorable_id_word(&token) {
+                            let body = args
+                                .get("body")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .to_string();
+                            let combined = if body.is_empty() {
+                                invalid_id
+                            } else {
+                                format!("{invalid_id} {body}")
+                            };
+                            args.insert("body".to_string(), Value::String(combined));
+                        }
+                    }
+                }
+                let prompt = format!(
+                    "Which note do you mean? Your notes: {}. Reply with a note id, a few words from the note, or \"last note\".",
+                    format_note_choices(&notes)
+                );
+                let pending = make_pending(args, PendingMissing::NoteId, &prompt);
+                Some(Clarification::Ask(pending, prompt))
             }
-        } else {
-            match &result.error {
-                Some(error) => format!("{} failed: {}", matched.action, error.message),
-                None => format!("{} failed.", matched.action),
+            "notes_create" | "notes_append" | "notes_append_latest" if field == Some("body") => {
+                let prompt = match action {
+                    "notes_create" => "What should I write in the note?".to_string(),
+                    "notes_append" => {
+                        let id = args
+                            .get("id")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string();
+                        if id.is_empty() {
+                            "What should I add to the note?".to_string()
+                        } else {
+                            format!("What should I add to note {id}?")
+                        }
+                    }
+                    _ => "What should I add to the last note?".to_string(),
+                };
+                let pending = make_pending(args, PendingMissing::Body, &prompt);
+                Some(Clarification::Ask(pending, prompt))
+            }
+            "notes_search" if field == Some("query") => {
+                let prompt = "What should I search for in your notes?".to_string();
+                let pending = make_pending(args, PendingMissing::Query, &prompt);
+                Some(Clarification::Ask(pending, prompt))
+            }
+            "notes_read_latest" => Some(Clarification::Reply(
+                "There are no notes in Jolla Notes yet. Create a note first.".to_string(),
+            )),
+            "notes_append_latest" if field.is_none() => Some(Clarification::Reply(
+                "There are no notes in Jolla Notes yet. Create a note first.".to_string(),
+            )),
+            "timers_get" | "timers_cancel" if field == Some("id") => {
+                let timers = self.timer_entries();
+                if timers.is_empty() {
+                    return Some(Clarification::Reply(
+                        "There are no active timers.".to_string(),
+                    ));
+                }
+                let mut args = args;
+                args.remove("id");
+                let prompt = format!(
+                    "Which timer do you mean? Active timers: {}. Reply with a timer id or a few words from its title.",
+                    format_timer_choices(&timers)
+                );
+                let pending = make_pending(args, PendingMissing::TimerId, &prompt);
+                Some(Clarification::Ask(pending, prompt))
+            }
+            "timers_create" if field == Some("duration_seconds") => {
+                let mut args = args;
+                args.remove("duration_seconds");
+                let prompt = "How long should the timer be? For example: 5 minutes.".to_string();
+                let pending = make_pending(args, PendingMissing::Duration, &prompt);
+                Some(Clarification::Ask(pending, prompt))
+            }
+            "timers_create" if field == Some("title") => {
+                let mut args = args;
+                args.remove("title");
+                let prompt = "What should I call the timer?".to_string();
+                let pending = make_pending(args, PendingMissing::Field("title".into()), &prompt);
+                Some(Clarification::Ask(pending, prompt))
+            }
+            "system_reply" if field == Some("text") => {
+                Some(Clarification::Reply("Could you rephrase that?".to_string()))
+            }
+            _ => {
+                if let Some(field) = field {
+                    if matches!(
+                        error.code,
+                        ErrorCode::InvalidArgument | ErrorCode::MissingField
+                    ) {
+                        let mut args = args;
+                        args.remove(field);
+                        let human = field.replace('_', " ");
+                        let prompt = format!("Could you clarify the {human} for that command?");
+                        let pending =
+                            make_pending(args, PendingMissing::Field(field.to_string()), &prompt);
+                        return Some(Clarification::Ask(pending, prompt));
+                    }
+                    None
+                } else if error.code == ErrorCode::NotFound {
+                    Some(Clarification::Reply(
+                        "I couldn't find that. Could you give me more detail?".to_string(),
+                    ))
+                } else {
+                    None
+                }
+            }
+        }
+    }
+
+    fn resolve_pending(&self, pending: &PendingClarification, input: &str) -> PendingResolution {
+        let raw = input.trim();
+        let lower = raw.to_lowercase();
+        if matches!(
+            lower.as_str(),
+            "cancel" | "never mind" | "nevermind" | "forget it" | "stop"
+        ) {
+            return PendingResolution::Cancelled;
+        }
+        let normalized = normalize_phrase(raw);
+        match &pending.missing {
+            PendingMissing::Body => {
+                if normalized.is_empty() {
+                    return PendingResolution::Ask(pending.clone(), pending.prompt.clone());
+                }
+                let mut args = pending.arguments.clone();
+                args.insert("body".to_string(), Value::String(normalized));
+                PendingResolution::Resolved(args)
+            }
+            PendingMissing::Query => {
+                if normalized.is_empty() {
+                    return PendingResolution::Ask(pending.clone(), pending.prompt.clone());
+                }
+                let mut args = pending.arguments.clone();
+                args.insert("query".to_string(), Value::String(normalized));
+                PendingResolution::Resolved(args)
+            }
+            PendingMissing::Field(field) => {
+                if normalized.is_empty() {
+                    return PendingResolution::Ask(pending.clone(), pending.prompt.clone());
+                }
+                let mut args = pending.arguments.clone();
+                args.insert(field.clone(), Value::String(normalized));
+                PendingResolution::Resolved(args)
+            }
+            PendingMissing::Duration => {
+                if let Some(seconds) = parse_duration_text(raw).filter(|value| *value > 0) {
+                    let mut args = pending.arguments.clone();
+                    args.insert("duration_seconds".to_string(), json!(seconds));
+                    return PendingResolution::Resolved(args);
+                }
+                if find_match(&self.rules, raw).is_some() {
+                    return PendingResolution::NotAnAnswer;
+                }
+                let prompt =
+                    "I didn't catch the duration. How long should the timer be? For example: 5 minutes."
+                        .to_string();
+                let mut updated = pending.clone();
+                updated.prompt = prompt.clone();
+                PendingResolution::Ask(updated, prompt)
+            }
+            PendingMissing::NoteId => self.resolve_note_id(pending, raw, &normalized),
+            PendingMissing::TimerId => self.resolve_timer_id(pending, raw, &normalized),
+        }
+    }
+
+    fn resolve_note_id(
+        &self,
+        pending: &PendingClarification,
+        raw: &str,
+        normalized: &str,
+    ) -> PendingResolution {
+        let answer = strip_answer_fillers(normalized.to_lowercase().as_str());
+        if matches!(
+            answer.as_str(),
+            "last note"
+                | "the last note"
+                | "latest note"
+                | "the latest note"
+                | "newest note"
+                | "the newest note"
+                | "last"
+                | "latest"
+                | "newest"
+                | "last one"
+                | "the last one"
+                | "it"
+        ) {
+            let notes = self.note_entries(1);
+            let Some(id) = notes
+                .first()
+                .and_then(|note| note.get("id"))
+                .and_then(Value::as_str)
+                .map(str::to_string)
+            else {
+                return PendingResolution::Reply(
+                    "There are no notes in Jolla Notes yet. Create a note first.".to_string(),
+                );
+            };
+            let mut args = pending.arguments.clone();
+            args.insert("id".to_string(), Value::String(id));
+            return PendingResolution::Resolved(args);
+        }
+
+        if let Some(id) = parse_note_id_answer(&answer) {
+            let mut args = pending.arguments.clone();
+            args.insert("id".to_string(), Value::String(id));
+            return PendingResolution::Resolved(args);
+        }
+
+        let matches = self.search_note_entries(normalized);
+        match matches.len() {
+            1 => {
+                let Some(id) = matches[0]
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                else {
+                    return PendingResolution::Reply("I couldn't read that note.".to_string());
+                };
+                let mut args = pending.arguments.clone();
+                args.insert("id".to_string(), Value::String(id));
+                PendingResolution::Resolved(args)
+            }
+            0 => {
+                if find_match(&self.rules, raw).is_some() {
+                    return PendingResolution::NotAnAnswer;
+                }
+                let notes = self.note_entries(3);
+                let mut prompt = format!("I couldn't find a note matching \"{normalized}\".");
+                if !notes.is_empty() {
+                    prompt.push_str(&format!(" Your notes: {}.", format_note_choices(&notes)));
+                }
+                prompt.push_str(" Which note do you mean? Say a note id or \"last note\".");
+                let mut updated = pending.clone();
+                updated.prompt = prompt.clone();
+                PendingResolution::Ask(updated, prompt)
+            }
+            _ => {
+                let prompt = format!(
+                    "I found several matching notes: {}. Which one do you mean?",
+                    format_note_search_choices(&matches)
+                );
+                let mut updated = pending.clone();
+                updated.prompt = prompt.clone();
+                PendingResolution::Ask(updated, prompt)
+            }
+        }
+    }
+
+    fn resolve_timer_id(
+        &self,
+        pending: &PendingClarification,
+        raw: &str,
+        normalized: &str,
+    ) -> PendingResolution {
+        let timers = self.timer_entries();
+        if timers.is_empty() {
+            return PendingResolution::Reply("There are no active timers.".to_string());
+        }
+        let answer = strip_answer_fillers(normalized.to_lowercase().as_str());
+        let chosen = match answer.as_str() {
+            "last timer" | "the last timer" | "last" | "latest" => timers.last().cloned(),
+            "first timer" | "the first timer" | "first" => timers.first().cloned(),
+            _ => {
+                let matches: Vec<Value> = timers
+                    .iter()
+                    .filter(|timer| timer_matches(timer, &answer))
+                    .cloned()
+                    .collect();
+                if matches.len() == 1 {
+                    Some(matches[0].clone())
+                } else if matches.len() > 1 {
+                    let prompt = format!(
+                        "I found several timers: {}. Which one do you mean?",
+                        format_timer_choices(&matches)
+                    );
+                    let mut updated = pending.clone();
+                    updated.prompt = prompt.clone();
+                    return PendingResolution::Ask(updated, prompt);
+                } else {
+                    None
+                }
             }
         };
-        Ok(TurnResult { reply, trace })
+        if let Some(timer) = chosen {
+            let Some(id) = timer.get("id").and_then(Value::as_str).map(str::to_string) else {
+                return PendingResolution::Reply("I couldn't read that timer.".to_string());
+            };
+            let mut args = pending.arguments.clone();
+            args.insert("id".to_string(), Value::String(id));
+            return PendingResolution::Resolved(args);
+        }
+        if find_match(&self.rules, raw).is_some() {
+            return PendingResolution::NotAnAnswer;
+        }
+        let prompt = format!(
+            "I couldn't find a timer matching \"{normalized}\". Active timers: {}. Which timer do you mean?",
+            format_timer_choices(&timers)
+        );
+        let mut updated = pending.clone();
+        updated.prompt = prompt.clone();
+        PendingResolution::Ask(updated, prompt)
+    }
+
+    fn note_entries(&self, limit: u32) -> Vec<Value> {
+        let Ok(data) = lock(&self.notes).list(NotesListArgs { limit: Some(limit) }) else {
+            return Vec::new();
+        };
+        data.get("notes")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn search_note_entries(&self, query: &str) -> Vec<Value> {
+        let Ok(data) = lock(&self.notes).search(NotesSearchArgs {
+            query: query.to_string(),
+            limit: Some(5),
+        }) else {
+            return Vec::new();
+        };
+        data.get("matches")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn timer_entries(&self) -> Vec<Value> {
+        let Ok(data) = lock(&self.timers).list() else {
+            return Vec::new();
+        };
+        data.get("timers")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
     }
 
     fn invoke_builtin(&mut self, action: &str, arguments: Value) -> ToolResult {
@@ -602,7 +1105,7 @@ impl ExtensionRuntime {
     }
 }
 
-const BUILTIN_SEED_GENERATION: &str = "builtin-rules-2";
+const BUILTIN_SEED_GENERATION: &str = "builtin-rules-3";
 
 fn seed_builtin_extensions(extensions_dir: &Path) {
     // Migrate release 65/66 monolithic core-en to the split built-ins once.
@@ -782,6 +1285,137 @@ fn local_date(format: &str) -> Option<String> {
     } else {
         Some(text)
     }
+}
+
+fn value_to_map(value: &Value) -> BTreeMap<String, Value> {
+    value
+        .as_object()
+        .map(|object| {
+            object
+                .iter()
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn is_ignorable_id_word(word: &str) -> bool {
+    matches!(
+        word,
+        "to" | "into"
+            | "with"
+            | "by"
+            | "for"
+            | "of"
+            | "about"
+            | "the"
+            | "a"
+            | "an"
+            | "my"
+            | "note"
+            | "last"
+            | "latest"
+            | "newest"
+            | "this"
+            | "that"
+            | "it"
+            | "please"
+    )
+}
+
+fn strip_answer_fillers(answer: &str) -> String {
+    let words: Vec<&str> = answer
+        .split_whitespace()
+        .filter(|word| !matches!(*word, "please" | "pls" | "now" | "the"))
+        .collect();
+    words.join(" ")
+}
+
+fn parse_note_id_answer(answer: &str) -> Option<String> {
+    let words: Vec<&str> = answer
+        .split_whitespace()
+        .filter(|word| !matches!(*word, "note" | "number" | "id" | "a" | "my"))
+        .collect();
+    if words.len() == 1 && !words[0].is_empty() && words[0].chars().all(|ch| ch.is_ascii_digit()) {
+        Some(words[0].to_string())
+    } else {
+        None
+    }
+}
+
+fn timer_matches(timer: &Value, answer: &str) -> bool {
+    if answer.is_empty() {
+        return false;
+    }
+    let id = timer
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_lowercase();
+    let title = timer
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_lowercase();
+    id == answer
+        || (!id.is_empty() && answer == format!("timer {id}"))
+        || title == answer
+        || title.contains(answer)
+        || (!id.is_empty()
+            && answer.chars().all(|ch| ch.is_ascii_digit())
+            && id
+                .chars()
+                .filter(|ch| ch.is_ascii_digit())
+                .collect::<String>()
+                == answer)
+}
+
+fn format_note_choices(notes: &[Value]) -> String {
+    notes
+        .iter()
+        .take(5)
+        .map(|note| {
+            let id = note.get("id").and_then(Value::as_str).unwrap_or("?");
+            let title = note.get("title").and_then(Value::as_str).unwrap_or("");
+            format!("[{id}] {title}")
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+fn format_note_search_choices(notes: &[Value]) -> String {
+    notes
+        .iter()
+        .take(5)
+        .map(|note| {
+            let id = note.get("id").and_then(Value::as_str).unwrap_or("?");
+            let title = note.get("title").and_then(Value::as_str).unwrap_or("");
+            let snippet = note.get("snippet").and_then(Value::as_str).unwrap_or("");
+            if snippet.is_empty() || snippet == title {
+                format!("[{id}] {title}")
+            } else {
+                format!("[{id}] {title} ({snippet})")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+fn format_timer_choices(timers: &[Value]) -> String {
+    timers
+        .iter()
+        .take(5)
+        .map(|timer| {
+            let id = timer.get("id").and_then(Value::as_str).unwrap_or("?");
+            let title = timer.get("title").and_then(Value::as_str).unwrap_or("");
+            let seconds = timer
+                .get("duration_seconds")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            format!("[{id}] {title} ({seconds} s)")
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 fn format_builtin_reply(action: &str, data: &Value) -> String {
@@ -1108,5 +1742,110 @@ mod tests {
         assert!(upgraded.contains("note_append_latest"));
         assert!(!extensions.join("time").exists());
         assert!(!extensions.join("timers").exists());
+    }
+
+    #[test]
+    fn clarification_when_note_id_is_missing_or_invalid() {
+        let dir = tempdir().unwrap();
+        let mut runtime = test_runtime(dir.path());
+        runtime
+            .handle_text("write a note to buy the bread")
+            .unwrap();
+        runtime.handle_text("write a note to buy the milk").unwrap();
+
+        // Previously matched id="to" and leaked a technical tool error.
+        let asked = runtime
+            .handle_text("Append the note to create application.")
+            .unwrap();
+        assert!(asked.reply.contains("Which note do you mean?"), "{asked:?}");
+        assert!(!asked.reply.contains("failed"), "{asked:?}");
+        assert!(!asked.reply.contains("Hint:"), "{asked:?}");
+        assert!(asked.reply.contains("[1] buy the bread"), "{asked:?}");
+        assert!(asked.reply.contains("[2] buy the milk"), "{asked:?}");
+        assert!(asked.trace.is_none());
+
+        // Answer by a unique phrase from the note body.
+        let resolved = runtime.handle_text("bread").unwrap();
+        assert!(resolved.reply.contains("Note 1 updated."), "{resolved:?}");
+        let body = runtime.handle_text("read note 1").unwrap().reply;
+        assert!(body.starts_with("buy the bread"), "{body}");
+        assert!(body.contains("create application"), "{body}");
+
+        // Answer "last note" resolves to the latest note (id 2).
+        let asked = runtime
+            .handle_text("append the note to take the keys.")
+            .unwrap();
+        assert!(asked.reply.contains("Which note do you mean?"));
+        let resolved = runtime.handle_text("last note").unwrap();
+        assert!(resolved.reply.contains("Note 2 updated."), "{resolved:?}");
+
+        // Ambiguous phrase asks again; numeric id finishes it.
+        let asked = runtime.handle_text("append the note to call mom").unwrap();
+        assert!(asked.reply.contains("Which note do you mean?"));
+        let several = runtime.handle_text("buy").unwrap();
+        assert!(
+            several.reply.contains("found several matching notes"),
+            "{several:?}"
+        );
+        let resolved = runtime.handle_text("2").unwrap();
+        assert!(resolved.reply.contains("Note 2 updated."), "{resolved:?}");
+
+        // Cancellation and switching to a new command clear pending context.
+        let asked = runtime
+            .handle_text("append the note to water plants")
+            .unwrap();
+        assert!(asked.reply.contains("Which note do you mean?"));
+        assert_eq!(
+            runtime.handle_text("cancel").unwrap().reply,
+            "Okay, cancelled."
+        );
+        let asked = runtime
+            .handle_text("append the note to water plants")
+            .unwrap();
+        assert!(asked.reply.contains("Which note do you mean?"));
+        let time = runtime.handle_text("what time is it?").unwrap();
+        assert!(time.reply.starts_with("It is "), "{time:?}");
+        assert!(runtime
+            .handle_text("what time is it?")
+            .unwrap()
+            .reply
+            .starts_with("It is "));
+    }
+
+    #[test]
+    fn clarification_for_timer_and_leading_to_stripped_from_append_body() {
+        let dir = tempdir().unwrap();
+        let mut runtime = test_runtime(dir.path());
+        runtime
+            .handle_text("write a note to buy the bread")
+            .unwrap();
+        let appended = runtime
+            .handle_text("append last note to buy the milk")
+            .unwrap();
+        assert!(appended.reply.contains("Note 1 updated."), "{appended:?}");
+        let body = runtime.handle_text("read note 1").unwrap().reply;
+        assert!(body.contains("buy the milk"), "{body}");
+        assert!(!body.contains("to buy the milk"), "{body}");
+
+        runtime
+            .handle_text("start a timer for 5 minutes to tea")
+            .unwrap();
+        let asked = runtime.handle_text("cancel timer to").unwrap();
+        assert!(
+            asked.reply.contains("Which timer do you mean?"),
+            "{asked:?}"
+        );
+        assert!(asked.reply.contains("[t1] tea"), "{asked:?}");
+        assert!(!asked.reply.contains("failed"), "{asked:?}");
+        let cancelled = runtime.handle_text("tea").unwrap();
+        assert!(
+            cancelled.reply.contains("Timer t1 cancelled."),
+            "{cancelled:?}"
+        );
+        let asked = runtime.handle_text("show timer to").unwrap();
+        assert!(
+            asked.reply.contains("There are no active timers."),
+            "{asked:?}"
+        );
     }
 }

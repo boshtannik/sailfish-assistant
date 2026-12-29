@@ -1,7 +1,7 @@
 id = "notes"
 name = "Notes"
-version = "0.2.0"
-description = "English Jolla Notes commands: create, list, search, get, read, append/extend latest or by id, unsupported delete reply."
+version = "0.3.0"
+description = "English Jolla Notes commands: create, list, search, get, read, append/extend latest or by id, clarification on missing note target, unsupported delete reply."
 runtime = "rules"
 actions = []
 permissions = []
