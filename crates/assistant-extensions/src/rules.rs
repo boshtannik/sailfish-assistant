@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::datetime;
+use crate::grammar::FeatureTable;
 use crate::lexicon::standard_lexicons;
 use crate::predicate::{
     collect_refs, evaluate_condition, parse_condition, HostPredicateProvider, PredicateExpr,
@@ -35,6 +36,9 @@ pub struct RulePack {
     /// `[is]` (or `[definitions]`) values referenced as `$name` in conditions.
     #[serde(default, alias = "is")]
     pub definitions: BTreeMap<String, Value>,
+    /// Optional word/noun feature annotations (`[features]` table).
+    #[serde(default)]
+    pub features: FeatureTable,
     #[serde(default)]
     pub commands: Vec<CommandRule>,
 }
@@ -47,6 +51,7 @@ impl Default for RulePack {
             lexicons: BTreeMap::new(),
             macros: BTreeMap::new(),
             definitions: BTreeMap::new(),
+            features: BTreeMap::new(),
             commands: Vec::new(),
         }
     }

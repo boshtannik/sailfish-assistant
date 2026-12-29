@@ -20,6 +20,12 @@ alarm_phrase = [
 timer_question = "@wh_choice [did] [@quantifier_all] [@article|@ownership] @timer_noun are [@timer_state]"
 timer_title = "(@prep_to|@prep_for|@prep_topic) [@article] {title:rest}"
 
+[features]
+timer = { number = "singular", vowel_sound = false, animacy = "inanimate" }
+timers = { number = "plural", vowel_sound = false, animacy = "inanimate" }
+alarm = { number = "singular", vowel_sound = true, animacy = "inanimate" }
+alarms = { number = "plural", vowel_sound = true, animacy = "inanimate" }
+
 [[commands]]
 name = "timer_create"
 action = "timers_create"

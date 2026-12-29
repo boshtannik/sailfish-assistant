@@ -10,9 +10,12 @@
 //! - subject/auxiliary number agreement
 //! - small frame-specific collocation constraints (prepositions/verbs)
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Number {
     Singular,
     Plural,
@@ -20,28 +23,112 @@ pub enum Number {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Animacy {
+    Animate,
+    Inanimate,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NounFeatures {
     pub number: Number,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub animacy: Option<Animacy>,
 }
 
 impl NounFeatures {
     pub fn singular() -> Self {
         Self {
             number: Number::Singular,
+            animacy: None,
         }
     }
 
     pub fn plural() -> Self {
         Self {
             number: Number::Plural,
+            animacy: None,
         }
     }
 
     pub fn mass() -> Self {
         Self {
             number: Number::Mass,
+            animacy: None,
         }
     }
+
+    pub fn with_animacy(mut self, animacy: Animacy) -> Self {
+        self.animacy = Some(animacy);
+        self
+    }
+}
+
+/// Feature annotation for a lexical word. All fields are optional so packs
+/// can annotate only what matters for their domain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct WordFeatures {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<Number>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vowel_sound: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub animacy: Option<Animacy>,
+}
+
+pub type FeatureTable = BTreeMap<String, WordFeatures>;
+
+/// Host-provided feature overrides for words whose pronunciation/behaviour is
+/// irregular. Local `[features]` entries override these entries.
+pub fn standard_word_features() -> FeatureTable {
+    let entries = [
+        ("hour", true),
+        ("honest", true),
+        ("honor", true),
+        ("honour", true),
+        ("heir", true),
+        ("university", false),
+        ("unit", false),
+        ("unique", false),
+        ("user", false),
+        ("useful", false),
+        ("usual", false),
+        ("one", false),
+        ("once", false),
+    ];
+    entries
+        .into_iter()
+        .map(|(word, vowel_sound)| {
+            (
+                word.to_string(),
+                WordFeatures {
+                    vowel_sound: Some(vowel_sound),
+                    ..WordFeatures::default()
+                },
+            )
+        })
+        .collect()
+}
+
+/// Merge host standard overrides with a pack's `[features]` table (local wins).
+pub fn merged_feature_table(local: &FeatureTable) -> FeatureTable {
+    let mut merged = standard_word_features();
+    for (word, features) in local {
+        merged.insert(word.to_lowercase(), *features);
+    }
+    merged
+}
+
+pub fn word_features<'a>(table: &'a FeatureTable, word: &str) -> Option<&'a WordFeatures> {
+    table.get(&word.trim().to_lowercase())
+}
+
+pub fn noun_features_for_word(word: &str, table: &FeatureTable) -> Option<NounFeatures> {
+    let features = word_features(table, word)?;
+    Some(NounFeatures {
+        number: features.number?,
+        animacy: features.animacy,
+    })
 }
 
 /// Return the indefinite article (`a` or `an`) appropriate before `next_word`.
@@ -62,6 +149,37 @@ pub fn check_article_agreement(article: &str, next_word: &str) -> Result<(), Str
         "the" => Ok(()),
         "a" | "an" => {
             let expected = indefinite_article_for(next_word);
+            if article == expected {
+                Ok(())
+            } else {
+                Err(format!(
+                    "article `{article}` does not agree with `{next_word}`; expected `{expected}`"
+                ))
+            }
+        }
+        other => Err(format!("`{other}` is not an English article")),
+    }
+}
+
+pub fn indefinite_article_for_word(next_word: &str, table: &FeatureTable) -> &'static str {
+    if let Some(features) = word_features(table, next_word) {
+        if let Some(vowel_sound) = features.vowel_sound {
+            return if vowel_sound { "an" } else { "a" };
+        }
+    }
+    indefinite_article_for(next_word)
+}
+
+pub fn check_article_agreement_with_features(
+    article: &str,
+    next_word: &str,
+    table: &FeatureTable,
+) -> Result<(), String> {
+    let article = article.trim().to_lowercase();
+    match article.as_str() {
+        "the" => Ok(()),
+        "a" | "an" => {
+            let expected = indefinite_article_for_word(next_word, table);
             if article == expected {
                 Ok(())
             } else {
@@ -216,6 +334,15 @@ pub fn check_determiner_phrase(
     noun: &str,
     noun_features: NounFeatures,
 ) -> Result<(), String> {
+    check_determiner_phrase_with_features(determiners, noun, noun_features, &FeatureTable::new())
+}
+
+pub fn check_determiner_phrase_with_features(
+    determiners: &[&str],
+    noun: &str,
+    noun_features: NounFeatures,
+    table: &FeatureTable,
+) -> Result<(), String> {
     let mut infos = Vec::new();
     for word in determiners {
         if word.trim().is_empty() {
@@ -257,7 +384,7 @@ pub fn check_determiner_phrase(
                 central_kind = Some(info.kind);
                 check_number_requirement(word, info.number, noun, noun_features)?;
                 if info.kind == DeterminerKind::Article {
-                    check_article_agreement(word, noun)?;
+                    check_article_agreement_with_features(word, noun, table)?;
                 }
             }
         }
@@ -448,6 +575,64 @@ mod tests {
         assert!(check_subject_auxiliary(NounFeatures::plural(), "are").is_ok());
         assert!(check_subject_auxiliary(NounFeatures::plural(), "is").is_err());
         assert!(check_subject_auxiliary(NounFeatures::mass(), "is").is_ok());
+    }
+
+    #[test]
+    fn feature_annotations_override_heuristics_and_feed_noun_features() {
+        let mut table = standard_word_features();
+        assert_eq!(indefinite_article_for_word("hour", &table), "an");
+        assert_eq!(indefinite_article_for_word("university", &table), "a");
+        assert!(check_article_agreement_with_features("an", "hour", &table).is_ok());
+        assert!(check_article_agreement_with_features("an", "algorithm", &table).is_ok());
+
+        table.insert(
+            "timer".to_string(),
+            WordFeatures {
+                number: Some(Number::Singular),
+                vowel_sound: Some(false),
+                animacy: Some(Animacy::Inanimate),
+            },
+        );
+        table.insert(
+            "timers".to_string(),
+            WordFeatures {
+                number: Some(Number::Plural),
+                vowel_sound: Some(false),
+                animacy: Some(Animacy::Inanimate),
+            },
+        );
+        table.insert(
+            "alarm".to_string(),
+            WordFeatures {
+                number: Some(Number::Singular),
+                vowel_sound: Some(true),
+                animacy: Some(Animacy::Inanimate),
+            },
+        );
+        let timer = noun_features_for_word("timer", &table).unwrap();
+        assert_eq!(timer.number, Number::Singular);
+        assert_eq!(timer.animacy, Some(Animacy::Inanimate));
+        assert!(check_determiner_phrase_with_features(&["a"], "timer", timer, &table).is_ok());
+        assert!(check_determiner_phrase_with_features(&["an"], "timer", timer, &table).is_err());
+        assert!(check_determiner_phrase_with_features(&["all"], "timer", timer, &table).is_err());
+        let timers = noun_features_for_word("timers", &table).unwrap();
+        assert_eq!(timers.number, Number::Plural);
+        assert!(
+            check_determiner_phrase_with_features(&["all", "the"], "timers", timers, &table)
+                .is_ok()
+        );
+        let alarm = noun_features_for_word("alarm", &table).unwrap();
+        assert!(check_determiner_phrase_with_features(&["an"], "alarm", alarm, &table).is_ok());
+
+        let merged = merged_feature_table(&table);
+        assert_eq!(
+            word_features(&merged, "timer").unwrap().number,
+            Some(Number::Singular)
+        );
+        assert_eq!(
+            word_features(&merged, "hour").unwrap().vowel_sound,
+            Some(true)
+        );
     }
 
     #[test]

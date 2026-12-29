@@ -1,5 +1,18 @@
 # TODO
 
+
+## Experiment branch — semantic features and constraints (`experiment/semantic-features`)
+
+Branched from `master` at `0.1.0-93`; not merged/released while experimental.
+
+- [x] Start branch + initial `grammar.rs` prototype: article sound agreement, number/determiner compatibility, subject–auxiliary agreement, frame prepositions/verbs, tests.
+- [x] Attach feature annotations (`number`, `vowel_sound`, `animacy`) to standard/host feature overrides and local nouns via optional TOML `[features]`; expose merged feature table in `rules_ast` and `CompiledRules::features()`; annotate built-in timers/notes nouns.
+- [ ] Add constrained sentence generator applying feature/agreement checks; compare filtered output with `/tmp/generated_sentences.txt`.
+- [ ] Add `rulesc grammar` / generator preview CLI for authoring previews.
+- [ ] Model agreement/conflict diagnostics in AST/compiler without rejecting permissive runtime matching by default.
+- [ ] Expand frame specs (`timer_title`, `timer_list`, notes frames) and collocation metadata.
+- [ ] Build regression corpus of accepted/rejected generated examples.
+
 ## Documentation / contract
 
 - [ ] Choose final project name / app id (current working name: Sailfish Assistant; directory `sailfish-assistant`)

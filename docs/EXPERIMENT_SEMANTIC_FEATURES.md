@@ -72,9 +72,11 @@ error in matching or package install.
 
 ## Next steps on this branch
 
-- [ ] Attach feature annotations to standard lexicon entries and local
-      nouns (`number`, `vowel_sound`, `animacy`, etc.); consider optional TOML
-      `[features]` in packs.
+- [x] Attach feature annotations to standard lexicon entries and local
+      nouns (`number`, `vowel_sound`, `animacy`, etc.); optional TOML
+      `[features]` in packs and merged into `rules_ast`/`CompiledRules`.
+      Built-in timers/notes now include `[features]` for `timer/timers`,
+      `alarm/alarms`, `note/notes`, `line/lines`, etc.
 - [ ] Add a constrained sentence generator that applies these checks and
       compare its output with `/tmp/generated_sentences.txt`.
 - [ ] Add `rulesc grammar` / generator preview CLI for authoring previews.
@@ -87,6 +89,28 @@ error in matching or package install.
 ## Files touched on this branch
 
 - `crates/assistant-extensions/src/grammar.rs` — feature/agreement/collocation
-  prototype + tests.
-- `crates/assistant-extensions/src/lib.rs` — exposes `pub mod grammar`.
+  prototype + tests (`WordFeatures`, `FeatureTable`, `standard_word_features`,
+  `[features]` merge helpers).
+- `crates/assistant-extensions/src/rules.rs` — `RulePack.features`.
+- `crates/assistant-extensions/src/lib.rs` — exposes `pub mod grammar`,
+  re-exports feature types/checks, exposes features in `RulePackAst` and
+  `CompiledRules::features()`.
+- `crates/assistant-extensions/rules/{timers,notes}.commands.en.toml` — local
+  noun feature annotations.
 - `docs/EXPERIMENT_SEMANTIC_FEATURES.md` — this note.
+
+## `[features]` TOML syntax
+
+```toml
+[features]
+timer = { number = "singular", vowel_sound = false, animacy = "inanimate" }
+timers = { number = "plural", vowel_sound = false, animacy = "inanimate" }
+alarm = { number = "singular", vowel_sound = true, animacy = "inanimate" }
+```
+
+- `number`: `"singular" | "plural" | "mass"`
+- `vowel_sound`: optional bool override for `a`/`an` (otherwise sound heuristic)
+- `animacy`: `"animate" | "inanimate"`
+- Host standard feature overrides (`standard_word_features()`) merge with pack
+  features; local entries win. `rulesc ast` includes the merged `features`
+  table; `CompiledRules::features()` exposes it to tooling/generators.

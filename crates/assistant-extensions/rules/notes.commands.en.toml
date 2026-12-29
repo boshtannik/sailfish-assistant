@@ -24,6 +24,18 @@ opt_article_no_my = "[@article_no_my]"
 last_note = "@opt_article @last_word note"
 content_prefix = "@opt_article_no_my @content_word"
 
+[features]
+note = { number = "singular", vowel_sound = false, animacy = "inanimate" }
+notes = { number = "plural", vowel_sound = false, animacy = "inanimate" }
+line = { number = "singular", vowel_sound = false, animacy = "inanimate" }
+lines = { number = "plural", vowel_sound = false, animacy = "inanimate" }
+text = { number = "singular", vowel_sound = false, animacy = "inanimate" }
+texts = { number = "plural", vowel_sound = false, animacy = "inanimate" }
+paragraph = { number = "singular", vowel_sound = false, animacy = "inanimate" }
+paragraphs = { number = "plural", vowel_sound = false, animacy = "inanimate" }
+item = { number = "singular", vowel_sound = true, animacy = "inanimate" }
+items = { number = "plural", vowel_sound = true, animacy = "inanimate" }
+
 [[commands]]
 name = "note_create"
 action = "notes_create"

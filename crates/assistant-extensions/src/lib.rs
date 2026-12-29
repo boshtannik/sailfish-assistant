@@ -28,6 +28,13 @@ use assistant_contract::{parse_tool_args, ErrorCode, ToolError, ToolResult};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+pub use crate::grammar::{
+    check_article_agreement, check_article_agreement_with_features, check_determiner_phrase,
+    check_determiner_phrase_with_features, check_frame_preposition, check_frame_verb,
+    check_subject_auxiliary, indefinite_article_for, indefinite_article_for_word,
+    merged_feature_table, noun_features_for_word, standard_word_features, word_features, Animacy,
+    FeatureTable, NounFeatures, Number, WordFeatures,
+};
 pub use crate::lexicon::standard_lexicons;
 pub use crate::predicate::{
     evaluate_condition, evaluate_value, parse_condition, BuiltinProvider, HostPredicateProvider,
@@ -202,14 +209,23 @@ pub fn check_extension_dir(dir: &Path) -> Result<ExtensionCheck, String> {
 /// Compiled rules loaded from one `commands.en.toml` source, for CLI/tooling.
 pub struct CompiledRules {
     rules: Vec<rules::CompiledRule>,
+    features: FeatureTable,
 }
 
 impl CompiledRules {
     pub fn from_source(source: &str) -> Result<Self, String> {
         let pack: RulePack =
             toml::from_str(source).map_err(|error| format!("parse commands.en.toml: {error}"))?;
+        let features = grammar::merged_feature_table(&pack.features);
         let compiled = compile_pack("rules", &pack)?;
-        Ok(Self { rules: compiled })
+        Ok(Self {
+            rules: compiled,
+            features,
+        })
+    }
+
+    pub fn features(&self) -> &FeatureTable {
+        &self.features
     }
 
     pub fn find_match(&self, input: &str) -> Option<RuleMatch> {
@@ -244,6 +260,8 @@ pub struct RulePackAst {
     pub lexicons: BTreeMap<String, Vec<String>>,
     pub macros: BTreeMap<String, String>,
     pub definitions: BTreeMap<String, Value>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub features: FeatureTable,
     pub commands: Vec<CommandAst>,
 }
 
@@ -320,12 +338,14 @@ pub fn rules_ast(source: &str) -> Result<RulePackAst, String> {
                 .collect(),
         })
         .collect();
+    let features = grammar::merged_feature_table(&pack.features);
     Ok(RulePackAst {
         language_version: pack.language_version,
         locale: pack.locale,
         lexicons: pack.lexicons,
         macros: pack.macros,
         definitions: pack.definitions,
+        features,
         commands,
     })
 }
@@ -4460,6 +4480,59 @@ patterns = ["@article thing"]
         let compiled = CompiledRules::from_source(overridden).unwrap();
         assert!(compiled.find_match("custom thing").is_some());
         assert!(compiled.find_match("the thing").is_none());
+    }
+
+    #[test]
+    fn feature_annotations_load_into_ast_and_drive_agreement_checks() {
+        let source = r#"
+language_version = 1
+[features]
+widget = { number = "singular", vowel_sound = false, animacy = "inanimate" }
+widgets = { number = "plural", vowel_sound = false, animacy = "inanimate" }
+[[commands]]
+name = "widget"
+action = "system_reply"
+patterns = ["widget"]
+"#;
+        let ast = rules_ast(source).unwrap();
+        assert_eq!(ast.features["widget"].number, Some(Number::Singular));
+        assert_eq!(ast.features["widget"].vowel_sound, Some(false));
+        assert_eq!(ast.features["widget"].animacy, Some(Animacy::Inanimate));
+        let value = serde_json::to_value(&ast).unwrap();
+        assert_eq!(value["features"]["widget"]["number"], "singular");
+        assert_eq!(value["features"]["widget"]["animacy"], "inanimate");
+        let compiled = CompiledRules::from_source(source).unwrap();
+        assert_eq!(
+            noun_features_for_word("widgets", compiled.features())
+                .unwrap()
+                .number,
+            Number::Plural
+        );
+
+        let timers = rules_ast(include_str!("../rules/timers.commands.en.toml")).unwrap();
+        let timer = noun_features_for_word("timer", &timers.features).unwrap();
+        assert_eq!(timer.number, Number::Singular);
+        assert_eq!(timer.animacy, Some(Animacy::Inanimate));
+        assert!(
+            check_determiner_phrase_with_features(&["a"], "timer", timer, &timers.features).is_ok()
+        );
+        assert!(
+            check_determiner_phrase_with_features(&["an"], "timer", timer, &timers.features)
+                .is_err()
+        );
+        let timers_features = noun_features_for_word("timers", &timers.features).unwrap();
+        assert_eq!(timers_features.number, Number::Plural);
+        assert!(check_determiner_phrase_with_features(
+            &["all", "the"],
+            "timers",
+            timers_features,
+            &timers.features
+        )
+        .is_ok());
+        assert!(
+            check_determiner_phrase_with_features(&["all"], "timer", timer, &timers.features)
+                .is_err()
+        );
     }
 
     #[test]
