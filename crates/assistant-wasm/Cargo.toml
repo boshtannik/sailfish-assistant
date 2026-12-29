@@ -1,0 +1,18 @@
+[package]
+name = "assistant-wasm"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Sandboxed WASM plugin runtime prototype for Sailfish Assistant MCP plugins"
+
+[dependencies]
+assistant-contract.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+wasmi.workspace = true
+
+[dev-dependencies]
+assistant-core.workspace = true
+schemars.workspace = true
+serde.workspace = true
+tempfile.workspace = true

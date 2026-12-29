@@ -113,3 +113,13 @@ Chronological decision log for the new Sailfish Assistant project. Status values
 - **Status:** Accepted
 - **Decision:** Add an adapter for local OpenAI-compatible `/v1/chat/completions` servers with tool-calling support (e.g. llama.cpp server / local Ollama-compatible endpoint). It accepts only loopback plain HTTP endpoints (`127.0.0.1`, `localhost`, `[::1]`) to preserve the fully-local rule by construction. It sends the full transcript and tool schemas as function tools, maps the first returned tool call to `ModelAction::CallTool`, and passes malformed tool-argument JSON through as a string so the plugin rejects it with a structured error and the model can retry.
 - **Why:** Allows real local-model testing on PC without committing to an embedded runtime yet; the `Model` trait keeps the adapter replaceable.
+
+## D-023 — WASM runtime prototype based on `wasmi` with ABI v0
+- **Status:** Accepted (prototype)
+- **Decision:** Use `wasmi` as the embedded WASM interpreter for the first plugin runtime prototype (`crates/assistant-wasm`). ABI v0 loads a module with exported `memory`, `alloc`, `dealloc`, `call_tool`; requests/responses are JSON over linear memory; fuel metering is enabled per tool call; no host imports are allowed yet. Package metadata is validated with the same contract validator before loading. The ABI is documented in `docs/WASM_ABI.md`.
+- **Why:** Proves sandboxed plugin loading, dispatch, ToolResult validation, bounds checks and runaway-loop protection early while keeping the runtime pure-Rust/portable. Host capability imports and a Rust SDK are the next ABI revision.
+
+## D-024 — Embedded LLM inference deferred until after the PC/plugin prototype
+- **Status:** Accepted
+- **Decision:** For now local models run in an external local OpenAI-compatible server (llama.cpp server / Ollama-compatible) reached over loopback HTTP. Embedded inference (`llama-cpp-2` bindings or pure-Rust `candle`, evaluated for PC and Sailfish aarch64) is a separate Stage 3 milestone behind the existing `Model` trait.
+- **Why:** Keeps PC prototyping fast and model-agnostic; the adapter boundary means an embedded backend can be added later without touching plugins or policy code.

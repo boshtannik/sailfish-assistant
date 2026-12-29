@@ -1,6 +1,6 @@
 # Architecture
 
-Status: draft design for the new project.
+Status: draft design; Stage 1 PC prototype + WASM ABI v0 runtime spike implemented (`docs/ROADMAP.md`).
 
 ## Overview
 

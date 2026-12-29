@@ -2,7 +2,8 @@
 
 A fully local assistant for Sailfish OS: a local LLM core with a text-first interface, extensible through community MCP plugins that safely control the phone through host capabilities.
 
-**Status:** Stage 1 PC prototype skeleton implemented — text-only core, contract library, timers/notes reference plugins, `mcp-lint`, a deterministic dev CLI, and a local OpenAI-compatible LLM adapter. WASM runtime/loader not yet implemented.
+**Status:** text-only PC prototype + first WASM runtime slice. Core, contract, `timers`/`notes` plugins, `mcp-lint`, local OpenAI-compatible HTTP LLM adapter, and a `wasmi`-based WASM plugin loader/dispatcher (no host capability imports yet) are implemented.
+> **LLM note:** inference currently runs in an **external local server** (e.g. llama.cpp server / Ollama-compatible) over loopback HTTP; the Rust code is the adapter/client. Embedded/on-device inference is Stage 3 of the roadmap.
 
 This is a clean start. The earlier `glas` design is not carried forward as an architectural constraint.
 
@@ -26,8 +27,10 @@ This is a clean start. The earlier `glas` design is not carried forward as an ar
 
 ## Documentation
 
+- [`docs/ROADMAP.md`](docs/ROADMAP.md) — staged roadmap with current position
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — components, data flow, plugin model, permissions, trust boundaries
 - [`docs/MCP_CONTRACT.md`](docs/MCP_CONTRACT.md) — draft contract v0.1 for MCP plugins and `mcp-lint`
+- [`docs/WASM_ABI.md`](docs/WASM_ABI.md) — low-level WASM plugin ABI v0 prototype
 - [`docs/DECISIONS.md`](docs/DECISIONS.md) — recorded design decisions
 - [`docs/GLOSSARY.md`](docs/GLOSSARY.md) — shared terms
 - [`docs/LOG.md`](docs/LOG.md) — chronological project log
@@ -78,6 +81,7 @@ Current prototype layout:
 - `crates/assistant-core` — model trait, transcript/audit, plugin registry, risk-based confirmation policy, bounded tool loop
 - `crates/assistant-plugins` — `timers` (in-memory PC backend) and `notes` (plain `.txt` files)
 - `crates/assistant-llm` — local OpenAI-compatible `/v1/chat/completions` adapter with tool-call support, loopback-only
+- `crates/assistant-wasm` — `wasmi` sandboxed WASM plugin runtime prototype (ABI v0; host capability imports not yet)
 - `crates/mcp-lint` — strict contract checker, badge printer, docs generator
 - `crates/assistant-cli` — interactive text CLI + scripted demo; deterministic dev model or `--llm-model` for a local server
 

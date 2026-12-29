@@ -54,7 +54,10 @@
 - [x] `mcp-lint check`, `docs`, `badge` on generated `PackageMetadata` JSON
 - [ ] `mcp.toml` manifest loading / package directory layout (`mcp.toml` + generated metadata) in `mcp-lint` (currently metadata JSON includes manifest)
 - [ ] Rust derive/macro SDK for typed tools and auto-generated `<resource>_help`
-- [ ] WASM plugin loader + host capability bridge prototype
+- [x] WASM plugin loader prototype (`wasmi`): load module, call tool, validate `ToolResult`, fuel metering, limits, trap handling
+- [ ] Host capability bridge/imports for WASM plugins (timers/notes access from inside sandbox)
+- [ ] Rust plugin SDK/macros for typed tools + metadata/help + WASM exports
+- [ ] Package-dir loading (`mcp.toml` + metadata + `.wasm`) in `mcp-lint` and host install flow
 - [ ] Native fallback manifest/runtime support
 - [ ] Example community plugin template
 - [ ] Multi-version contract registry in host/linter (only 0.1 exists now)

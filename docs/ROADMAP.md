@@ -1,0 +1,67 @@
+# Roadmap
+
+Status: 2026-12-29. Legend: `[x]` done, `[~]` in progress / partial, `[ ]` planned.
+
+**Current position:** end of Stage 1 PC prototype + first slice of Stage 2 (WASM runtime spike). The local LLM is currently reached through a **local OpenAI-compatible HTTP server**, not an embedded inference library; embedded inference is Stage 3.
+
+## Stage 0 — Foundation and contracts
+
+- [x] Fresh design, decisions log, architecture, glossary
+- [x] MCP contract v0.1 draft (`docs/MCP_CONTRACT.md`)
+- [x] Strict `mcp-lint` validation, generated docs, badge output (`check`, `docs`, `badge`, `--format json`)
+- [x] Multi-version contract policy recorded (D-017; only 0.1 exists now)
+- [ ] Freeze contract v0.1 snapshot under `docs/contracts/0.1.md`
+- [ ] Package layout `mcp.toml` + generated metadata (`metadata.json`) loading in `mcp-lint` and host
+
+## Stage 1 — PC text prototype  ← mostly done
+
+- [x] Cargo workspace: contract, core, plugins, LLM adapter, `mcp-lint`, CLI
+- [x] Text-only core, transcript + audit log, bounded tool loop
+- [x] Risk-based confirmations and host-side permission checks
+- [x] Built-in `timers` plugin (in-memory PC backend)
+- [x] Built-in `notes` plugin (plain `.txt`, list/search/get/create/append, path confinement, atomic write)
+- [x] Dev text model + scripted end-to-end demo
+- [x] Local OpenAI-compatible HTTP LLM adapter (loopback-only, function tools, tool-result transcript mapping)
+- [ ] Benchmark/tune a real local model server with timers + notes
+- [ ] Persist transcript/audit to disk
+- [ ] Explicit prompt-injection regression test (tool output cannot bypass policy)
+- [ ] CLI/package install flow validating a downloaded package and showing the `mcp-lint` badge
+
+## Stage 2 — WASM plugin runtime and tooling  ← just started
+
+- [x] `wasmi` runtime prototype (`crates/assistant-wasm`): load module, call tool, parse `ToolResult`, fuel metering, trap isolation
+- [x] WASM ABI v0 prototype (`docs/WASM_ABI.md`): exported `memory`, `alloc`, `dealloc`, `call_tool`
+- [ ] Host capability imports / bridge for WASM plugins (timers/notes access from inside the sandbox)
+- [ ] Rust plugin SDK/macros: typed tool definitions → metadata, help, WASM exports
+- [ ] Package directory loading + install-time `mcp-lint` validation/badge in the host
+- [ ] Native fallback loader (per-architecture binaries)
+- [ ] Example community WASM plugin and template
+- [ ] Multi-version contract/validator registry tests
+
+## Stage 3 — On-device / embedded LLM backend  ← planned
+
+Current state: models run in an **external local server** (llama.cpp server / Ollama-compatible) reached over loopback HTTP. The Rust code only implements the adapter/client.
+
+- [ ] Decide inference backend for PC + Sailfish aarch64:
+  - `llama-cpp-2` (Rust bindings to llama.cpp; broad GGUF support, native build)
+  - pure-Rust `candle` backend (model-specific code; previously ran on Xperia 10 IV in an old project)
+  - external local server process (current adapter; simplest, already works)
+- [ ] Implement embedded `Model` adapter or sidecar runner behind the existing `Model` trait
+- [ ] Benchmark on PC and Xperia 10 IV (latency, RAM, tokens/s, tool-call reliability)
+- [ ] Model selection + prompt/tool-format tuning for small non-thinking instruct models
+
+## Stage 4 — Sailfish OS integration  ← planned
+
+- [ ] Sailfish UI (QML/Silica or chosen frontend) + permission/confirmation sheet
+- [ ] Sailfish `timed` D-Bus backend for timers
+- [ ] Notes directory mapping/configuration on Sailfish
+- [ ] On-device local LLM runtime integration / packaging
+- [ ] RPM packaging and `mbuild` integration
+- [ ] Voice later: local STT (whisper.cpp etc.) and TTS (piper etc.)
+
+## Stage 5 — Community ecosystem  ← planned
+
+- [ ] Plugin distribution (OpenRepos etc.), template repo, author docs, conformance CLI
+- [ ] More capabilities: alarms, calendar, email, system notifications, etc.
+- [ ] Community plugin catalogue and compatibility matrix
+- [ ] Multi-version contract migration examples and deprecation tooling

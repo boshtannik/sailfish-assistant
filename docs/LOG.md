@@ -61,3 +61,16 @@ Reviewed the docs as a new project member and adjusted:
 - Added 4 local mock-server tests for request shape, tool-call parsing, tool-result transcript conversion, malformed arguments and loopback restriction.
 - Verified with an end-to-end mock local server through the CLI (tool call → timer → final reply).
 - `cargo test --workspace` now 30 tests passing; `cargo clippy --workspace --all-targets -- -D warnings` clean.
+
+## 2026-12-29 — Roadmap + WASM runtime prototype (`assistant-wasm`)
+
+- Added `docs/ROADMAP.md` with staged checklist and current position (end of Stage 1 + first slice of Stage 2).
+- Added `crates/assistant-wasm` using `wasmi`:
+  - loads package metadata (validated via contract) + `.wasm`/WAT module from bytes or package directory
+  - ABI v0: exported `memory`, `alloc`, `dealloc`, `call_tool`; JSON request/response over linear memory
+  - bounds checks, request/response size limits, `ToolResult` JSON + envelope validation
+  - fuel metering per call (default 1,000,000); infinite loop/trap returns structured `failed` and plugin remains callable
+  - missing exports/imports rejected at load; runtime must be `wasm`
+- Added `docs/WASM_ABI.md` and D-023/D-024.
+- 7 WASM tests passing, including integration through `Core` + `PluginRegistry`; full workspace tests: 37 passing.
+- Not yet: host capability imports, WASM SDK/macros, package-dir loading in `mcp-lint`/host install flow, native fallback.
