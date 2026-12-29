@@ -6,6 +6,7 @@
 //! WASM extension action binary. No LLM or MCP tool-calling prompt is involved.
 
 mod datetime;
+mod lexicon;
 mod predicate;
 mod rules;
 mod wasm;
@@ -26,6 +27,7 @@ use assistant_contract::{parse_tool_args, ErrorCode, ToolError, ToolResult};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+pub use crate::lexicon::standard_lexicons;
 pub use crate::predicate::{
     evaluate_condition, evaluate_value, parse_condition, BuiltinProvider, HostPredicateProvider,
     PredicateExpr, PredicateProvider, ValueExpr,
@@ -267,11 +269,24 @@ pub struct PatternAst {
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PatternAstNode {
-    Literal { text: String },
-    And { children: Vec<PatternAstNode> },
-    Or { choices: Vec<PatternAstNode> },
-    Optional { children: Vec<PatternAstNode> },
-    Slot { name: String, parser: String },
+    Literal {
+        text: String,
+    },
+    And {
+        children: Vec<PatternAstNode>,
+    },
+    Or {
+        choices: Vec<PatternAstNode>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        group: Option<String>,
+    },
+    Optional {
+        children: Vec<PatternAstNode>,
+    },
+    Slot {
+        name: String,
+        parser: String,
+    },
 }
 
 /// Parse and validate a `commands.en.toml` draft and return its expanded AST
@@ -319,13 +334,14 @@ fn parts_ast(parts: &[Part]) -> Vec<PatternAstNode> {
         .iter()
         .map(|part| match part {
             Part::Literal(text) => PatternAstNode::Literal { text: text.clone() },
-            Part::Alt(branches) => PatternAstNode::Or {
+            Part::Alt { branches, group } => PatternAstNode::Or {
                 choices: branches
                     .iter()
                     .map(|branch| PatternAstNode::And {
                         children: parts_ast(branch),
                     })
                     .collect(),
+                group: group.clone(),
             },
             Part::Optional(inner) => PatternAstNode::Optional {
                 children: parts_ast(inner),
@@ -2238,7 +2254,7 @@ impl ExtensionRuntime {
     }
 }
 
-const BUILTIN_SEED_GENERATION: &str = "builtin-rules-15";
+const BUILTIN_SEED_GENERATION: &str = "builtin-rules-16";
 
 fn seed_builtin_extensions(extensions_dir: &Path) {
     // Migrate release 65/66 monolithic core-en to the split built-ins once.
@@ -4382,6 +4398,67 @@ else = { reply = "timer missing" }
         );
         let cancelled = runtime.handle_text("no").unwrap();
         assert_eq!(cancelled.reply, "Okay, cancelled.");
+    }
+
+    #[test]
+    fn standard_lexicons_are_shared_across_packs_and_named_in_ast() {
+        let source = r#"
+language_version = 1
+[[commands]]
+name = "cancel_thing"
+action = "timers_cancel"
+patterns = ["@verb_cancel (@article|@ownership) timer"]
+[[commands]]
+name = "move_it"
+action = "system_reply"
+patterns = ["move it @prep_over the box", "move it @prep_under the box"]
+[[commands]]
+name = "positive"
+action = "system_reply"
+patterns = ["@verb_positive it"]
+[[commands]]
+name = "negative"
+action = "system_reply"
+patterns = ["@verb_negative it"]
+"#;
+        let check = check_rules_source(source).unwrap();
+        assert_eq!(check.commands, 4);
+        let compiled = CompiledRules::from_source(source).unwrap();
+        for sentence in [
+            "cancel my timer",
+            "stop the timer",
+            "remove a timer",
+            "move it over the box",
+            "move it under the box",
+            "create it",
+            "destroy it",
+            "subtract it",
+        ] {
+            assert!(
+                compiled.find_match(sentence).is_some(),
+                "standard groups should match `{sentence}`"
+            );
+        }
+        let ast = serde_json::to_value(rules_ast(source).unwrap()).unwrap();
+        let text = serde_json::to_string(&ast).unwrap();
+        assert!(text.contains("\"group\":\"verb_cancel\""), "{text}");
+        assert!(text.contains("\"group\":\"article\""), "{text}");
+        assert!(text.contains("\"group\":\"ownership\""), "{text}");
+        assert!(text.contains("\"group\":\"prep_over\""), "{text}");
+
+        // Local lexicons override standard groups for self-contained packs.
+        let overridden = r#"
+language_version = 1
+[lexicons]
+article = ["custom"]
+[[commands]]
+name = "thing"
+action = "system_reply"
+patterns = ["@article thing"]
+"#;
+        let compiled = CompiledRules::from_source(overridden).unwrap();
+        assert!(compiled.find_match("custom thing").is_some());
+        assert!(compiled.find_match("the thing").is_none());
     }
 
     #[test]

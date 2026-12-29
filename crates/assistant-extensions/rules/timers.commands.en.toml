@@ -2,34 +2,29 @@ language_version = 1
 locale = "en"
 
 [lexicons]
-duration_verb = ["set", "start", "create", "make"]
 remind_phrase = ["remind me", "alert me", "notify me"]
-ask_word = ["what", "which"]
-show_verb = ["show", "list", "display", "give", "tell"]
-cancel_verb = ["cancel", "stop", "remove", "delete", "abort"]
 timer_noun = ["timer", "timers"]
-timer_owner = ["the", "my", "all", "all the", "all my"]
 timer_state = ["available", "active", "running", "there"]
 alarm_phrase = [
   "wake me up",
   "wake me",
   "wake up",
   "wakeup",
-  "set [an] alarm",
-  "set [a] wake up alarm",
-  "set [a] wakeup alarm",
+  "set [@article] alarm",
+  "set [@article] wake up alarm",
+  "set [@article] wakeup alarm",
   "alarm",
 ]
 
 [macros]
-timer_question = "@ask_word [did] [@timer_owner] @timer_noun are [@timer_state]"
-timer_title = "(to|for|about) [a|an|the] {title:rest}"
+timer_question = "@wh_choice [did] [@quantifier_all] [@article|@ownership] @timer_noun are [@timer_state]"
+timer_title = "(@prep_to|@prep_for|@prep_topic) [@article] {title:rest}"
 
 [[commands]]
 name = "timer_create"
 action = "timers_create"
 patterns = [
-  "@duration_verb [a] timer for {duration:duration} [@timer_title]",
+  "@verb_schedule [@article] timer for {duration:duration} [@timer_title]",
   "@remind_phrase in {duration:duration} [@timer_title]",
   "timer for {duration:duration} [@timer_title]",
 ]
@@ -48,10 +43,10 @@ name = "wake_up"
 action = "timers_wake"
 patterns = [
   # Typed parsers: duration creates countdown timer, clock creates Clock alarm.
-  "@alarm_phrase [at|in|after|for] {when:duration}",
-  "@alarm_phrase [at|in|after|for] {when:clock}",
+  "@alarm_phrase [@prep_time] {when:duration}",
+  "@alarm_phrase [@prep_time] {when:clock}",
   # Fallback captures unknown text so timers_wake can ask for clarification.
-  "@alarm_phrase [at|in|after|for] {when:rest}",
+  "@alarm_phrase [@prep_time] {when:rest}",
 ]
 arguments = { when = "{when}", title = "Wake up" }
 reply = "Wake-up alarm set in {result.wake_in} (id {result.timer.id})."
@@ -61,10 +56,11 @@ name = "timer_list"
 action = "timers_list"
 patterns = [
   "timers",
-  "@show_verb [me] [@timer_owner] @timer_noun",
-  "@timer_owner @timer_noun",
-  "@ask_word are [@timer_owner] @timer_noun",
-  "@ask_word @timer_noun do i have",
+  "@verb_show [me] [@quantifier_all] [@article|@ownership] @timer_noun",
+  "@quantifier_all [@article|@ownership] @timer_noun",
+  "(@article|@ownership) @timer_noun",
+  "@wh_choice are [@quantifier_all] [@article|@ownership] @timer_noun",
+  "@wh_choice @timer_noun do i have",
   "@timer_question",
 ]
 
@@ -72,17 +68,17 @@ patterns = [
 name = "timer_cancel_current"
 action = "timers_cancel"
 patterns = [
-  "@cancel_verb [the|my] timer",
-  "@cancel_verb it",
-  "timer @cancel_verb",
+  "@verb_cancel [@article|@ownership] @timer_noun",
+  "@verb_cancel it",
+  "@timer_noun @verb_cancel",
 ]
 
 [[commands]]
 name = "timer_cancel"
 action = "timers_cancel"
 patterns = [
-  "@cancel_verb [the|my] timer [number] {id:rest}",
-  "timer @cancel_verb [number] {id:rest}",
+  "@verb_cancel [@quantifier_all] [@article|@ownership] @timer_noun [number] {id:rest}",
+  "@timer_noun @verb_cancel [number] {id:rest}",
 ]
 arguments = { id = "{id}" }
 
@@ -90,9 +86,9 @@ arguments = { id = "{id}" }
 name = "timer_get"
 action = "timers_get"
 patterns = [
-  "timer get {id:rest}",
-  "timer status {id:rest}",
-  "@show_verb [me] timer [number] {id:rest}",
-  "@show_verb [me] [the|my] timer [number] {id:rest}",
+  "@timer_noun get {id:rest}",
+  "@timer_noun status {id:rest}",
+  "@verb_show [me] @timer_noun [number] {id:rest}",
+  "@verb_show [me] [@article|@ownership] @timer_noun [number] {id:rest}",
 ]
 arguments = { id = "{id}" }

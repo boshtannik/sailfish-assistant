@@ -63,6 +63,8 @@ if = 'all($polite, not(equals($name, "nobody")))'
 else = { reply = "I won't greet that name." }   # `otherwise` is an accepted alias
 ```
 
+**Shared semantic groups:** every pack can use host standard lexicons such as `@article`, `@ownership`, `@prep_to`/`@prep_over`/`@prep_under`, `@verb_positive`/`@verb_negative`, `@verb_cancel`, `@verb_show`, `@verb_query`, etc. without redeclaring raw word lists; local `[lexicons]` override a standard group of the same name. AST output preserves the `group` name on lexicon alternatives. See `docs/LANGUAGE_NOTEBOOK.md` for the ontology notes and `docs/RULES_LANGUAGE.md` for the full list.
+
 Pattern syntax (shared Rust parser on the host):
 
 - literal words, case-insensitive

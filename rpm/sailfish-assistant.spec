@@ -1,7 +1,7 @@
 Name:       sailfish-assistant
 Summary:    Local assistant app and CLI for Sailfish OS
 Version:    0.1.0
-Release:    92
+Release:    93
 Group:      Applications/System
 License:    MIT
 URL:        https://github.com/boshtannik/sailfish-assistant
@@ -78,6 +78,7 @@ desktop-file-install --delete-original \
 install -Dm644 README.md %{buildroot}%{_datadir}/doc/%{name}/README.md
 install -Dm644 docs/contracts/0.1.md %{buildroot}%{_datadir}/doc/%{name}/MCP_CONTRACT_0.1.md
 install -Dm644 docs/RULES_LANGUAGE.md %{buildroot}%{_datadir}/doc/%{name}/RULES_LANGUAGE.md
+install -Dm644 docs/LANGUAGE_NOTEBOOK.md %{buildroot}%{_datadir}/doc/%{name}/LANGUAGE_NOTEBOOK.md
 
 %check
 if nm -D /home/mersdk/cargo-cache/cargo/release/aarch64-unknown-linux-gnu/release/harbour-sailfish-assistant | grep " T main$" > /dev/null; then
@@ -103,9 +104,10 @@ fi
 %{_datadir}/doc/%{name}/README.md
 %{_datadir}/doc/%{name}/MCP_CONTRACT_0.1.md
 %{_datadir}/doc/%{name}/RULES_LANGUAGE.md
+%{_datadir}/doc/%{name}/LANGUAGE_NOTEBOOK.md
 
 %changelog
-* Tue Dec 29 2026 boshtannik <boshtannik@gmail.com> - 0.1.0-92
+* Tue Dec 29 2026 boshtannik <boshtannik@gmail.com> - 0.1.0-93
 - Sailfish Silica GUI app, launcher icon and desktop entry; Jolla Notes backend
 * Tue Dec 29 2026 boshtannik <boshtannik@gmail.com> - 0.1.0-1
 - Initial headless CLI package for Sailfish OS

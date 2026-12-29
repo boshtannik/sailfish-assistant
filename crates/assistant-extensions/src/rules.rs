@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::datetime;
+use crate::lexicon::standard_lexicons;
 use crate::predicate::{
     collect_refs, evaluate_condition, parse_condition, HostPredicateProvider, PredicateExpr,
     PredicateProvider,
@@ -120,9 +121,16 @@ enum ProgramNode {
 #[derive(Debug, Clone)]
 pub enum Part {
     Literal(String),
-    Alt(Vec<Vec<Part>>),
+    Alt {
+        branches: Vec<Vec<Part>>,
+        /// Original lexicon group name when this alternative came from `@name`.
+        group: Option<String>,
+    },
     Optional(Vec<Part>),
-    Slot { name: String, kind: SlotKind },
+    Slot {
+        name: String,
+        kind: SlotKind,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -192,17 +200,17 @@ pub fn compile_pack(extension_id: &str, pack: &RulePack) -> Result<Vec<CompiledR
             }
         }
     }
-    if let Some(name) = pack
-        .macros
-        .keys()
-        .find(|name| pack.lexicons.contains_key(*name))
-    {
+    let mut lexicons = standard_lexicons();
+    for (name, entries) in &pack.lexicons {
+        lexicons.insert(name.clone(), entries.clone());
+    }
+    if let Some(name) = pack.macros.keys().find(|name| lexicons.contains_key(*name)) {
         return Err(format!(
             "extension `{extension_id}`: `@{name}` is defined as both a lexicon and a macro"
         ));
     }
     let context = TemplateContext {
-        lexicons: &pack.lexicons,
+        lexicons: &lexicons,
         macros: &pack.macros,
     };
     let mut out = Vec::new();
@@ -485,7 +493,7 @@ fn collect_slots(parts: &[Part], slots: &mut BTreeMap<String, SlotKind>) -> Resu
     for part in parts {
         match part {
             Part::Literal(_) => {}
-            Part::Alt(branches) => {
+            Part::Alt { branches, .. } => {
                 for branch in branches {
                     collect_slots(branch, slots)?;
                 }
@@ -692,7 +700,7 @@ fn build_program_seq(parts: &[Part], next: usize, nodes: &mut Vec<ProgramNode>) 
                 });
                 nodes.len() - 1
             }
-            Part::Alt(branches) => {
+            Part::Alt { branches, .. } => {
                 let starts = branches
                     .iter()
                     .map(|branch| build_program_seq(branch, next, nodes))
@@ -1112,7 +1120,7 @@ fn total_literal_count(parts: &[Part]) -> usize {
         .iter()
         .map(|part| match part {
             Part::Literal(_) => 1,
-            Part::Alt(branches) => branches
+            Part::Alt { branches, .. } => branches
                 .iter()
                 .map(|branch| total_literal_count(branch))
                 .max()
@@ -1128,7 +1136,7 @@ fn required_literal_count(parts: &[Part]) -> usize {
         .iter()
         .map(|part| match part {
             Part::Literal(_) => 1,
-            Part::Alt(branches) => branches
+            Part::Alt { branches, .. } => branches
                 .iter()
                 .map(|branch| required_literal_count(branch))
                 .min()
@@ -1144,7 +1152,7 @@ fn required_literal_chars(parts: &[Part]) -> usize {
         .iter()
         .map(|part| match part {
             Part::Literal(word) => word.len(),
-            Part::Alt(branches) => branches
+            Part::Alt { branches, .. } => branches
                 .iter()
                 .map(|branch| required_literal_chars(branch))
                 .max()
@@ -1160,7 +1168,9 @@ fn count_slots(parts: &[Part]) -> usize {
         .iter()
         .map(|part| match part {
             Part::Literal(_) => 0,
-            Part::Alt(branches) => branches.iter().map(|b| count_slots(b)).max().unwrap_or(0),
+            Part::Alt { branches, .. } => {
+                branches.iter().map(|b| count_slots(b)).max().unwrap_or(0)
+            }
             Part::Optional(seq) => count_slots(seq),
             Part::Slot { kind, .. } => slot_weight(*kind),
         })
@@ -1215,7 +1225,10 @@ impl TemplateParser<'_> {
                             _ => return Err("unterminated alternative `(`".to_string()),
                         }
                     }
-                    parts.push(Part::Alt(branches));
+                    parts.push(Part::Alt {
+                        branches,
+                        group: None,
+                    });
                 }
                 '[' => {
                     self.pos += 1;
@@ -1235,7 +1248,10 @@ impl TemplateParser<'_> {
                     let inner = if branches.len() == 1 {
                         branches.remove(0)
                     } else {
-                        vec![Part::Alt(branches)]
+                        vec![Part::Alt {
+                            branches,
+                            group: None,
+                        }]
                     };
                     parts.push(Part::Optional(inner));
                 }
@@ -1318,7 +1334,10 @@ impl TemplateParser<'_> {
                         if branches.len() == 1 {
                             parts.extend(branches.pop().unwrap());
                         } else {
-                            parts.push(Part::Alt(branches));
+                            parts.push(Part::Alt {
+                                branches,
+                                group: Some(name),
+                            });
                         }
                     } else if let Some(fragment) = self.context.macros.get(&name) {
                         let (expanded, _) = parse_template(fragment, self.context, &stack)
@@ -1383,7 +1402,7 @@ fn match_seq_into(
                 match_seq_into(rest, tokens, pos + 1, captures, out);
             }
         }
-        Part::Alt(branches) => {
+        Part::Alt { branches, .. } => {
             for branch in branches {
                 for (branch_pos, branch_captures) in match_seq(branch, tokens, pos, captures) {
                     match_seq_into(rest, tokens, branch_pos, &branch_captures, out);

@@ -98,6 +98,32 @@ slot_type  := "rest" | "number" | "duration" | "date" | "clock"
             | "time_offset" | "digits"   # omitted = "word"
 ```
 
+### Standard host lexicons
+
+Every pack also gets a host-provided semantic lexicon table (see `standard_lexicons()`).
+Templates may reference these groups without declaring them locally:
+
+- Function classes: `@article` (`a/an/the`), `@ownership` (`my/your/his/her/...`),
+  `@demonstrative`, `@wh_choice` (`what/which`), `@wh_word`,
+  `@quantifier_all`, `@conjunction`, `@pronoun`.
+- Preposition/direction families: `@prep_to`, `@prep_from`, `@prep_for`,
+  `@prep_topic`, `@prep_with`, `@prep_in`, `@prep_out`, `@prep_over`,
+  `@prep_under`, `@prep_left`, `@prep_right`, `@prep_up`, `@prep_down`,
+  `@prep_before`, `@prep_after`, `@prep_between`, `@prep_location`,
+  `@prep_time`, and umbrella `@preposition`.
+- Verb polarity/action families: `@verb_positive`, `@verb_negative`,
+  `@verb_create`, `@verb_remove`, `@verb_cancel`, `@verb_show`, `@verb_query`,
+  `@verb_change`, `@verb_move`, `@verb_schedule`, `@verb_help`.
+- State helper: `@state_active`.
+
+Local `[lexicons]` entries override a standard group of the same name, so packs
+remain self-contained; a local macro colliding with a standard lexicon is
+rejected as a lexicon/macro collision. AST output includes the group name on
+expanded lexicon alternatives: `{"kind":"or","group":"verb_cancel",...}`
+(omitted for plain `(a|b)` alternatives). See
+[`LANGUAGE_NOTEBOOK.md`](LANGUAGE_NOTEBOOK.md) for the design rationale and
+planned semantic metadata (opposites, polarity).
+
 Lexicons and macros contain pattern fragments parsed with the same grammar and may reference other lexicons/macros. Validation rejects:
 
 - unknown `@name`
@@ -415,7 +441,7 @@ Pattern AST node kinds (natural-language operators):
 |---|---|---|
 | `literal` | `text` | one exact word |
 | `and` | `children`: ordered node array | ordered token sequence inside a pattern/branch |
-| `or` | `choices`: array of `and` nodes | alternative branches `(a\|b)` or lexicon class |
+| `or` | `choices`: array of `and` nodes; optional `group` | alternative branches `(a\|b)` or lexicon class (lexicon expansions carry `group: "<name>"`) |
 | `optional` | `children`: node array | optional `[ … ]` (may match or skip) |
 | `slot` | `name`, `parser` | typed capture, e.g. `parser: "rest"`, `"clock"`, `"digits"` |
 
