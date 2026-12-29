@@ -167,3 +167,6 @@ Reviewed the docs as a new project member and adjusted:
   - downloaded Qwen2.5-0.5B-Instruct Q4_K_M (491 MB) and verified a real tool call (timer create) on PC; debug run measured ~25 s incl. load; follow-up turn quality of 0.5B remains weak → tuning/larger model open
 - Added timed backend fake-runner tests + embedded parser/system-prompt tests; docs `docs/SAILFISH.md`.
 - Workspace tests: **63 passing** default; embedded llm tests 7 passing with feature. Clippy clean (default + embedded).
+- Added `docs/PLUGIN_AUTHORING.md` and linked it from README; Stage 5 authoring/conformance tooling marked done.
+- Verified both RPM release 4 and headless binary on Xperia 10 IV; cleaned up test files/events from phone afterwards.
+- Commit `d968d17` pushed (timed backend, RPM packaging, embedded llama.cpp, docs).

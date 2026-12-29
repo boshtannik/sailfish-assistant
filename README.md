@@ -33,6 +33,8 @@ This is a clean start. The earlier `glas` design is not carried forward as an ar
 - [`docs/MCP_CONTRACT.md`](docs/MCP_CONTRACT.md) — current contract v0.1 for MCP plugins and `mcp-lint`
 - [`docs/contracts/0.1.md`](docs/contracts/0.1.md) — frozen v0.1 spec snapshot with implementation appendix
 - [`docs/WASM_ABI.md`](docs/WASM_ABI.md) — low-level WASM plugin ABI v0 prototype
+- [`docs/PLUGIN_AUTHORING.md`](docs/PLUGIN_AUTHORING.md) — Rust WASM plugin authoring guide
+- [`docs/NATIVE_PLUGIN_ABI.md`](docs/NATIVE_PLUGIN_ABI.md) — native fallback executable protocol
 - [`docs/DECISIONS.md`](docs/DECISIONS.md) — recorded design decisions
 - [`docs/GLOSSARY.md`](docs/GLOSSARY.md) — shared terms
 - [`docs/LOG.md`](docs/LOG.md) — chronological project log

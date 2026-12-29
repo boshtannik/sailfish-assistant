@@ -61,9 +61,10 @@ Current state: local models run either in an **external local OpenAI-compatible 
 - [ ] Sailfish GUI (QML/Silica) + permission/confirmation sheet (explicitly GUI, later)
 - [ ] Voice: local STT (whisper.cpp etc.) and TTS (piper etc.) (later feature)
 
-## Stage 5 — Community ecosystem  ← planned
+## Stage 5 — Community ecosystem  ← core tooling done, distribution/future features open
 
-- [ ] Plugin distribution (OpenRepos etc.), template repo, author docs, conformance CLI
+- [x] Plugin authoring guide (`docs/PLUGIN_AUTHORING.md`), reference example packages, conformance CLI (`mcp-lint`)
+- [x] WASM SDK + proc macros + compiled Rust example package; native fallback example package
+- [ ] Plugin distribution (OpenRepos etc.), package store/catalogue and compatibility matrix
 - [ ] More capabilities: alarms, calendar, email, system notifications, etc.
-- [ ] Community plugin catalogue and compatibility matrix
-- [ ] Multi-version contract migration examples and deprecation tooling
+- [ ] Multi-version contract migration examples and deprecation tooling (beyond contract 0.1)
