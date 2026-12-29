@@ -290,10 +290,10 @@ Page {
         Rectangle {
             id: optionsDrawer
             width: parent.width
-            height: app.menuOpen ? optionsColumn.height : drawerHandle.height
+            height: page.menuOpen ? optionsColumn.height : drawerHandle.height
             clip: true
             z: 2
-            color: Theme.rgba(Theme.primaryColor, 0.08)
+            color: page.menuOpen ? Theme.rgba(Theme.primaryColor, 0.08) : "transparent"
 
             Rectangle {
                 width: parent.width
@@ -336,16 +336,16 @@ Page {
                         onPositionChanged: {
                             if (!pressed) return
                             if (mouse.y - pressY < -24) {
-                                app.menuOpen = true
+                                page.menuOpen = true
                                 moved = true
                             } else if (mouse.y - pressY > 24) {
-                                app.menuOpen = false
+                                page.menuOpen = false
                                 moved = true
                             }
                         }
                         onCanceled: moved = true
                         onClicked: {
-                            if (!moved) app.menuOpen = !app.menuOpen
+                            if (!moved) page.menuOpen = !page.menuOpen
                         }
                     }
                 }
@@ -353,7 +353,7 @@ Page {
                     width: parent.width
                     text: qsTr("Extensions")
                     onClicked: {
-                        app.menuOpen = false
+                        page.menuOpen = false
                         pageStack.push(app.extensionsPage)
                     }
                 }
@@ -361,7 +361,7 @@ Page {
                     width: parent.width
                     text: qsTr("Models & voice")
                     onClicked: {
-                        app.menuOpen = false
+                        page.menuOpen = false
                         pageStack.push(app.modelsPage)
                     }
                 }
@@ -369,7 +369,7 @@ Page {
                     width: parent.width
                     text: qsTr("About")
                     onClicked: {
-                        app.menuOpen = false
+                        page.menuOpen = false
                         pageStack.push(app.aboutPage)
                     }
                 }
@@ -377,7 +377,7 @@ Page {
                     width: parent.width
                     text: qsTr("New chat")
                     onClicked: {
-                        app.menuOpen = false
+                        page.menuOpen = false
                         app.clearChat()
                     }
                 }

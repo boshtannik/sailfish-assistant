@@ -99,6 +99,8 @@ It uses timed timers, the Jolla Notes database, and persisted state automaticall
 
 - Release 70 fixes the bottom pull-up handle: removed the `Options` text label, added a visible pill/line marker with top separator and small bottom safe margin, and fixed tap/drag interaction (single toggle on click, local-coordinate drag tracking, input panel/list pushed up as the drawer expands). Verified release 70 installed/running on Xperia 10 IV with no QML errors, three split extensions loaded (`notes`, `time`, `timers`), real notes 30 untouched, no assistant timed events.
 
+- Release 71 fixes the pull-up menu actually opening: `menuOpen` was declared on `Page` but referenced as `app.menuOpen` in 9 places, so taps/drags changed a nonexistent root property and the drawer stayed collapsed. All references now use `page.menuOpen`; collapsed drawer is transparent with only a thin top line and pill handle; menu expands below the prompt input and pushes it up. Verified installed/running on Xperia 10 IV with split `notes`, `time`, `timers` extensions; notes 30 untouched; no test timed events.
+
 ## Timed event details
 
 `TimedBackend` calls:
