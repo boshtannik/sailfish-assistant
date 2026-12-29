@@ -11,7 +11,7 @@ Page {
         PullDownMenu {
             MenuItem {
                 text: qsTr("Install extension…")
-                onClicked: installDialog.open()
+                onClicked: pageStack.push(installDialogComponent)
             }
         }
 
@@ -140,13 +140,14 @@ Page {
         }
 
         VerticalScrollDecorator {}
+    }
+
+    Component {
+        id: installDialogComponent
 
         Dialog {
             id: installDialog
-            title: qsTr("Install extension")
-            separatorColor: Theme.highlightColor
-            acceptLabel: qsTr("Install")
-            cancelLabel: qsTr("Cancel")
+            canAccept: sourceField.text.trim().length > 0
             onAccepted: {
                 if (sourceField.text.trim().length > 0)
                     app.installExtension(sourceField.text.trim())
@@ -155,7 +156,13 @@ Page {
 
             Column {
                 width: parent.width
-                spacing: Theme.paddingMedium
+                spacing: Theme.paddingLarge
+
+                DialogHeader {
+                    title: qsTr("Install extension")
+                    acceptText: qsTr("Install")
+                    cancelText: qsTr("Cancel")
+                }
                 Label {
                     x: Theme.horizontalPageMargin
                     width: parent.width - 2 * Theme.horizontalPageMargin
