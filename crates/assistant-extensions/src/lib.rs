@@ -25,10 +25,11 @@ use assistant_contract::{parse_tool_args, ErrorCode, ToolError, ToolResult};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+pub use crate::rules::RuleMatch;
 pub use crate::rules::RULE_LANGUAGE_VERSION;
 use crate::rules::{
-    compile_pack, find_match, normalize_phrase, parse_duration_text, render_arguments,
-    render_reply, Part, RulePack, SlotKind,
+    compile_pack, find_exact_text, find_match, normalize_phrase, parse_duration_text,
+    render_arguments, render_reply, Part, RulePack, SlotKind,
 };
 use crate::wasm::WasmExtension;
 
@@ -168,6 +169,28 @@ pub fn check_extension_dir(dir: &Path) -> Result<ExtensionCheck, String> {
         macros,
         has_wasm: wasm.is_some(),
     })
+}
+
+/// Compiled rules loaded from one `commands.en.toml` source, for CLI/tooling.
+pub struct CompiledRules {
+    rules: Vec<rules::CompiledRule>,
+}
+
+impl CompiledRules {
+    pub fn from_source(source: &str) -> Result<Self, String> {
+        let pack: RulePack =
+            toml::from_str(source).map_err(|error| format!("parse commands.en.toml: {error}"))?;
+        let compiled = compile_pack("rules", &pack)?;
+        Ok(Self { rules: compiled })
+    }
+
+    pub fn find_match(&self, input: &str) -> Option<RuleMatch> {
+        find_match(&self.rules, input)
+    }
+
+    pub fn find_exact(&self, input: &str) -> Option<RuleMatch> {
+        find_exact_text(&self.rules, input)
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -3347,6 +3370,14 @@ reply = "{result.message}"
 "#;
         let check = check_rules_source(source).unwrap();
         assert_eq!(check.language_version, RULE_LANGUAGE_VERSION);
+        let compiled = CompiledRules::from_source(source).unwrap();
+        let hit = compiled.find_match("append milk to the last note").unwrap();
+        assert_eq!(hit.command, "demo");
+        assert_eq!(hit.action, "demo_action");
+        assert_eq!(hit.captures["body"], "milk");
+        assert!(compiled
+            .find_exact("append milk to the last note")
+            .is_some());
         assert_eq!(check.commands, 1);
         assert_eq!(check.patterns, 1);
         let ast = rules_ast(source).unwrap();

@@ -127,6 +127,8 @@ It uses timed timers, the Jolla Notes database, and persisted state automaticall
 
 - Release 85 formalizes the rules DSL as Sailfish Rules Language v1: `language_version = 1`, static argument-binding validation, public checker/AST APIs, JSON AST via `rulesc ast`, `rulesc check` CLI packaged in RPM, and full `docs/RULES_LANGUAGE.md` reference for humans/LLMs. Verified installed/running on Xperia 10 IV: builtins `builtin-rules-10`, `rulesc` works on device, no QML errors, push-to-talk only, notes/timers preserved; workspace 117 tests passing.
 
+- Release 86 adds `rulesc match [--json] [--exact-only] <rules|extension-dir> [sentence...]` template tester: single sentence or newline-separated stdin list, showing exact/fuzzy match, command, action, captures/confidence; exit code 0 only if all match. Verified installed/running on Xperia 10 IV (`rulesc match` against built-in notes rules); workspace 117 tests passing.
+
 ## Timed event details
 
 `TimedBackend` calls:

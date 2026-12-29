@@ -108,6 +108,7 @@ pub enum SlotKind {
 
 #[derive(Debug, Clone)]
 pub struct RuleMatch {
+    pub command: String,
     pub action: String,
     pub arguments: BTreeMap<String, String>,
     pub reply: Option<String>,
@@ -354,6 +355,15 @@ pub fn find_match(rules: &[CompiledRule], input: &str) -> Option<RuleMatch> {
     find_approximate_match(rules, &tokens)
 }
 
+pub fn find_exact_text(rules: &[CompiledRule], input: &str) -> Option<RuleMatch> {
+    let tokens = tokenize(input);
+    if tokens.is_empty() {
+        None
+    } else {
+        find_exact_match(rules, &tokens)
+    }
+}
+
 fn find_exact_match(rules: &[CompiledRule], tokens: &[Token]) -> Option<RuleMatch> {
     let mut best: Option<RuleMatch> = None;
     for rule in rules {
@@ -364,6 +374,7 @@ fn find_exact_match(rules: &[CompiledRule], tokens: &[Token]) -> Option<RuleMatc
                     continue;
                 }
                 let candidate = RuleMatch {
+                    command: rule.command.clone(),
                     action: rule.action.clone(),
                     arguments: rule.arguments.clone(),
                     reply: rule.reply.clone(),
@@ -533,6 +544,7 @@ fn find_approximate_match(rules: &[CompiledRule], tokens: &[Token]) -> Option<Ru
         }
     }
     Some(RuleMatch {
+        command: best.command.clone(),
         action: best.action.clone(),
         arguments: best.arguments.clone(),
         reply: best.reply.clone(),

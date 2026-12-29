@@ -257,6 +257,27 @@ Returns the **expanded AST** as JSON (lexicons and macros resolved). Original pa
 ```
 
 
+### `rulesc match` — template tester
+
+Test raw sentences against a `commands.en.toml` or an extension directory (uses `commands.en.toml` inside it), like an online regex checker:
+
+```bash
+rulesc match path/to/commands.en.toml "add milk to the last note"
+rulesc match --exact-only path/to/commands.en.toml "add milk to the last note"
+rulesc match --json path/to/rules.toml "sentence one"
+printf 'add milk to the last note\nset a timer for 5 minutes\nnonsense\n' \
+  | rulesc match path/to/rules.toml
+printf 'add milk to the last note\nnonsense\n' \
+  | rulesc match --json path/to/rules.toml
+```
+
+- With sentence arguments: tests that single sentence (multiple args are joined with spaces).
+- With no sentence arguments: reads newline-separated sentences from stdin and prints one result per line.
+- `--exact-only` disables fuzzy fallback, showing only exact template matches.
+- `--json` outputs `{rules, exact_only, all_matched, results:[...]}` where each result includes `input`, `matched`, and on a hit `command`, `action`, `arguments`, `captures`, `reply`, `score`, `confidence`, `approximate`.
+- Human output: `MATCH [exact 100%] <sentence> -> command=... action=... captures=...` or `NO MATCH <sentence>`.
+- Exit code `0` if every tested sentence matched, `1` if any sentence did not match or input/compiler failed, `2` on usage error.
+
 AST node kinds (natural-language operators):
 
 | `kind` | Fields | Meaning |

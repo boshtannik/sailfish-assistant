@@ -2,7 +2,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use assistant_extensions::{
-    check_extension_dir, check_rules_source, rules_ast, RULE_LANGUAGE_VERSION,
+    check_extension_dir, check_rules_source, rules_ast, CompiledRules, RULE_LANGUAGE_VERSION,
 };
 use serde_json::json;
 
@@ -59,6 +59,9 @@ fn main() -> ExitCode {
                 return ExitCode::from(1);
             }
         }
+    }
+    if args[0] == "match" {
+        return run_match(&args);
     }
     if args[0] != "check" {
         eprintln!("rulesc: unknown command `{}`\n", args[0]);
@@ -139,6 +142,138 @@ fn main() -> ExitCode {
         ExitCode::from(1)
     } else {
         ExitCode::SUCCESS
+    }
+}
+
+fn run_match(args: &[String]) -> ExitCode {
+    let json_output = args.iter().any(|arg| arg == "--json");
+    let exact_only = args.iter().any(|arg| arg == "--exact-only");
+    let positional: Vec<&String> = args[1..]
+        .iter()
+        .filter(|arg| !arg.starts_with("--"))
+        .collect();
+    let Some(source_path) = positional.first() else {
+        eprintln!("rulesc: `match` needs a rules file or extension directory");
+        return ExitCode::from(2);
+    };
+    let path = Path::new(source_path.as_str());
+    if path.is_dir() {
+        let rules_file = path.join("commands.en.toml");
+        if !rules_file.is_file() {
+            eprintln!("rulesc: {} has no commands.en.toml", path.display());
+            return ExitCode::from(2);
+        }
+        return run_match_with_path(&rules_file, &positional[1..], json_output, exact_only);
+    }
+    run_match_with_path(path, &positional[1..], json_output, exact_only)
+}
+
+fn run_match_with_path(
+    path: &Path,
+    sentence_args: &[&String],
+    json_output: bool,
+    exact_only: bool,
+) -> ExitCode {
+    let source = match std::fs::read_to_string(path) {
+        Ok(source) => source,
+        Err(error) => {
+            print_error(
+                json_output,
+                &path.display().to_string(),
+                &format!("read file: {error}"),
+            );
+            return ExitCode::from(1);
+        }
+    };
+    let compiled = match CompiledRules::from_source(&source) {
+        Ok(compiled) => compiled,
+        Err(error) => {
+            print_error(json_output, &path.display().to_string(), &error);
+            return ExitCode::from(1);
+        }
+    };
+
+    let sentences: Vec<String> = if !sentence_args.is_empty() {
+        vec![sentence_args
+            .iter()
+            .map(|part| part.as_str())
+            .collect::<Vec<_>>()
+            .join(" ")]
+    } else {
+        use std::io::BufRead;
+        let stdin = std::io::stdin();
+        stdin
+            .lock()
+            .lines()
+            .map_while(Result::ok)
+            .map(|line| line.trim().to_string())
+            .filter(|line| !line.is_empty())
+            .collect()
+    };
+    if sentences.is_empty() {
+        eprintln!("rulesc: `match` needs a sentence or newline-separated sentences on stdin");
+        return ExitCode::from(2);
+    }
+
+    let mut results = Vec::new();
+    let mut all_matched = true;
+    for sentence in &sentences {
+        let matched = if exact_only {
+            compiled.find_exact(sentence)
+        } else {
+            compiled.find_match(sentence)
+        };
+        if matched.is_none() {
+            all_matched = false;
+        }
+        if json_output {
+            results.push(match &matched {
+                Some(hit) => json!({
+                    "input": sentence,
+                    "matched": true,
+                    "command": hit.command,
+                    "action": hit.action,
+                    "arguments": hit.arguments,
+                    "captures": hit.captures,
+                    "reply": hit.reply,
+                    "score": hit.score,
+                    "confidence": hit.confidence,
+                    "approximate": hit.approximate,
+                }),
+                None => json!({ "input": sentence, "matched": false }),
+            });
+        } else {
+            match &matched {
+                Some(hit) => {
+                    let kind = if hit.approximate { "fuzzy" } else { "exact" };
+                    println!(
+                        "MATCH [{kind} {:.0}%] {sentence} -> command={} action={} captures={:?}",
+                        hit.confidence * 100.0,
+                        hit.command,
+                        hit.action,
+                        hit.captures
+                    );
+                }
+                None => println!("NO MATCH {sentence}"),
+            }
+        }
+    }
+    if json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({
+                "rules": path.display().to_string(),
+                "exact_only": exact_only,
+                "all_matched": all_matched,
+                "results": results,
+            }))
+            .unwrap_or_else(|_| "{}".to_string())
+        );
+    }
+    if all_matched {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
     }
 }
 
