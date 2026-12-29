@@ -113,7 +113,7 @@ If a matched command cannot run because a required value is missing, invalid, or
 - Timer id errors (`timers_get`, `timers_cancel`) list active timers and ask which timer; the user can answer with a timer id or words from its title.
 - Missing note body/search query/duration/timer title ask for just that value.
 - Any other action/template with a missing or invalid field gets a generic field clarification (including WASM extension actions).
-- The pending clarification is remembered for the next turn: ambiguous phrase matches list the candidates and ask again; `cancel`/`never mind` cancels; issuing a new command abandons the pending question and runs normally.
+- The pending clarification is remembered for the next turn: ambiguous phrase matches list the candidates and ask again. Every clarification/deletion prompt includes a cancel hint (`Say "cancel" to stop.` or `no to cancel`), and any pending state can be cancelled with `cancel`, `cancel that/it/this`, `never mind`, `forget it`, `stop`, `skip`, `no`/`nope`, `leave it`, etc. (punctuation-insensitive); issuing a new command abandons the pending question and runs normally.
 - **Destructive note deletion** (`notes_delete`) always asks for explicit confirmation (`Delete note 45 ("buy the butter")? Say yes to confirm or no to cancel.`) before touching the database. Targets can be a numeric id, `this`/`current`/`recent` note (last note read/created/appended in this session), `last edited note` (last created/appended), `last note`, or a phrase (`delete note containing milk` / `about ...`); multiple phrase matches ask which note first. ASR `delay` is accepted as a delete verb because of the confirmation guard. Context is session-local and cleared for a deleted note.
 
 ## WASM action ABI

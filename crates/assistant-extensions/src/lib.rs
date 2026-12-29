@@ -485,7 +485,7 @@ impl ExtensionRuntime {
                     );
                 }
                 PendingResolution::Ask(updated, prompt) => {
-                    self.pending = Some(updated);
+                    let prompt = self.set_pending_ask(updated, prompt);
                     return Ok(TurnResult {
                         reply: prompt,
                         trace: None,
@@ -609,7 +609,7 @@ impl ExtensionRuntime {
                                 missing: PendingMissing::NoteId,
                                 prompt: prompt.clone(),
                             };
-                            self.pending = Some(pending);
+                            let prompt = self.set_pending_ask(pending, prompt);
                             return Ok(TurnResult {
                                 reply: prompt,
                                 trace: None,
@@ -663,7 +663,7 @@ impl ExtensionRuntime {
             missing: PendingMissing::Confirmation,
             prompt: prompt.clone(),
         };
-        self.pending = Some(pending);
+        let prompt = self.set_pending_ask(pending, prompt);
         Ok(TurnResult {
             reply: prompt,
             trace: None,
@@ -707,7 +707,7 @@ impl ExtensionRuntime {
             missing: PendingMissing::NoteId,
             prompt: prompt.clone(),
         };
-        self.pending = Some(pending);
+        let prompt = self.set_pending_ask(pending, prompt);
         Ok(TurnResult {
             reply: prompt,
             trace: None,
@@ -766,7 +766,7 @@ impl ExtensionRuntime {
         {
             match clarification {
                 Clarification::Ask(pending, prompt) => {
-                    self.pending = Some(pending);
+                    let prompt = self.set_pending_ask(pending, prompt);
                     return Ok(TurnResult {
                         reply: prompt,
                         trace: None,
@@ -792,6 +792,13 @@ impl ExtensionRuntime {
             })
         };
         Ok(TurnResult { reply, trace })
+    }
+
+    fn set_pending_ask(&mut self, mut pending: PendingClarification, prompt: String) -> String {
+        let prompt = with_cancel_hint(prompt);
+        pending.prompt = prompt.clone();
+        self.pending = Some(pending);
+        prompt
     }
 
     fn update_note_context(&mut self, action: &str, data: &Value) {
@@ -995,14 +1002,10 @@ impl ExtensionRuntime {
 
     fn resolve_pending(&self, pending: &PendingClarification, input: &str) -> PendingResolution {
         let raw = input.trim();
-        let lower = raw.to_lowercase();
-        if matches!(
-            lower.as_str(),
-            "cancel" | "never mind" | "nevermind" | "forget it" | "stop"
-        ) {
+        let normalized = normalize_phrase(raw);
+        if is_cancel_answer(&normalized) {
             return PendingResolution::Cancelled;
         }
-        let normalized = normalize_phrase(raw);
         if pending.missing == PendingMissing::Confirmation {
             let answer = strip_answer_fillers(normalized.to_lowercase().as_str());
             if matches!(
@@ -1873,6 +1876,49 @@ fn is_ignorable_id_word(word: &str) -> bool {
             | "that"
             | "it"
             | "please"
+    )
+}
+
+fn with_cancel_hint(prompt: String) -> String {
+    if prompt.to_lowercase().contains("cancel") {
+        prompt
+    } else {
+        format!("{prompt} Say \"cancel\" to stop.")
+    }
+}
+
+fn is_cancel_answer(normalized: &str) -> bool {
+    let answer = strip_answer_fillers(normalized.to_lowercase().as_str());
+    matches!(
+        answer.as_str(),
+        "cancel"
+            | "cancel that"
+            | "cancel it"
+            | "cancel this"
+            | "abort"
+            | "abort that"
+            | "stop"
+            | "stop it"
+            | "quit"
+            | "exit"
+            | "skip"
+            | "skip it"
+            | "forget it"
+            | "forget that"
+            | "never mind"
+            | "nevermind"
+            | "never mind it"
+            | "nevermind it"
+            | "never mind that"
+            | "no"
+            | "nope"
+            | "no thanks"
+            | "leave it"
+            | "don't"
+            | "dont"
+            | "do not"
+            | "dismiss"
+            | "dismiss that"
     )
 }
 
@@ -2805,5 +2851,57 @@ mod tests {
             runtime2.handle_text("read last note").unwrap().reply,
             "call mom"
         );
+    }
+
+    #[test]
+    fn clarification_prompts_offer_cancel_and_accept_cancel_variants() {
+        let dir = tempdir().unwrap();
+        let mut runtime = test_runtime(dir.path());
+        runtime.handle_text("write a note to keep this").unwrap();
+
+        for (command, cancel_answer) in [
+            ("append the note with call mom", "cancel."),
+            ("append the note with call mom", "never mind."),
+            ("show note to", "stop it"),
+        ] {
+            let asked = runtime.handle_text(command).unwrap();
+            assert!(asked.reply.contains("Say \"cancel\" to stop."), "{asked:?}");
+            let cancelled = runtime.handle_text(cancel_answer).unwrap();
+            assert_eq!(cancelled.reply, "Okay, cancelled.");
+            // Pending was cleared: next normal command works.
+            assert!(runtime
+                .handle_text("read last note")
+                .unwrap()
+                .reply
+                .contains("keep this"));
+        }
+
+        runtime
+            .handle_text("start a timer for 5 minutes to tea")
+            .unwrap();
+        let asked = runtime.handle_text("cancel timer to").unwrap();
+        assert!(
+            asked.reply.contains("Which timer do you mean?"),
+            "{asked:?}"
+        );
+        assert!(asked.reply.contains("Say \"cancel\" to stop."), "{asked:?}");
+        assert_eq!(
+            runtime.handle_text("forget it.").unwrap().reply,
+            "Okay, cancelled."
+        );
+        assert!(runtime.handle_text("timers").unwrap().reply.contains("tea"));
+
+        let asked = runtime.handle_text("delete this note").unwrap();
+        assert!(asked.reply.contains("Delete note 1"), "{asked:?}");
+        assert!(asked.reply.contains("cancel"), "{asked:?}");
+        assert_eq!(
+            runtime.handle_text("cancel it.").unwrap().reply,
+            "Okay, cancelled."
+        );
+        assert!(runtime
+            .handle_text("read note 1")
+            .unwrap()
+            .reply
+            .contains("keep this"));
     }
 }

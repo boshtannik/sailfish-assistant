@@ -119,6 +119,8 @@ It uses timed timers, the Jolla Notes database, and persisted state automaticall
 
 - Release 80 adds cases from the latest transcript: to-do list note creation (`created to do list`), `what/which day/date` questions, `add note to ...` creating a new note (numeric-id append requires `{id:digits}`), `New one`/`None of them` clarification follow-ups, and `write to/about`/`right to ...` note creation. Verified installed/running on Xperia 10 IV: builtins upgraded via `builtin-rules-7` (`notes` v0.6.0 13 commands, `time` v0.4.0, `timers` v0.3.0), no QML errors, push-to-talk only, notes/timers preserved; workspace 113 tests passing.
 
+- Release 81 adds a cancel hint to every clarification prompt and accepts punctuation-tolerant cancel variants (`cancel`, `cancel it/that`, `never mind`, `forget it`, `stop`, `skip`, `no/nope`, `leave it`, `dismiss`) in every pending state, returning `Okay, cancelled.` and clearing context. Verified installed/running on Xperia 10 IV: builtins load normally, no QML errors, push-to-talk only, notes/timers preserved; workspace 114 tests passing.
+
 ## Timed event details
 
 `TimedBackend` calls:

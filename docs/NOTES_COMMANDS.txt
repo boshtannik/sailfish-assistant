@@ -664,3 +664,7 @@ LIST:
     pending append clarification accepts `New one` / `new note` / `None of them`
     to create a new note with the pending body; `what/which day/date ...`
     relative-date questions work. Numeric note ids in append-by-id must be digits.
+  - release 0.1.0-81: every clarification prompt now says "Say "cancel" to
+    stop." and accepts cancel / cancel that/it/this / never mind / stop /
+    forget it / skip / no / nope / leave it / dismiss (punctuation optional)
+    and clears the pending request with "Okay, cancelled."
