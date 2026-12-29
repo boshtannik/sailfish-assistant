@@ -6,6 +6,7 @@
 //! WASM extension action binary. No LLM or MCP tool-calling prompt is involved.
 
 mod datetime;
+pub mod grammar;
 mod lexicon;
 mod predicate;
 mod rules;

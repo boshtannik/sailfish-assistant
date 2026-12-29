@@ -1,0 +1,92 @@
+# Experiment: semantic features, agreement rules and frame constraints
+
+**Branch:** `experiment/semantic-features`
+**Status:** early prototype (not merged, not packaged/released)
+**Base:** `master` at release `0.1.0-93`
+
+## Why this experiment exists
+
+Shared semantic groups (`@article`, `@ownership`, `@verb_cancel`, `@prep_*`,
+etc.) give the AST a good vocabulary, but raw group expansion is a Cartesian
+product. That is useful for broad parser coverage — unusual or ASR-garbled
+commands can still match — but it produces many ungrammatical combinations:
+
+```text
+set an timer for 5 minutes
+set a timer for 5 minutes towards tea
+what did all my timers are active
+some her timer
+```
+
+The goal of this branch is to test a **feature/constraint layer** alongside
+the matcher, not to break permissive runtime matching.
+
+## Prototype implemented
+
+`crates/assistant-extensions/src/grammar.rs` adds pure, testable checks:
+
+1. **Article agreement**
+   - `indefinite_article_for(word)` returns `a` or `an` from the following
+     sound, with practical exceptions (`hour`→`an`, `university`/`user`→`a`,
+     initialisms, etc.).
+   - `check_article_agreement(article, next_word)` rejects `an timer`,
+     `a alarm`, `a hour`, etc.
+2. **Number/determiner agreement**
+   - `Number` (`Singular`, `Plural`, `Mass`) and `NounFeatures`.
+   - `check_determiner_phrase(determiners, noun, noun_features)` checks:
+     - `a/an` requires singular and sound agreement;
+     - `this/that` singular, `these/those` plural;
+     - `every/each` singular;
+     - `all/both` plural/mass (`all timer` rejected, `all timers` accepted);
+     - `some/any/no` plural/mass;
+     - at most one central determiner; predeterminers (`all`/`both`) come
+       first and cannot combine with `a/an`; conflicts like `the my` rejected.
+3. **Subject–auxiliary agreement**
+   - `check_subject_auxiliary(NounFeatures, "is"/"are"/...)`.
+4. **Frame constraints**
+   - `FRAME_TIMER_TITLE` allows `to/for/about` but rejects
+     `towards/regarding/concerning/into`.
+   - `FRAME_TIMER_LIST` restricts listing verbs to
+     `show/list/display/give/tell` (so `launch`/`print`/`read` can be treated
+     as out-of-frame if desired).
+
+Run the experiment tests:
+
+```bash
+cargo test -p assistant-extensions grammar::
+```
+
+## Design principle: parser permissive, generation constrained
+
+The deployed matcher should continue matching unusual input (the user noticed
+weird commands "surprisingly work" — that is valuable coverage). Features and
+agreement should first be used for:
+
+- **constrained generation** (preview/expand only grammatical combinations),
+- **diagnostics/warnings** in `rulesc check` or a new `rulesc grammar`,
+- **ranking/confidence** hints,
+- **template linting** (e.g. warn when an optional block can create `a alarm`).
+
+Only after validation should we decide whether any constraint becomes a hard
+error in matching or package install.
+
+## Next steps on this branch
+
+- [ ] Attach feature annotations to standard lexicon entries and local
+      nouns (`number`, `vowel_sound`, `animacy`, etc.); consider optional TOML
+      `[features]` in packs.
+- [ ] Add a constrained sentence generator that applies these checks and
+      compare its output with `/tmp/generated_sentences.txt`.
+- [ ] Add `rulesc grammar` / generator preview CLI for authoring previews.
+- [ ] Model agreement/conflict diagnostics in AST/compiler without rejecting
+      existing permissive templates by default.
+- [ ] Expand frame specs (`timer_title`, `timer_list`, note title/body frames)
+      and collocation metadata.
+- [ ] Write regression corpus of accepted/rejected generated examples.
+
+## Files touched on this branch
+
+- `crates/assistant-extensions/src/grammar.rs` — feature/agreement/collocation
+  prototype + tests.
+- `crates/assistant-extensions/src/lib.rs` — exposes `pub mod grammar`.
+- `docs/EXPERIMENT_SEMANTIC_FEATURES.md` — this note.
