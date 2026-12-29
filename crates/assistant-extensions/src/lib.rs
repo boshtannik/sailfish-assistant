@@ -11,6 +11,8 @@ pub mod grammar;
 mod lexicon;
 mod predicate;
 mod rules;
+pub mod template_builder;
+pub mod templates;
 mod wasm;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -30,8 +32,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 pub use crate::generator::{
-    analyze_grammar, generate_constrained_sentences, GeneratedSentence, GrammarDiagnostic,
-    GrammarIssueKind, GrammarReport,
+    analyze_grammar, generate_constrained_sentences, generate_permissive_sentences,
+    generate_sentences, GeneratedSentence, GrammarDiagnostic, GrammarIssueKind, GrammarMode,
+    GrammarReport,
 };
 pub use crate::grammar::{
     check_article_agreement, check_article_agreement_with_features, check_determiner_phrase,
@@ -53,6 +56,8 @@ use crate::rules::{
 pub use crate::rules::{
     ElseBranchRule, RuleMatch, MIN_RULE_LANGUAGE_VERSION, RULE_LANGUAGE_VERSION,
 };
+pub use crate::template_builder::{CommandBuilder, RulePackBuilder};
+pub use crate::templates::timers_template;
 use crate::wasm::WasmExtension;
 
 struct BuiltinPackage {
@@ -2282,6 +2287,15 @@ impl ExtensionRuntime {
 
 const BUILTIN_SEED_GENERATION: &str = "builtin-rules-16";
 
+fn builtin_commands_source(package: &BuiltinPackage) -> String {
+    if package.id == crate::templates::BUILTIN_TIMERS_ID {
+        toml::to_string(&crate::templates::timers_template())
+            .unwrap_or_else(|_| package.commands.to_string())
+    } else {
+        package.commands.to_string()
+    }
+}
+
 fn seed_builtin_extensions(extensions_dir: &Path) {
     // Migrate release 65/66 monolithic core-en to the split built-ins once.
     let legacy_marker = extensions_dir.join(".core-en.seeded");
@@ -2301,7 +2315,10 @@ fn seed_builtin_extensions(extensions_dir: &Path) {
                 let dir = extensions_dir.join(package.id);
                 if !dir.exists() && fs::create_dir_all(&dir).is_ok() {
                     let _ = fs::write(dir.join("extension.toml"), package.manifest);
-                    let _ = fs::write(dir.join("commands.en.toml"), package.commands);
+                    let _ = fs::write(
+                        dir.join("commands.en.toml"),
+                        builtin_commands_source(package),
+                    );
                 }
             }
             let _ = fs::write(&marker, BUILTIN_SEED_GENERATION);
@@ -2314,7 +2331,10 @@ fn seed_builtin_extensions(extensions_dir: &Path) {
                 let dir = extensions_dir.join(package.id);
                 if dir.is_dir() {
                     let _ = fs::write(dir.join("extension.toml"), package.manifest);
-                    let _ = fs::write(dir.join("commands.en.toml"), package.commands);
+                    let _ = fs::write(
+                        dir.join("commands.en.toml"),
+                        builtin_commands_source(package),
+                    );
                 }
             }
             let _ = fs::write(&marker, BUILTIN_SEED_GENERATION);

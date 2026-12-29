@@ -227,6 +227,15 @@ fn rulesc_generate_and_grammar_warnings() {
     assert!(!generated.lines().any(|line| line.contains("all timer ")));
 
     let output = rulesc()
+        .args(["generate", "--permissive", timers])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let permissive = String::from_utf8(output.stdout).unwrap();
+    assert!(permissive.lines().any(|line| line.contains("set an timer")));
+    assert!(permissive.lines().count() > generated.lines().count());
+
+    let output = rulesc()
         .args(["grammar", "--json", timers])
         .output()
         .unwrap();

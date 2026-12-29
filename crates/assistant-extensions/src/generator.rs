@@ -7,14 +7,77 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::grammar::{
     check_article_agreement_with_features, check_determiner_phrase_with_features,
-    check_frame_preposition, check_frame_verb, check_subject_auxiliary, is_determiner,
-    noun_features_for_word, FeatureTable,
+    check_frame_preposition, check_frame_verb, check_subject_auxiliary, is_copula_auxiliary,
+    is_determiner, noun_features_for_word, FeatureTable, FrameId, ARTICLE_A, ARTICLE_AN, AUX_ARE,
+    AUX_IS, AUX_WAS, AUX_WERE, WORD_ALL, WORD_ANY, WORD_BOTH, WORD_DID, WORD_EACH, WORD_EVERY,
+    WORD_SOME, WORD_THESE, WORD_THOSE,
 };
 use crate::{rules_ast, PatternAstNode};
+
+const COMMAND_TIMER_CREATE: &str = "timer_create";
+const COMMAND_TIMER_LIST: &str = "timer_list";
+const COMMAND_TIMER_GET: &str = "timer_get";
+const COMMAND_TIMER_CANCEL: &str = "timer_cancel";
+const COMMAND_WAKE_UP: &str = "wake_up";
+const PREFIX_NOTE_APPEND: &str = "note_append";
+const PREFIX_NOTE_REMOVE_TEXT: &str = "note_remove_text";
+const PREFIX_NOTE_DELETE: &str = "note_delete";
+
+const GROUP_PREP_PREFIX: &str = "prep_";
+const GROUP_VERB_SCHEDULE: &str = "verb_schedule";
+const GROUP_VERB_SHOW: &str = "verb_show";
+const GROUP_PREP_TIME: &str = "prep_time";
+const GROUP_APPEND_VERB: &str = "append_verb";
+const GROUP_EXTEND_VERB: &str = "extend_verb";
+const GROUP_APPEND_ONLY: &str = "append_only";
+const GROUP_DELETE_VERB: &str = "delete_verb";
+
+const SLOT_NAME_ID: &str = "id";
+const SLOT_NAME_TITLE: &str = "title";
+const SLOT_NAME_NAME: &str = "name";
+const SLOT_NAME_BODY: &str = "body";
+const SLOT_NAME_TEXT: &str = "text";
+const SLOT_NAME_QUERY: &str = "query";
+
+const PARSER_DURATION: &str = "duration";
+const PARSER_CLOCK: &str = "clock";
+const PARSER_DATE: &str = "date";
+const PARSER_TIME_OFFSET: &str = "time_offset";
+const PARSER_NUMBER: &str = "number";
+const PARSER_DIGITS: &str = "digits";
+const PARSER_WORD: &str = "word";
+const PARSER_REST: &str = "rest";
+
+const SAMPLE_ID: &str = "timed:249";
+const SAMPLE_TITLE: &str = "tea";
+const SAMPLE_BODY: &str = "buy milk";
+const SAMPLE_QUERY: &str = "milk";
+const SAMPLE_DURATION: &str = "5 minutes";
+const SAMPLE_CLOCK: &str = "6 pm";
+const SAMPLE_DATE: &str = "tomorrow";
+const SAMPLE_TIME_OFFSET: &str = "in 2 hours";
+const SAMPLE_NUMBER: &str = "5";
+const SAMPLE_DIGITS: &str = "1";
+const SAMPLE_WORD: &str = "t1";
+
+const FINAL_AUXILIARIES: &[&str] = &[AUX_IS, AUX_ARE, AUX_WAS, AUX_WERE];
+const QUANTIFIED_TARGET_WORDS: &[&str] = &[
+    WORD_ALL, WORD_BOTH, WORD_EVERY, WORD_EACH, WORD_SOME, WORD_ANY, WORD_THESE, WORD_THOSE,
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GrammarMode {
+    /// Apply grammar/agreement/frame checks during generation.
+    Strict,
+    /// Disable grammar filtering and generate every raw template expansion
+    /// (matches the old permissive behaviour).
+    Permissive,
+}
 
 #[derive(Debug, Clone)]
 pub struct GeneratedSentence {
@@ -65,7 +128,10 @@ struct Violation {
     message: String,
 }
 
-pub fn generate_constrained_sentences(source: &str) -> Result<Vec<GeneratedSentence>, String> {
+pub fn generate_sentences(
+    source: &str,
+    mode: GrammarMode,
+) -> Result<Vec<GeneratedSentence>, String> {
     let ast = rules_ast(source)?;
     let features = &ast.features;
     let mut seen = BTreeSet::new();
@@ -73,8 +139,11 @@ pub fn generate_constrained_sentences(source: &str) -> Result<Vec<GeneratedSente
     for command in &ast.commands {
         for pattern in &command.patterns {
             for tokens in expand_node(&pattern.ast) {
-                if tokens.is_empty()
-                    || !sentence_violations(&tokens, features, &command.name).is_empty()
+                if tokens.is_empty() {
+                    continue;
+                }
+                if mode == GrammarMode::Strict
+                    && !sentence_violations(&tokens, features, &command.name).is_empty()
                 {
                     continue;
                 }
@@ -91,6 +160,14 @@ pub fn generate_constrained_sentences(source: &str) -> Result<Vec<GeneratedSente
         }
     }
     Ok(out)
+}
+
+pub fn generate_constrained_sentences(source: &str) -> Result<Vec<GeneratedSentence>, String> {
+    generate_sentences(source, GrammarMode::Strict)
+}
+
+pub fn generate_permissive_sentences(source: &str) -> Result<Vec<GeneratedSentence>, String> {
+    generate_sentences(source, GrammarMode::Permissive)
 }
 
 /// Analyze every raw template expansion and report grammar warnings without
@@ -222,21 +299,24 @@ fn expand_node(node: &PatternAstNode) -> Vec<Vec<GenToken>> {
 
 fn sample_slot(name: &str, parser: &str) -> String {
     match name.to_lowercase().as_str() {
-        "id" => "timed:249".to_string(),
-        "title" | "name" => "tea".to_string(),
-        "body" | "text" => "buy milk".to_string(),
-        "query" => "milk".to_string(),
-        _ => match parser {
-            "duration" => "5 minutes".to_string(),
-            "clock" => "6 pm".to_string(),
-            "date" => "tomorrow".to_string(),
-            "time_offset" => "in 2 hours".to_string(),
-            "number" => "5".to_string(),
-            "digits" => "1".to_string(),
-            "word" => "t1".to_string(),
-            "rest" => "tea".to_string(),
-            _ => "t1".to_string(),
-        },
+        SLOT_NAME_ID => SAMPLE_ID.to_string(),
+        SLOT_NAME_TITLE | SLOT_NAME_NAME => SAMPLE_TITLE.to_string(),
+        SLOT_NAME_BODY | SLOT_NAME_TEXT => SAMPLE_BODY.to_string(),
+        SLOT_NAME_QUERY => SAMPLE_QUERY.to_string(),
+        _ => sample_for_parser(parser),
+    }
+}
+
+fn sample_for_parser(parser: &str) -> String {
+    match parser {
+        PARSER_DURATION => SAMPLE_DURATION.to_string(),
+        PARSER_CLOCK => SAMPLE_CLOCK.to_string(),
+        PARSER_DATE => SAMPLE_DATE.to_string(),
+        PARSER_TIME_OFFSET => SAMPLE_TIME_OFFSET.to_string(),
+        PARSER_NUMBER => SAMPLE_NUMBER.to_string(),
+        PARSER_DIGITS => SAMPLE_DIGITS.to_string(),
+        PARSER_WORD | PARSER_REST => SAMPLE_WORD.to_string(),
+        _ => SAMPLE_WORD.to_string(),
     }
 }
 
@@ -258,10 +338,7 @@ fn sentence_violations(
     let mut violations = Vec::new();
 
     if let Some(last) = words.last() {
-        if matches!(
-            last.as_str(),
-            "is" | "are" | "was" | "were" | "did" | "do" | "does"
-        ) {
+        if FINAL_AUXILIARIES.contains(&last.as_str()) {
             push_violation(
                 &mut violations,
                 GrammarIssueKind::IncompleteSentence,
@@ -272,18 +349,19 @@ fn sentence_violations(
 
     // The ASR-repair form "what did ... are ..." is permitted by the parser
     // for tolerance, but must not be generated as a normal sentence.
-    if words.iter().any(|w| w == "did") && words.iter().any(|w| matches!(w.as_str(), "is" | "are"))
+    if words.iter().any(|w| w == WORD_DID)
+        && words.iter().any(|w| matches!(w.as_str(), AUX_IS | AUX_ARE))
     {
         push_violation(
             &mut violations,
             GrammarIssueKind::AsrRepairQuestion,
-            "`did` question cannot combine with `is`/`are` in generated English".to_string(),
+            format!("`{WORD_DID}` question cannot combine with `{AUX_IS}`/`{AUX_ARE}` in generated English"),
         );
     }
 
     // Article sound agreement (including next word even if not in features).
     for index in 0..tokens.len().saturating_sub(1) {
-        if matches!(words[index].as_str(), "a" | "an") {
+        if matches!(words[index].as_str(), ARTICLE_A | ARTICLE_AN) {
             if let Err(message) = check_article_agreement_with_features(
                 &words[index],
                 &tokens[index + 1].text,
@@ -319,68 +397,81 @@ fn sentence_violations(
                 message,
             );
         }
-        if start > 0 && matches!(words[start - 1].as_str(), "is" | "are" | "was" | "were") {
-            if let Err(message) = check_subject_auxiliary(noun_features, &words[start - 1]) {
-                push_violation(
-                    &mut violations,
-                    GrammarIssueKind::AuxiliaryAgreement,
-                    message,
-                );
-            }
+        if start > 0
+            && is_copula_auxiliary(&words[start - 1])
+            && check_subject_auxiliary(noun_features, &words[start - 1]).is_err()
+        {
+            push_violation(
+                &mut violations,
+                GrammarIssueKind::AuxiliaryAgreement,
+                format!(
+                    "auxiliary `{}` does not agree with subject `{}`",
+                    words[start - 1],
+                    tokens[index].text
+                ),
+            );
         }
         if index + 1 < tokens.len()
-            && matches!(words[index + 1].as_str(), "is" | "are" | "was" | "were")
+            && is_copula_auxiliary(&words[index + 1])
+            && check_subject_auxiliary(noun_features, &words[index + 1]).is_err()
         {
-            if let Err(message) = check_subject_auxiliary(noun_features, &words[index + 1]) {
-                push_violation(
-                    &mut violations,
-                    GrammarIssueKind::AuxiliaryAgreement,
-                    message,
-                );
-            }
+            push_violation(
+                &mut violations,
+                GrammarIssueKind::AuxiliaryAgreement,
+                format!(
+                    "auxiliary `{}` does not agree with subject `{}`",
+                    words[index + 1],
+                    tokens[index].text
+                ),
+            );
         }
     }
 
     // Frame/collocation constraints.
-    if command == "timer_create" {
+    if command == COMMAND_TIMER_CREATE {
         for token in tokens {
-            if token.groups.iter().any(|group| group.starts_with("prep_")) {
-                if let Err(message) = check_frame_preposition("timer_create", &token.text) {
+            if token
+                .groups
+                .iter()
+                .any(|group| group.starts_with(GROUP_PREP_PREFIX))
+            {
+                if let Err(message) = check_frame_preposition(FrameId::TimerCreate, &token.text) {
                     push_violation(&mut violations, GrammarIssueKind::FramePreposition, message);
                 }
             }
-            if token.groups.iter().any(|group| group == "verb_schedule") {
-                if let Err(message) = check_frame_verb("timer_create", &token.text) {
+            if token
+                .groups
+                .iter()
+                .any(|group| group == GROUP_VERB_SCHEDULE)
+            {
+                if let Err(message) = check_frame_verb(FrameId::TimerCreate, &token.text) {
                     push_violation(&mut violations, GrammarIssueKind::FrameVerb, message);
                 }
             }
         }
     }
-    if matches!(command, "timer_list" | "timer_get") {
+    if matches!(command, COMMAND_TIMER_LIST | COMMAND_TIMER_GET) {
         for token in tokens {
-            if token.groups.iter().any(|group| group == "verb_show") {
-                if let Err(message) = check_frame_verb("timer_list", &token.text) {
+            if token.groups.iter().any(|group| group == GROUP_VERB_SHOW) {
+                if let Err(message) = check_frame_verb(FrameId::TimerList, &token.text) {
                     push_violation(&mut violations, GrammarIssueKind::FrameVerb, message);
                 }
             }
         }
     }
-    if command == "wake_up" {
+    if command == COMMAND_WAKE_UP {
         for token in tokens {
-            if token.groups.iter().any(|group| group == "prep_time") {
-                if let Err(message) = check_frame_preposition("wake_up", &token.text) {
+            if token.groups.iter().any(|group| group == GROUP_PREP_TIME) {
+                if let Err(message) = check_frame_preposition(FrameId::WakeUp, &token.text) {
                     push_violation(&mut violations, GrammarIssueKind::FramePreposition, message);
                 }
             }
         }
     }
-    if matches!(command, "timer_cancel" | "timer_get")
-        && tokens.iter().any(|token| {
-            matches!(
-                token.text.to_lowercase().as_str(),
-                "all" | "both" | "every" | "each" | "some" | "any" | "these" | "those"
-            )
-        })
+    if matches!(command, COMMAND_TIMER_CANCEL | COMMAND_TIMER_GET)
+        && tokens
+            .iter()
+            .any(|token| QUANTIFIED_TARGET_WORDS.contains(&token.text.to_lowercase().as_str()))
     {
         push_violation(
             &mut violations,
@@ -388,24 +479,24 @@ fn sentence_violations(
             "quantified timers cannot be combined with a specific timer id".to_string(),
         );
     }
-    if command.starts_with("note_append") {
+    if command.starts_with(PREFIX_NOTE_APPEND) {
         for token in tokens {
             if token.groups.iter().any(|group| {
                 matches!(
                     group.as_str(),
-                    "append_verb" | "extend_verb" | "append_only"
+                    GROUP_APPEND_VERB | GROUP_EXTEND_VERB | GROUP_APPEND_ONLY
                 )
             }) {
-                if let Err(message) = check_frame_verb("note_append", &token.text) {
+                if let Err(message) = check_frame_verb(FrameId::NoteAppend, &token.text) {
                     push_violation(&mut violations, GrammarIssueKind::FrameVerb, message);
                 }
             }
         }
     }
-    if command.starts_with("note_remove_text") || command.starts_with("note_delete") {
+    if command.starts_with(PREFIX_NOTE_REMOVE_TEXT) || command.starts_with(PREFIX_NOTE_DELETE) {
         for token in tokens {
-            if token.groups.iter().any(|group| group == "delete_verb") {
-                if let Err(message) = check_frame_verb("note_remove", &token.text) {
+            if token.groups.iter().any(|group| group == GROUP_DELETE_VERB) {
+                if let Err(message) = check_frame_verb(FrameId::NoteRemove, &token.text) {
                     push_violation(&mut violations, GrammarIssueKind::FrameVerb, message);
                 }
             }
@@ -444,6 +535,27 @@ mod tests {
         assert!(!lines.iter().any(|line| line.contains("set alarm on")));
         assert!(!lines.iter().any(|line| line.contains("delete every timer")));
         assert!(!lines.iter().any(|line| line.contains("launch a timer")));
+    }
+
+    #[test]
+    fn permissive_mode_keeps_poor_grammar_expansions() {
+        let source = include_str!("../rules/timers.commands.en.toml");
+        let strict = generate_sentences(source, GrammarMode::Strict).unwrap();
+        let permissive = generate_sentences(source, GrammarMode::Permissive).unwrap();
+        let report = analyze_grammar(source).unwrap();
+        assert_eq!(permissive.len(), report.raw_sentences);
+        assert_eq!(strict.len(), report.valid_sentences);
+        assert!(permissive.len() > strict.len());
+        assert!(permissive
+            .iter()
+            .any(|item| item.text.contains("set an timer")));
+        assert!(permissive
+            .iter()
+            .any(|item| item.text.contains("what did the timer are")));
+        assert!(!strict.iter().any(|item| item.text.contains("set an timer")));
+        assert!(!strict
+            .iter()
+            .any(|item| item.text.contains("what did the timer are")));
     }
 
     #[test]

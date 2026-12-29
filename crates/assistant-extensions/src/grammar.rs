@@ -14,6 +14,112 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+pub const ARTICLE_A: &str = "a";
+pub const ARTICLE_AN: &str = "an";
+pub const ARTICLE_THE: &str = "the";
+
+pub const AUX_IS: &str = "is";
+pub const AUX_ARE: &str = "are";
+pub const AUX_WAS: &str = "was";
+pub const AUX_WERE: &str = "were";
+pub const AUX_HAS: &str = "has";
+pub const AUX_HAVE: &str = "have";
+pub const AUX_DOES: &str = "does";
+pub const AUX_DO: &str = "do";
+pub const WORD_DID: &str = "did";
+
+pub const WORD_ALL: &str = "all";
+pub const WORD_BOTH: &str = "both";
+pub const WORD_MY: &str = "my";
+pub const WORD_YOUR: &str = "your";
+pub const WORD_HIS: &str = "his";
+pub const WORD_HER: &str = "her";
+pub const WORD_ITS: &str = "its";
+pub const WORD_OUR: &str = "our";
+pub const WORD_THEIR: &str = "their";
+pub const WORD_THIS: &str = "this";
+pub const WORD_THAT: &str = "that";
+pub const WORD_THESE: &str = "these";
+pub const WORD_THOSE: &str = "those";
+pub const WORD_EVERY: &str = "every";
+pub const WORD_EACH: &str = "each";
+pub const WORD_SOME: &str = "some";
+pub const WORD_ANY: &str = "any";
+pub const WORD_NO: &str = "no";
+
+pub const FRAME_NAME_TIMER_TITLE: &str = "timer_title";
+pub const FRAME_NAME_TIMER_CREATE: &str = "timer_create";
+pub const FRAME_NAME_TIMER_LIST: &str = "timer_list";
+pub const FRAME_NAME_WAKE_UP: &str = "wake_up";
+pub const FRAME_NAME_NOTE_APPEND: &str = "note_append";
+pub const FRAME_NAME_NOTE_REMOVE: &str = "note_remove";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FrameId {
+    TimerTitle,
+    TimerCreate,
+    TimerList,
+    WakeUp,
+    NoteAppend,
+    NoteRemove,
+}
+
+impl FrameId {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::TimerTitle => FRAME_NAME_TIMER_TITLE,
+            Self::TimerCreate => FRAME_NAME_TIMER_CREATE,
+            Self::TimerList => FRAME_NAME_TIMER_LIST,
+            Self::WakeUp => FRAME_NAME_WAKE_UP,
+            Self::NoteAppend => FRAME_NAME_NOTE_APPEND,
+            Self::NoteRemove => FRAME_NAME_NOTE_REMOVE,
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            FRAME_NAME_TIMER_TITLE => Some(Self::TimerTitle),
+            FRAME_NAME_TIMER_CREATE => Some(Self::TimerCreate),
+            FRAME_NAME_TIMER_LIST => Some(Self::TimerList),
+            FRAME_NAME_WAKE_UP => Some(Self::WakeUp),
+            FRAME_NAME_NOTE_APPEND => Some(Self::NoteAppend),
+            FRAME_NAME_NOTE_REMOVE => Some(Self::NoteRemove),
+            _ => None,
+        }
+    }
+}
+
+const SILENT_H_PREFIXES: &[&str] = &["hour", "honest", "honor", "honour", "heir"];
+const CONSONANT_UNI_PREFIXES: &[&str] = &["unim", "unin", "unid", "unif"];
+const CONSONANT_VOWEL_PREFIXES: &[&str] = &[
+    "user",
+    "useful",
+    "usual",
+    "european",
+    "eulogy",
+    "one",
+    "once",
+    "ubiquitous",
+    "ukulele",
+    "uranium",
+    "unanimous",
+];
+const VOWEL_DIGIT_PREFIXES: &[&str] = &["8", "11", "18"];
+const VOWEL_CHARS: &[char] = &['a', 'e', 'i', 'o', 'u'];
+const INITIALISM_VOWEL_LETTERS: &[char] = &['F', 'H', 'L', 'M', 'N', 'R', 'S', 'X'];
+const COPULA_AUXILIARIES: &[&str] = &[AUX_IS, AUX_ARE, AUX_WAS, AUX_WERE];
+const ALL_AUXILIARIES: &[&str] = &[
+    AUX_IS, AUX_ARE, AUX_WAS, AUX_WERE, AUX_HAS, AUX_HAVE, AUX_DOES, AUX_DO,
+];
+const INDEFINITE_ARTICLES: &[&str] = &[ARTICLE_A, ARTICLE_AN];
+const POSSESSIVE_WORDS: &[&str] = &[
+    WORD_MY, WORD_YOUR, WORD_HIS, WORD_HER, WORD_ITS, WORD_OUR, WORD_THEIR,
+];
+const DEMONSTRATIVE_SINGULAR: &[&str] = &[WORD_THIS, WORD_THAT];
+const DEMONSTRATIVE_PLURAL: &[&str] = &[WORD_THESE, WORD_THOSE];
+const UNIVERSAL_SINGULAR: &[&str] = &[WORD_EVERY, WORD_EACH];
+const QUANTIFIER_WORDS: &[&str] = &[WORD_SOME, WORD_ANY, WORD_NO];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Number {
@@ -146,8 +252,8 @@ pub fn indefinite_article_for(next_word: &str) -> &'static str {
 pub fn check_article_agreement(article: &str, next_word: &str) -> Result<(), String> {
     let article = article.trim().to_lowercase();
     match article.as_str() {
-        "the" => Ok(()),
-        "a" | "an" => {
+        ARTICLE_THE => Ok(()),
+        ARTICLE_A | ARTICLE_AN => {
             let expected = indefinite_article_for(next_word);
             if article == expected {
                 Ok(())
@@ -164,7 +270,7 @@ pub fn check_article_agreement(article: &str, next_word: &str) -> Result<(), Str
 pub fn indefinite_article_for_word(next_word: &str, table: &FeatureTable) -> &'static str {
     if let Some(features) = word_features(table, next_word) {
         if let Some(vowel_sound) = features.vowel_sound {
-            return if vowel_sound { "an" } else { "a" };
+            return if vowel_sound { ARTICLE_AN } else { ARTICLE_A };
         }
     }
     indefinite_article_for(next_word)
@@ -177,8 +283,8 @@ pub fn check_article_agreement_with_features(
 ) -> Result<(), String> {
     let article = article.trim().to_lowercase();
     match article.as_str() {
-        "the" => Ok(()),
-        "a" | "an" => {
+        ARTICLE_THE => Ok(()),
+        ARTICLE_A | ARTICLE_AN => {
             let expected = indefinite_article_for_word(next_word, table);
             if article == expected {
                 Ok(())
@@ -217,46 +323,42 @@ pub fn starts_with_vowel_sound(word: &str) -> bool {
         // Acronym like `FBI` / `MRI`: pronounced with a vowel letter name
         // (ef, em, en, es, ex, el, ar, es...). Treat letters whose spoken
         // name starts with a vowel sound as `an`.
-        return matches!(
-            word.trim().chars().next(),
-            Some('F' | 'H' | 'L' | 'M' | 'N' | 'R' | 'S' | 'X')
-        );
+        return word
+            .trim()
+            .chars()
+            .next()
+            .is_some_and(|letter| INITIALISM_VOWEL_LETTERS.contains(&letter));
     }
-    if lower.starts_with("hour")
-        || lower.starts_with("honest")
-        || lower.starts_with("honor")
-        || lower.starts_with("honour")
-        || lower.starts_with("heir")
+    if SILENT_H_PREFIXES
+        .iter()
+        .any(|prefix| lower.starts_with(prefix))
     {
         return true;
     }
     if lower.starts_with("uni")
-        && !lower.starts_with("unim")
-        && !lower.starts_with("unin")
-        && !lower.starts_with("unid")
-        && !lower.starts_with("unif")
+        && !CONSONANT_UNI_PREFIXES
+            .iter()
+            .any(|prefix| lower.starts_with(prefix))
     {
         // university, unit, unique, uniform, union, universe, unicorn
         return false;
     }
-    if lower.starts_with("user")
-        || lower.starts_with("useful")
-        || lower.starts_with("usual")
-        || lower.starts_with("european")
-        || lower.starts_with("eulogy")
-        || lower.starts_with("one")
-        || lower.starts_with("once")
-        || lower.starts_with("ubiquitous")
-        || lower.starts_with("ukulele")
-        || lower.starts_with("uranium")
-        || lower.starts_with("unanimous")
+    if CONSONANT_VOWEL_PREFIXES
+        .iter()
+        .any(|prefix| lower.starts_with(prefix))
     {
         return false;
     }
-    if lower.starts_with("8") || lower.starts_with("11") || lower.starts_with("18") {
+    if VOWEL_DIGIT_PREFIXES
+        .iter()
+        .any(|prefix| lower.starts_with(prefix))
+    {
         return true;
     }
-    matches!(lower.chars().next(), Some('a' | 'e' | 'i' | 'o' | 'u'))
+    lower
+        .chars()
+        .next()
+        .is_some_and(|letter| VOWEL_CHARS.contains(&letter))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -288,41 +390,41 @@ pub fn is_determiner(word: &str) -> bool {
 }
 
 fn determiner_info(word: &str) -> Option<DeterminerInfo> {
-    let word = word.trim().to_lowercase();
-    let info = match word.as_str() {
-        "all" => DeterminerInfo {
+    let word_lower = word.trim().to_lowercase();
+    let info = match word_lower.as_str() {
+        WORD_ALL => DeterminerInfo {
             kind: DeterminerKind::Predeterminer,
             number: NumberRequirement::PluralOrMass,
         },
-        "both" => DeterminerInfo {
+        WORD_BOTH => DeterminerInfo {
             kind: DeterminerKind::Predeterminer,
             number: NumberRequirement::PluralOnly,
         },
-        "a" | "an" => DeterminerInfo {
+        ARTICLE_A | ARTICLE_AN => DeterminerInfo {
             kind: DeterminerKind::Article,
             number: NumberRequirement::SingularOnly,
         },
-        "the" => DeterminerInfo {
+        ARTICLE_THE => DeterminerInfo {
             kind: DeterminerKind::Article,
             number: NumberRequirement::Any,
         },
-        "my" | "your" | "his" | "her" | "its" | "our" | "their" => DeterminerInfo {
+        _ if POSSESSIVE_WORDS.contains(&word_lower.as_str()) => DeterminerInfo {
             kind: DeterminerKind::Possessive,
             number: NumberRequirement::Any,
         },
-        "this" | "that" => DeterminerInfo {
+        _ if DEMONSTRATIVE_SINGULAR.contains(&word_lower.as_str()) => DeterminerInfo {
             kind: DeterminerKind::Demonstrative,
             number: NumberRequirement::SingularOnly,
         },
-        "these" | "those" => DeterminerInfo {
+        _ if DEMONSTRATIVE_PLURAL.contains(&word_lower.as_str()) => DeterminerInfo {
             kind: DeterminerKind::Demonstrative,
             number: NumberRequirement::PluralOnly,
         },
-        "every" | "each" => DeterminerInfo {
+        _ if UNIVERSAL_SINGULAR.contains(&word_lower.as_str()) => DeterminerInfo {
             kind: DeterminerKind::UniversalSingular,
             number: NumberRequirement::SingularOnly,
         },
-        "some" | "any" | "no" => DeterminerInfo {
+        _ if QUANTIFIER_WORDS.contains(&word_lower.as_str()) => DeterminerInfo {
             kind: DeterminerKind::Quantifier,
             number: NumberRequirement::PluralOrMass,
         },
@@ -402,7 +504,7 @@ pub fn check_determiner_phrase_with_features(
     if central_kind == Some(DeterminerKind::Article)
         && central_word
             .as_deref()
-            .is_some_and(|word| matches!(word, "a" | "an"))
+            .is_some_and(|word| INDEFINITE_ARTICLES.contains(&word))
         && predeterminers > 0
     {
         return Err("predeterminers cannot combine with indefinite article `a`/`an`".to_string());
@@ -434,6 +536,16 @@ fn check_number_requirement(
     }
 }
 
+pub fn is_copula_auxiliary(word: &str) -> bool {
+    let word = word.trim().to_lowercase();
+    COPULA_AUXILIARIES.contains(&word.as_str())
+}
+
+pub fn is_auxiliary(word: &str) -> bool {
+    let word = word.trim().to_lowercase();
+    ALL_AUXILIARIES.contains(&word.as_str())
+}
+
 pub fn check_subject_auxiliary(
     subject_features: NounFeatures,
     auxiliary: &str,
@@ -441,8 +553,8 @@ pub fn check_subject_auxiliary(
     let auxiliary = auxiliary.trim().to_lowercase();
     let singular = matches!(subject_features.number, Number::Singular | Number::Mass);
     let ok = match auxiliary.as_str() {
-        "is" | "was" | "has" | "does" => singular,
-        "are" | "were" | "have" | "do" => !singular,
+        AUX_IS | AUX_WAS | AUX_HAS | AUX_DOES => singular,
+        AUX_ARE | AUX_WERE | AUX_HAVE | AUX_DO => !singular,
         _ => return Err(format!("`{auxiliary}` is not a known auxiliary verb")),
     };
     if ok {
@@ -463,57 +575,54 @@ pub struct FrameConstraint {
 }
 
 pub const FRAME_TIMER_TITLE: FrameConstraint = FrameConstraint {
-    name: "timer_title",
+    name: FRAME_NAME_TIMER_TITLE,
     allowed_prepositions: &["to", "for", "about"],
     allowed_verbs: &[],
 };
 
 pub const FRAME_TIMER_CREATE: FrameConstraint = FrameConstraint {
-    name: "timer_create",
+    name: FRAME_NAME_TIMER_CREATE,
     allowed_prepositions: &["to", "for", "about"],
     allowed_verbs: &["set", "start", "create", "make", "schedule"],
 };
 
 pub const FRAME_TIMER_LIST: FrameConstraint = FrameConstraint {
-    name: "timer_list",
+    name: FRAME_NAME_TIMER_LIST,
     allowed_prepositions: &[],
     allowed_verbs: &["show", "list", "display", "give", "tell"],
 };
 
 pub const FRAME_WAKE_UP: FrameConstraint = FrameConstraint {
-    name: "wake_up",
+    name: FRAME_NAME_WAKE_UP,
     allowed_prepositions: &["at", "in", "after", "for"],
     allowed_verbs: &[],
 };
 
 pub const FRAME_NOTE_APPEND: FrameConstraint = FrameConstraint {
-    name: "note_append",
+    name: FRAME_NAME_NOTE_APPEND,
     allowed_prepositions: &["to", "into", "with", "by", "about", "that"],
     allowed_verbs: &["add", "append", "extend", "write", "put", "insert"],
 };
 
 pub const FRAME_NOTE_REMOVE: FrameConstraint = FrameConstraint {
-    name: "note_remove",
+    name: FRAME_NAME_NOTE_REMOVE,
     allowed_prepositions: &["from"],
     allowed_verbs: &["delete", "remove", "erase", "clear", "subtract"],
 };
 
-pub fn frame_constraint(name: &str) -> Option<FrameConstraint> {
-    match name {
-        "timer_title" => Some(FRAME_TIMER_TITLE),
-        "timer_create" => Some(FRAME_TIMER_CREATE),
-        "timer_list" => Some(FRAME_TIMER_LIST),
-        "wake_up" => Some(FRAME_WAKE_UP),
-        "note_append" => Some(FRAME_NOTE_APPEND),
-        "note_remove" => Some(FRAME_NOTE_REMOVE),
-        _ => None,
+pub fn frame_constraint(frame: FrameId) -> FrameConstraint {
+    match frame {
+        FrameId::TimerTitle => FRAME_TIMER_TITLE,
+        FrameId::TimerCreate => FRAME_TIMER_CREATE,
+        FrameId::TimerList => FRAME_TIMER_LIST,
+        FrameId::WakeUp => FRAME_WAKE_UP,
+        FrameId::NoteAppend => FRAME_NOTE_APPEND,
+        FrameId::NoteRemove => FRAME_NOTE_REMOVE,
     }
 }
 
-pub fn check_frame_preposition(frame: &str, preposition: &str) -> Result<(), String> {
-    let Some(constraint) = frame_constraint(frame) else {
-        return Err(format!("unknown frame `{frame}`"));
-    };
+pub fn check_frame_preposition(frame: FrameId, preposition: &str) -> Result<(), String> {
+    let constraint = frame_constraint(frame);
     let preposition = preposition.trim().to_lowercase();
     if constraint
         .allowed_prepositions
@@ -523,16 +632,15 @@ pub fn check_frame_preposition(frame: &str, preposition: &str) -> Result<(), Str
         Ok(())
     } else {
         Err(format!(
-            "preposition `{preposition}` is not allowed in frame `{frame}` (allowed: {})",
+            "preposition `{preposition}` is not allowed in frame `{}` (allowed: {})",
+            constraint.name,
             constraint.allowed_prepositions.join(", ")
         ))
     }
 }
 
-pub fn check_frame_verb(frame: &str, verb: &str) -> Result<(), String> {
-    let Some(constraint) = frame_constraint(frame) else {
-        return Err(format!("unknown frame `{frame}`"));
-    };
+pub fn check_frame_verb(frame: FrameId, verb: &str) -> Result<(), String> {
+    let constraint = frame_constraint(frame);
     let verb = verb.trim().to_lowercase();
     if constraint.allowed_verbs.is_empty()
         || constraint
@@ -543,7 +651,8 @@ pub fn check_frame_verb(frame: &str, verb: &str) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!(
-            "verb `{verb}` is not allowed in frame `{frame}` (allowed: {})",
+            "verb `{verb}` is not allowed in frame `{}` (allowed: {})",
+            constraint.name,
             constraint.allowed_verbs.join(", ")
         ))
     }
@@ -671,37 +780,46 @@ mod tests {
     fn frame_collocations_prune_odd_prepositions_and_verbs() {
         for prep in ["to", "for", "about"] {
             assert!(
-                check_frame_preposition("timer_title", prep).is_ok(),
+                check_frame_preposition(FrameId::TimerTitle, prep).is_ok(),
                 "{prep}"
             );
         }
         for prep in ["towards", "regarding", "concerning", "into"] {
             assert!(
-                check_frame_preposition("timer_title", prep).is_err(),
+                check_frame_preposition(FrameId::TimerTitle, prep).is_err(),
                 "{prep}"
             );
         }
         for prep in ["at", "in", "after", "for"] {
-            assert!(check_frame_preposition("wake_up", prep).is_ok(), "{prep}");
+            assert!(
+                check_frame_preposition(FrameId::WakeUp, prep).is_ok(),
+                "{prep}"
+            );
         }
         for prep in ["on", "until", "since", "from"] {
-            assert!(check_frame_preposition("wake_up", prep).is_err(), "{prep}");
+            assert!(
+                check_frame_preposition(FrameId::WakeUp, prep).is_err(),
+                "{prep}"
+            );
         }
         for verb in ["show", "list", "display", "give", "tell"] {
-            assert!(check_frame_verb("timer_list", verb).is_ok(), "{verb}");
+            assert!(check_frame_verb(FrameId::TimerList, verb).is_ok(), "{verb}");
         }
-        assert!(check_frame_verb("timer_list", "launch").is_err());
+        assert!(check_frame_verb(FrameId::TimerList, "launch").is_err());
         for verb in ["set", "start", "create", "make", "schedule"] {
-            assert!(check_frame_verb("timer_create", verb).is_ok(), "{verb}");
+            assert!(
+                check_frame_verb(FrameId::TimerCreate, verb).is_ok(),
+                "{verb}"
+            );
         }
-        assert!(check_frame_verb("timer_create", "launch").is_err());
-        assert!(check_frame_preposition("timer_create", "for").is_ok());
-        assert!(check_frame_preposition("timer_create", "towards").is_err());
-        assert!(check_frame_preposition("note_remove", "from").is_ok());
-        assert!(check_frame_preposition("note_remove", "to").is_err());
-        assert!(check_frame_verb("note_remove", "remove").is_ok());
-        assert!(check_frame_verb("note_remove", "delay").is_err());
-        assert!(check_frame_verb("note_append", "append").is_ok());
-        assert!(check_frame_verb("note_append", "extend").is_ok());
+        assert!(check_frame_verb(FrameId::TimerCreate, "launch").is_err());
+        assert!(check_frame_preposition(FrameId::TimerCreate, "for").is_ok());
+        assert!(check_frame_preposition(FrameId::TimerCreate, "towards").is_err());
+        assert!(check_frame_preposition(FrameId::NoteRemove, "from").is_ok());
+        assert!(check_frame_preposition(FrameId::NoteRemove, "to").is_err());
+        assert!(check_frame_verb(FrameId::NoteRemove, "remove").is_ok());
+        assert!(check_frame_verb(FrameId::NoteRemove, "delay").is_err());
+        assert!(check_frame_verb(FrameId::NoteAppend, "append").is_ok());
+        assert!(check_frame_verb(FrameId::NoteAppend, "extend").is_ok());
     }
 }

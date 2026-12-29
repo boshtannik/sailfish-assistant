@@ -3,8 +3,8 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use assistant_extensions::{
-    analyze_grammar, check_extension_dir, check_rules_source, generate_constrained_sentences,
-    rules_ast, CompiledRules, HostPredicateProvider, MIN_RULE_LANGUAGE_VERSION,
+    analyze_grammar, check_extension_dir, check_rules_source, generate_sentences, rules_ast,
+    CompiledRules, GrammarMode, HostPredicateProvider, MIN_RULE_LANGUAGE_VERSION,
     RULE_LANGUAGE_VERSION,
 };
 use serde_json::{json, Value};
@@ -68,6 +68,12 @@ fn main() -> ExitCode {
     }
     if args[0] == "generate" {
         let stats = args.iter().any(|arg| arg == "--stats");
+        let permissive = args.iter().any(|arg| arg == "--permissive");
+        let mode = if permissive {
+            GrammarMode::Permissive
+        } else {
+            GrammarMode::Strict
+        };
         let Some(path) = args[1..].iter().find(|arg| !arg.starts_with("--")) else {
             eprintln!("rulesc: `generate` needs a commands.en.toml file");
             return ExitCode::from(2);
@@ -79,7 +85,7 @@ fn main() -> ExitCode {
                 return ExitCode::from(1);
             }
         };
-        match generate_constrained_sentences(&source) {
+        match generate_sentences(&source, mode) {
             Ok(sentences) => {
                 if stats {
                     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
@@ -464,7 +470,7 @@ fn print_usage() {
            rulesc check [--json] <commands.en.toml | extension-dir> [...]\n  \
            rulesc ast [--compact] [--json] <commands.en.toml>\n  \
            rulesc match [--json] [--exact-only] [--fact name=value]... <commands.en.toml | extension-dir> [sentence...]\n  \
-           rulesc generate [--stats] <commands.en.toml>\n  \
+           rulesc generate [--stats] [--permissive] <commands.en.toml>\n  \
            rulesc grammar [--json] [--strict] <commands.en.toml>\n  \
            rulesc language\n  \
            rulesc --version\n\n\
@@ -475,7 +481,8 @@ fn print_usage() {
          `--fact name=value` supplies runtime facts to guard predicates (JSON value\n\
          when valid, otherwise a string).\n\
          `generate` expands templates through the constrained grammar filter\n\
-         (`--stats` prints per-command counts).\n\
+         (`--stats` prints per-command counts; `--permissive` disables grammar\n\
+         filtering and emits every raw template expansion).\n\
          `grammar` reports non-rejecting grammar warnings/diagnostics for a pack."
     );
 }
