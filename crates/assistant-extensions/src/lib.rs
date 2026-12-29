@@ -134,6 +134,7 @@ enum PendingMissing {
     Query,
     Duration,
     Field(String),
+    Confirmation,
 }
 
 #[derive(Debug, Clone)]
@@ -147,6 +148,7 @@ struct PendingClarification {
 
 enum PendingResolution {
     Resolved(BTreeMap<String, Value>),
+    Confirmed(BTreeMap<String, Value>),
     Ask(PendingClarification, String),
     Reply(String),
     Cancelled,
@@ -166,6 +168,8 @@ pub struct ExtensionRuntime {
     extensions: Vec<LoadedExtension>,
     action_owners: BTreeMap<String, String>,
     pending: Option<PendingClarification>,
+    recent_note_id: Option<String>,
+    last_edited_note_id: Option<String>,
 }
 
 impl ExtensionRuntime {
@@ -184,6 +188,8 @@ impl ExtensionRuntime {
             extensions: Vec::new(),
             action_owners: BTreeMap::new(),
             pending: None,
+            recent_note_id: None,
+            last_edited_note_id: None,
         };
         runtime.reload();
         runtime
@@ -461,6 +467,18 @@ impl ExtensionRuntime {
         let input = text.trim();
         if let Some(pending) = self.pending.take() {
             match self.resolve_pending(&pending, input) {
+                PendingResolution::Confirmed(arguments) => {
+                    let arguments_value = Value::Object(
+                        arguments
+                            .into_iter()
+                            .collect::<serde_json::Map<String, Value>>(),
+                    );
+                    return self.execute_action(
+                        &pending.action,
+                        arguments_value,
+                        pending.reply.as_deref(),
+                    );
+                }
                 PendingResolution::Resolved(arguments) => {
                     let arguments_value = Value::Object(
                         arguments
@@ -534,6 +552,181 @@ impl ExtensionRuntime {
         arguments: Value,
         reply_template: Option<&str>,
     ) -> Result<TurnResult, String> {
+        if action == "notes_delete" {
+            return self.start_note_delete(&arguments, reply_template);
+        }
+        self.execute_action(action, arguments, reply_template)
+    }
+
+    fn start_note_delete(
+        &mut self,
+        arguments: &Value,
+        reply_template: Option<&str>,
+    ) -> Result<TurnResult, String> {
+        let args = value_to_map(arguments);
+        let target = args
+            .get("id")
+            .or_else(|| args.get("target"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let lower = target.to_lowercase();
+        let note_id = match lower.as_str() {
+            "this" | "current" | "recent" => self.recent_note_id.clone(),
+            "last-edited" | "last edited" => self.last_edited_note_id.clone(),
+            "last" | "latest" | "newest" => self
+                .note_entries(1)
+                .first()
+                .and_then(|note| note.get("id"))
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            "" => None,
+            other if other.chars().all(|ch| ch.is_ascii_digit()) => Some(other.to_string()),
+            other => {
+                if let Some(query) = delete_query_from_target(other) {
+                    if query.is_empty() {
+                        return self.ask_delete_note(
+                            None,
+                            reply_template,
+                            "Which note should I delete?",
+                        );
+                    }
+                    let matches = self.search_note_entries(&query);
+                    match matches.len() {
+                        0 => {
+                            return Ok(TurnResult {
+                                reply: format!("I couldn't find a note containing \"{query}\"."),
+                                trace: None,
+                            });
+                        }
+                        1 => matches[0]
+                            .get("id")
+                            .and_then(Value::as_str)
+                            .map(str::to_string),
+                        _ => {
+                            let prompt = format!(
+                                "I found several notes containing \"{query}\": {}. Which one should I delete?",
+                                format_note_search_choices(&matches)
+                            );
+                            let pending = PendingClarification {
+                                action: "notes_delete".to_string(),
+                                arguments: BTreeMap::new(),
+                                reply: reply_template.map(str::to_string),
+                                missing: PendingMissing::NoteId,
+                                prompt: prompt.clone(),
+                            };
+                            self.pending = Some(pending);
+                            return Ok(TurnResult {
+                                reply: prompt,
+                                trace: None,
+                            });
+                        }
+                    }
+                } else {
+                    return self.ask_delete_note(
+                        None,
+                        reply_template,
+                        "Which note should I delete?",
+                    );
+                }
+            }
+        };
+
+        let Some(note_id) = note_id else {
+            let prompt = if matches!(lower.as_str(), "this" | "current" | "recent") {
+                "Which note do you mean? There is no current note in this conversation yet."
+            } else if matches!(lower.as_str(), "last-edited" | "last edited") {
+                "Which note do you mean? I haven't edited a note in this conversation yet."
+            } else {
+                "Which note should I delete?"
+            };
+            return self.ask_delete_note(None, reply_template, prompt);
+        };
+
+        let Some(note) = self.note_by_id(&note_id) else {
+            return self.ask_delete_note(
+                Some(&note_id),
+                reply_template,
+                "Which note should I delete?",
+            );
+        };
+        let title = note
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let prompt = if title.is_empty() {
+            format!("Delete note {note_id}? Say yes to confirm or no to cancel.")
+        } else {
+            format!("Delete note {note_id} (\"{title}\")? Say yes to confirm or no to cancel.")
+        };
+        let mut resolved_args = BTreeMap::new();
+        resolved_args.insert("id".to_string(), Value::String(note_id));
+        let pending = PendingClarification {
+            action: "notes_delete".to_string(),
+            arguments: resolved_args,
+            reply: reply_template.map(str::to_string),
+            missing: PendingMissing::Confirmation,
+            prompt: prompt.clone(),
+        };
+        self.pending = Some(pending);
+        Ok(TurnResult {
+            reply: prompt,
+            trace: None,
+        })
+    }
+
+    fn ask_delete_note(
+        &mut self,
+        attempted_id: Option<&str>,
+        reply_template: Option<&str>,
+        prefix: &str,
+    ) -> Result<TurnResult, String> {
+        let notes = self.note_entries(5);
+        if notes.is_empty() {
+            return Ok(TurnResult {
+                reply: "There are no notes in Jolla Notes yet.".to_string(),
+                trace: None,
+            });
+        }
+        let prompt = if let Some(id) = attempted_id {
+            format!(
+                "I couldn't find note {id}. {prefix} Your notes: {}. Reply with a note id, a few words from the note, or \"last note\".",
+                format_note_choices(&notes)
+            )
+        } else if prefix.starts_with("Which note should") || prefix == "Which note should I delete?"
+        {
+            format!(
+                "Which note should I delete? Your notes: {}. Reply with a note id, a few words from the note, or \"last note\".",
+                format_note_choices(&notes)
+            )
+        } else {
+            format!(
+                "{prefix} Your notes: {}. Reply with a note id, a few words from the note, or \"last note\".",
+                format_note_choices(&notes)
+            )
+        };
+        let pending = PendingClarification {
+            action: "notes_delete".to_string(),
+            arguments: BTreeMap::new(),
+            reply: reply_template.map(str::to_string),
+            missing: PendingMissing::NoteId,
+            prompt: prompt.clone(),
+        };
+        self.pending = Some(pending);
+        Ok(TurnResult {
+            reply: prompt,
+            trace: None,
+        })
+    }
+
+    fn execute_action(
+        &mut self,
+        action: &str,
+        arguments: Value,
+        reply_template: Option<&str>,
+    ) -> Result<TurnResult, String> {
         let result = if let Some(owner) = self.action_owners.get(action).cloned() {
             let Some(extension) = self
                 .extensions
@@ -558,6 +751,7 @@ impl ExtensionRuntime {
 
         if result.ok {
             let data = result.data.clone().unwrap_or(Value::Null);
+            self.update_note_context(action, &data);
             let reply = match reply_template {
                 Some(template) => render_reply(template, &data),
                 None => format_builtin_reply(action, &data),
@@ -607,6 +801,38 @@ impl ExtensionRuntime {
         Ok(TurnResult { reply, trace })
     }
 
+    fn update_note_context(&mut self, action: &str, data: &Value) {
+        let note_id = data
+            .get("note")
+            .and_then(|note| note.get("id"))
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        match action {
+            "notes_create" | "notes_append" | "notes_append_latest" => {
+                if let Some(id) = note_id {
+                    self.recent_note_id = Some(id.clone());
+                    self.last_edited_note_id = Some(id);
+                }
+            }
+            "notes_get" | "notes_read_latest" => {
+                if let Some(id) = note_id {
+                    self.recent_note_id = Some(id);
+                }
+            }
+            "notes_delete" => {
+                if let Some(id) = note_id {
+                    if self.recent_note_id.as_deref() == Some(id.as_str()) {
+                        self.recent_note_id = None;
+                    }
+                    if self.last_edited_note_id.as_deref() == Some(id.as_str()) {
+                        self.last_edited_note_id = None;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn clarify_for_failure(
         &self,
         action: &str,
@@ -635,7 +861,7 @@ impl ExtensionRuntime {
             };
 
         match action {
-            "notes_get" | "notes_append" if field == Some("id") => {
+            "notes_get" | "notes_append" | "notes_delete" if field == Some("id") => {
                 let notes = self.note_entries(5);
                 if notes.is_empty() {
                     return Some(Clarification::Reply(
@@ -772,6 +998,36 @@ impl ExtensionRuntime {
             return PendingResolution::Cancelled;
         }
         let normalized = normalize_phrase(raw);
+        if pending.missing == PendingMissing::Confirmation {
+            let answer = strip_answer_fillers(normalized.to_lowercase().as_str());
+            if matches!(
+                answer.as_str(),
+                "yes"
+                    | "yeah"
+                    | "yep"
+                    | "confirm"
+                    | "confirmed"
+                    | "do it"
+                    | "delete"
+                    | "delete it"
+                    | "sure"
+                    | "ok"
+                    | "okay"
+                    | "yes delete"
+            ) {
+                return PendingResolution::Confirmed(pending.arguments.clone());
+            }
+            if matches!(
+                answer.as_str(),
+                "no" | "nope" | "cancel" | "never mind" | "nevermind" | "do not" | "dont" | "don't"
+            ) {
+                return PendingResolution::Cancelled;
+            }
+            if find_match(&self.rules, raw).is_some() {
+                return PendingResolution::NotAnAnswer;
+            }
+            return PendingResolution::Ask(pending.clone(), pending.prompt.clone());
+        }
         match &pending.missing {
             PendingMissing::Body => {
                 if normalized.is_empty() {
@@ -815,6 +1071,9 @@ impl ExtensionRuntime {
             }
             PendingMissing::NoteId => self.resolve_note_id(pending, raw, &normalized),
             PendingMissing::TimerId => self.resolve_timer_id(pending, raw, &normalized),
+            PendingMissing::Confirmation => {
+                PendingResolution::Ask(pending.clone(), pending.prompt.clone())
+            }
         }
     }
 
@@ -957,6 +1216,13 @@ impl ExtensionRuntime {
         PendingResolution::Ask(updated, prompt)
     }
 
+    fn note_by_id(&self, id: &str) -> Option<Value> {
+        let data = lock(&self.notes)
+            .get(NotesGetArgs { id: id.to_string() })
+            .ok()?;
+        data.get("note").cloned()
+    }
+
     fn note_entries(&self, limit: u32) -> Vec<Value> {
         let Ok(data) = lock(&self.notes).list(NotesListArgs { limit: Some(limit) }) else {
             return Vec::new();
@@ -1008,6 +1274,14 @@ impl ExtensionRuntime {
                 .and_then(|args: NotesSearchArgs| lock(&self.notes).search(args)),
             "notes_get" => parse_tool_args("notes_get", arguments)
                 .and_then(|args: NotesGetArgs| lock(&self.notes).get(args)),
+            "notes_delete" => match arguments.get("id").and_then(Value::as_str) {
+                Some(id) => lock(&self.notes).delete(id),
+                None => Err(ToolError::new(
+                    ErrorCode::InvalidArgument,
+                    "missing `id` for notes_delete.",
+                )
+                .with_field("id")),
+            },
             "notes_append" => parse_tool_args("notes_append", arguments)
                 .and_then(|args: NotesAppendArgs| lock(&self.notes).append(args)),
             "notes_append_latest" => match arguments
@@ -1105,7 +1379,7 @@ impl ExtensionRuntime {
     }
 }
 
-const BUILTIN_SEED_GENERATION: &str = "builtin-rules-3";
+const BUILTIN_SEED_GENERATION: &str = "builtin-rules-4";
 
 fn seed_builtin_extensions(extensions_dir: &Path) {
     // Migrate release 65/66 monolithic core-en to the split built-ins once.
@@ -1263,6 +1537,7 @@ fn is_builtin_action(action: &str) -> bool {
             | "notes_get"
             | "notes_append"
             | "notes_append_latest"
+            | "notes_delete"
             | "notes_read_latest"
             | "system_time"
             | "system_date"
@@ -1341,6 +1616,31 @@ fn parse_note_id_answer(answer: &str) -> Option<String> {
     } else {
         None
     }
+}
+
+fn delete_query_from_target(target: &str) -> Option<String> {
+    let lower = target.to_lowercase();
+    const PREFIXES: &[&str] = &[
+        "where specific phrase ",
+        "where the phrase ",
+        "where it says ",
+        "that says ",
+        "which says ",
+        "containing ",
+        "contains ",
+        "about ",
+        "with ",
+        "saying ",
+        "named ",
+        "titled ",
+        "called ",
+    ];
+    for prefix in PREFIXES {
+        if let Some(rest) = lower.strip_prefix(prefix) {
+            return Some(rest.trim().to_string());
+        }
+    }
+    None
 }
 
 fn timer_matches(timer: &Value, answer: &str) -> bool {
@@ -1522,6 +1822,13 @@ fn format_builtin_reply(action: &str, data: &Value) -> String {
             .and_then(Value::as_str)
             .unwrap_or("Note not found.")
             .to_string(),
+        "notes_delete" => format!(
+            "Note {} deleted.",
+            data.get("note")
+                .and_then(|note| note.get("id"))
+                .and_then(Value::as_str)
+                .unwrap_or("?")
+        ),
         "notes_append" | "notes_append_latest" => format!(
             "Note {} updated.",
             data.get("note")
@@ -1580,7 +1887,91 @@ mod tests {
         let time = runtime.handle_text("what time is it?").unwrap();
         assert!(time.reply.starts_with("It is "));
         let delete = runtime.handle_text("delete the last note").unwrap();
-        assert!(delete.reply.contains("not supported"));
+        assert!(delete.reply.contains("no notes"), "{}", delete.reply);
+    }
+
+    #[test]
+    fn builtin_rules_delete_notes_with_context_and_confirmation() {
+        let dir = tempdir().unwrap();
+        let mut runtime = test_runtime(dir.path());
+        runtime
+            .handle_text("write a note to buy the bread")
+            .unwrap();
+        runtime.handle_text("write a note to buy the milk").unwrap();
+        // Recent note after creation is id 2; cancel keeps it.
+        let ask = runtime.handle_text("delete this note").unwrap();
+        assert!(ask.reply.contains("Delete note 2"), "{ask:?}");
+        assert!(ask.reply.contains("yes to confirm"), "{ask:?}");
+        assert!(ask.trace.is_none());
+        assert_eq!(runtime.handle_text("no").unwrap().reply, "Okay, cancelled.");
+        assert!(runtime
+            .handle_text("read note 2")
+            .unwrap()
+            .reply
+            .contains("milk"));
+
+        // "Delay this note." (ASR for delete) uses the current note context.
+        let read_old = runtime.handle_text("read note 1").unwrap();
+        assert!(read_old.reply.contains("bread"));
+        let ask = runtime.handle_text("Delay this note.").unwrap();
+        assert!(ask.reply.contains("Delete note 1"), "{ask:?}");
+        let deleted = runtime.handle_text("yes").unwrap();
+        assert_eq!(deleted.reply, "Note 1 deleted.");
+        let list = runtime.handle_text("notes").unwrap();
+        assert!(list.reply.contains("[2] buy the milk"), "{list:?}");
+        assert!(!list.reply.contains("[1]"), "{list:?}");
+
+        // Last edited note tracks the most recent create/append even after reading another.
+        runtime
+            .handle_text("write a note to buy the bread again")
+            .unwrap();
+        // Id 3 is newest/last edited; read id 2 to change recent (not last-edited).
+        runtime.handle_text("read note 2").unwrap();
+        let ask = runtime.handle_text("delete last edited note").unwrap();
+        assert!(ask.reply.contains("Delete note 3"), "{ask:?}");
+        let deleted = runtime.handle_text("confirm").unwrap();
+        assert_eq!(deleted.reply, "Note 3 deleted.");
+        let list = runtime.handle_text("notes").unwrap();
+        assert!(list.reply.contains("[2] buy the milk"), "{list:?}");
+        assert!(!list.reply.contains("[3]"), "{list:?}");
+
+        // Phrase-based deletion confirms and deletes the matching note only.
+        let ask = runtime.handle_text("delete note containing milk").unwrap();
+        assert!(ask.reply.contains("Delete note 2"), "{ask:?}");
+        let deleted = runtime.handle_text("yes").unwrap();
+        assert_eq!(deleted.reply, "Note 2 deleted.");
+        assert!(runtime
+            .handle_text("notes")
+            .unwrap()
+            .reply
+            .contains("No notes"));
+    }
+
+    #[test]
+    fn builtin_rules_delete_ambiguous_phrase_and_missing_context() {
+        let dir = tempdir().unwrap();
+        let mut runtime = test_runtime(dir.path());
+        runtime.handle_text("write a note to buy bread").unwrap();
+        runtime.handle_text("write a note to buy butter").unwrap();
+        let ask = runtime.handle_text("delete note containing buy").unwrap();
+        assert!(ask.reply.contains("found several notes"), "{ask:?}");
+        let ask = runtime.handle_text("bread").unwrap();
+        assert!(ask.reply.contains("Delete note 1"), "{ask:?}");
+        let deleted = runtime.handle_text("yes").unwrap();
+        assert_eq!(deleted.reply, "Note 1 deleted.");
+        let list = runtime.handle_text("notes").unwrap();
+        assert!(list.reply.contains("butter"), "{list:?}");
+        assert!(!list.reply.contains("bread"), "{list:?}");
+
+        // Fresh runtime has no context yet: asks which note, then confirms.
+        let dir2 = tempdir().unwrap();
+        let mut fresh = test_runtime(dir2.path());
+        fresh.handle_text("write a note to call mom").unwrap();
+        let mut other = test_runtime(dir2.path());
+        let ask = other.handle_text("delete this note").unwrap();
+        assert!(ask.reply.contains("no current note"), "{ask:?}");
+        let ask = other.handle_text("delete note containing xyz").unwrap();
+        assert!(ask.reply.contains("couldn't find a note"), "{ask:?}");
     }
 
     #[test]
@@ -1778,6 +2169,16 @@ mod tests {
         assert!(asked.reply.contains("Which note do you mean?"));
         let resolved = runtime.handle_text("last note").unwrap();
         assert!(resolved.reply.contains("Note 2 updated."), "{resolved:?}");
+
+        // "with the ..." strips the leading article from the pending append body.
+        let asked = runtime
+            .handle_text("append the note with the pick up the keys.")
+            .unwrap();
+        assert!(asked.reply.contains("Which note do you mean?"), "{asked:?}");
+        let resolved = runtime.handle_text("2").unwrap();
+        assert!(resolved.reply.contains("Note 2 updated."), "{resolved:?}");
+        let body = runtime.handle_text("read note 2").unwrap().reply;
+        assert!(body.ends_with("pick up the keys"), "{body}");
 
         // Ambiguous phrase asks again; numeric id finishes it.
         let asked = runtime.handle_text("append the note to call mom").unwrap();

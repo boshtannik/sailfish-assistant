@@ -238,6 +238,26 @@ impl NotesStore {
         }))
     }
 
+    pub fn delete(&self, id: &str) -> Result<Value, ToolError> {
+        let id = validate_id(id)?;
+        let mut conn = self.connect()?;
+        let tx = conn.transaction().map_err(sqlite_to_tool)?;
+        let row = get_row(&tx, id)?.ok_or_else(|| note_not_found(id))?;
+        tx.execute("DELETE FROM notes WHERE rowid = ?1", params![id])
+            .map_err(sqlite_to_tool)?;
+        tx.commit().map_err(sqlite_to_tool)?;
+        Ok(json!({
+            "deleted": true,
+            "note": {
+                "id": row.id_string(),
+                "title": row.title(),
+                "pagenr": row.pagenr,
+                "color": row.color,
+                "body": row.body
+            }
+        }))
+    }
+
     pub fn append(&self, args: NotesAppendArgs) -> Result<Value, ToolError> {
         let id = validate_id(&args.id)?;
         if args.body.is_empty() {

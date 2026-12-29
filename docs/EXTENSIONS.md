@@ -53,7 +53,7 @@ Pattern syntax (shared parser):
 
 Built-in actions available to any rule pack:
 
-`timers_create`, `timers_list`, `timers_get`, `timers_cancel`, `notes_create`, `notes_list`, `notes_search`, `notes_get`, `notes_append`, `notes_append_latest`, `notes_read_latest`, `system_time`, `system_date`, `system_reply`.
+`timers_create`, `timers_list`, `timers_get`, `timers_cancel`, `notes_create`, `notes_list`, `notes_search`, `notes_get`, `notes_append`, `notes_append_latest`, `notes_delete`, `notes_read_latest`, `system_time`, `system_date`, `system_reply`.
 
 ### Approximate (best-fit) matching
 
@@ -78,6 +78,7 @@ If a matched command cannot run because a required value is missing, invalid, or
 - Missing note body/search query/duration/timer title ask for just that value.
 - Any other action/template with a missing or invalid field gets a generic field clarification (including WASM extension actions).
 - The pending clarification is remembered for the next turn: ambiguous phrase matches list the candidates and ask again; `cancel`/`never mind` cancels; issuing a new command abandons the pending question and runs normally.
+- **Destructive note deletion** (`notes_delete`) always asks for explicit confirmation (`Delete note 45 ("buy the butter")? Say yes to confirm or no to cancel.`) before touching the database. Targets can be a numeric id, `this`/`current`/`recent` note (last note read/created/appended in this session), `last edited note` (last created/appended), `last note`, or a phrase (`delete note containing milk` / `about ...`); multiple phrase matches ask which note first. ASR `delay` is accepted as a delete verb because of the confirmation guard. Context is session-local and cleared for a deleted note.
 
 ## WASM action ABI
 

@@ -78,6 +78,15 @@ patterns = [
 reply = "{result.note.body}"
 
 [[commands]]
+name = "note_append_unspecified"
+action = "notes_append"
+patterns = [
+  "(add|append) [a|an|the|my] note (with|by|to) [a|an|the] {body:rest}",
+]
+arguments = { id = "{id|}", body = "{body}" }
+reply = "Note {result.note.id} updated."
+
+[[commands]]
 name = "note_append_by_id"
 action = "notes_append"
 patterns = [
@@ -106,8 +115,44 @@ arguments = { body = "{body}" }
 reply = "Note {result.note.id} updated."
 
 [[commands]]
-name = "note_delete_unsupported"
-action = "system_reply"
-patterns = ["(delete|remove|erase|clear) [a|an|the|my] [last|latest] note [{rest:rest}]"]
-arguments = { text = "Deleting notes is not supported yet. I can create, list, search, read, add to or extend notes." }
-reply = "{result.text}"
+name = "note_delete_this"
+action = "notes_delete"
+patterns = [
+  "(delete|delay|remove|erase|clear) this note",
+  "(delete|delay|remove|erase|clear) [the] current note",
+  "(delete|delay|remove|erase|clear) [the] recent note",
+  "(delete|delay|remove|erase|clear) it",
+]
+arguments = { id = "this" }
+reply = "Note {result.note.id} deleted."
+
+[[commands]]
+name = "note_delete_last_edited"
+action = "notes_delete"
+patterns = [
+  "(delete|delay|remove|erase|clear) [the] last (edited|changed|updated) note",
+  "(delete|delay|remove|erase|clear) [the] note I (edited|changed|updated) last",
+  "(delete|delay|remove|erase|clear) [the] note I last (edited|changed|updated)",
+]
+arguments = { id = "last-edited" }
+reply = "Note {result.note.id} deleted."
+
+[[commands]]
+name = "note_delete_last"
+action = "notes_delete"
+patterns = [
+  "(delete|delay|remove|erase|clear) [a|an|the|my] (last|latest|newest) note",
+]
+arguments = { id = "last" }
+reply = "Note {result.note.id} deleted."
+
+[[commands]]
+name = "note_delete"
+action = "notes_delete"
+patterns = [
+  "(delete|delay|remove|erase|clear) [a|an|the|my] note",
+  "(delete|delay|remove|erase|clear) [a|an|the|my] note {id:rest}",
+  "(delete|delay|remove|erase|clear) note [number] {id}",
+]
+arguments = { id = "{id|}" }
+reply = "Note {result.note.id} deleted."

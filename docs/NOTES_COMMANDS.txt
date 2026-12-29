@@ -39,6 +39,19 @@ adds the following (in addition to the approximate/best-fit fallback matcher):
     or "last note"; "cancel" cancels. Ambiguous phrase answers list matches
     and ask again. Leading "to"/"with" after "last note"/"note <id>" is stripped
     from the appended body (e.g. "append last note to buy milk" adds "buy milk").
+  - release 0.1.0-75: deletion now works with explicit yes/no confirmation
+    showing note id/title:
+      delete this/current/recent note  (last note read/created/appended)
+      delete last edited/changed/updated note
+      delete last/latest/newest note
+      delete note <id>
+      delete note containing/about/with/where it says <phrase>
+      delete it
+      "delay this note" also matches delete (ASR alias) and still confirms.
+    Answer "yes"/"confirm" to delete or "no"/"cancel" to abort. Multiple phrase
+    matches ask which note first; example: "delete note containing milk" ->
+    "Delete note 12 ("buy the milk")? Say yes to confirm or no to cancel."
+    "append the note with the <body>" strips the leading article from <body>.
 
 ------------------------------------------------------------
 1. CREATE A NOTE  (with content)

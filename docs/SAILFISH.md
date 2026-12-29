@@ -107,6 +107,8 @@ It uses timed timers, the Jolla Notes database, and persisted state automaticall
 
 - Release 74 replaces raw argument errors with a general clarification flow (D-050): missing/invalid note id lists recent notes and accepts an id, unique body phrase, or “last note”; timer id lists active timers; missing body/query/duration/field prompts for that value; ambiguous matches re-ask; `cancel` cancels; a new command abandons the pending question. Append grammar strips optional leading `to`/`with` from the appended text. Verified release 74 installed/running on Xperia 10 IV: `notes` upgraded to v0.3.0 (`builtin-rules-3`), existing notes preserved, no QML errors, no test timed events; workspace 102 tests passing, clippy/fmt clean.
 
+- Release 75 implements confirmed note deletion and session context for the last unhandled transcript requests: `delete this note`, `delete last edited note`, `Delay this note` (ASR alias), `delete note <id>`, `delete last note`, and phrase-based `delete note containing/about/with ...`. Every delete asks for yes/no confirmation showing the exact id/title; context tracks last read/created/edited note; phrase ambiguity asks which note; delete clears matching context. `append the note with the ...` strips the leading article. Verified installed/running on Xperia 10 IV: `notes` upgraded in place to v0.4.0 (`builtin-rules-4`, 8 actions, 12 commands), existing notes preserved (31), no QML errors, no test timed events; workspace 104 tests passing, clippy/fmt clean.
+
 ## Timed event details
 
 `TimedBackend` calls:
