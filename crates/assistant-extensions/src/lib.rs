@@ -1573,7 +1573,7 @@ impl ExtensionRuntime {
     }
 }
 
-const BUILTIN_SEED_GENERATION: &str = "builtin-rules-7";
+const BUILTIN_SEED_GENERATION: &str = "builtin-rules-8";
 
 fn seed_builtin_extensions(extensions_dir: &Path) {
     // Migrate release 65/66 monolithic core-en to the split built-ins once.
@@ -2810,6 +2810,37 @@ mod tests {
         assert_eq!(
             runtime.handle_text("read last note").unwrap().reply,
             "write in the article"
+        );
+
+        let verbose_note = runtime
+            .handle_text("Create a new note, and write there to buy the groceries.")
+            .unwrap();
+        assert!(
+            verbose_note.reply.starts_with("Note created (id "),
+            "{verbose_note:?}"
+        );
+        assert_eq!(
+            runtime.handle_text("read last note").unwrap().reply,
+            "buy the groceries"
+        );
+        let new_note = runtime
+            .handle_text("Create a new note to buy the groceries.")
+            .unwrap();
+        assert!(
+            new_note.reply.starts_with("Note created (id "),
+            "{new_note:?}"
+        );
+        assert_eq!(
+            runtime.handle_text("read last note").unwrap().reply,
+            "buy the groceries"
+        );
+        let in_it = runtime
+            .handle_text("Create a new note and write in it call mom")
+            .unwrap();
+        assert!(in_it.reply.starts_with("Note created (id "), "{in_it:?}");
+        assert_eq!(
+            runtime.handle_text("read last note").unwrap().reply,
+            "call mom"
         );
 
         let old_asr = runtime

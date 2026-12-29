@@ -27,7 +27,7 @@ content_prefix = "@opt_article_no_my @content_word"
 name = "note_create"
 action = "notes_create"
 patterns = [
-  "@create_verb @opt_article_no_my note [to|about|that] {body:rest}",
+  "@create_verb @opt_article_no_my [new] note [and] [write] [there|it|down|in it] [to|about|that] {body:rest}",
   "note new {body:rest}",
   "new note {body:rest}",
   "remember [that|about] {body:rest}",

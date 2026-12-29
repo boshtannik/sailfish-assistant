@@ -121,6 +121,8 @@ It uses timed timers, the Jolla Notes database, and persisted state automaticall
 
 - Release 81 adds a cancel hint to every clarification prompt and accepts punctuation-tolerant cancel variants (`cancel`, `cancel it/that`, `never mind`, `forget it`, `stop`, `skip`, `no/nope`, `leave it`, `dismiss`) in every pending state, returning `Okay, cancelled.` and clearing context. Verified installed/running on Xperia 10 IV: builtins load normally, no QML errors, push-to-talk only, notes/timers preserved; workspace 114 tests passing.
 
+- Release 82 fixes `Create a new note, and write there to buy the groceries.` leaving `and write there` in the note body; create grammar consumes `new`/`and`/`write`/`there`/`in it` before body. Specificity scoring now weights required literals/typed slots properly (no optional-word or digits conflicts). Verified installed/running on Xperia 10 IV: `builtin-rules-8` upgrades notes to v0.7.0, no QML errors, push-to-talk only, notes/timers preserved; workspace 114 tests passing.
+
 ## Timed event details
 
 `TimedBackend` calls:

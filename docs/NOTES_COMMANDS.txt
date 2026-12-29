@@ -668,3 +668,7 @@ LIST:
     stop." and accepts cancel / cancel that/it/this / never mind / stop /
     forget it / skip / no / nope / leave it / dismiss (punctuation optional)
     and clears the pending request with "Okay, cancelled."
+  - release 0.1.0-82: verbose create commands are parsed correctly:
+    "Create a new note, and write there to buy the groceries." stores body
+    "buy the groceries"; optional connectors new / and / write / there / in it
+    / to are not included in the note text.

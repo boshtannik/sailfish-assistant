@@ -180,7 +180,10 @@ fn parse_template(
             parser.chars[parser.pos]
         ));
     }
-    let score = count_literals(&parts) * 10 + count_slots(&parts) + expanded_literal_chars(&parts);
+    let score = required_literal_count(&parts) * 100
+        + count_slots(&parts) * 10
+        + total_literal_count(&parts) * 5
+        + required_literal_chars(&parts);
     Ok((parts, score))
 }
 
@@ -685,33 +688,49 @@ fn tokenize(input: &str) -> Vec<Token> {
     tokens
 }
 
-fn count_literals(parts: &[Part]) -> usize {
+fn total_literal_count(parts: &[Part]) -> usize {
     parts
         .iter()
         .map(|part| match part {
             Part::Literal(_) => 1,
             Part::Alt(branches) => branches
                 .iter()
-                .map(|b| count_literals(b))
+                .map(|branch| total_literal_count(branch))
                 .max()
                 .unwrap_or(0),
-            Part::Optional(seq) => count_literals(seq),
+            Part::Optional(inner) => total_literal_count(inner),
             Part::Slot { .. } => 0,
         })
         .sum()
 }
 
-fn expanded_literal_chars(parts: &[Part]) -> usize {
+fn required_literal_count(parts: &[Part]) -> usize {
+    parts
+        .iter()
+        .map(|part| match part {
+            Part::Literal(_) => 1,
+            Part::Alt(branches) => branches
+                .iter()
+                .map(|branch| required_literal_count(branch))
+                .min()
+                .unwrap_or(0),
+            Part::Optional(_) => 0,
+            Part::Slot { .. } => 0,
+        })
+        .sum()
+}
+
+fn required_literal_chars(parts: &[Part]) -> usize {
     parts
         .iter()
         .map(|part| match part {
             Part::Literal(word) => word.len(),
             Part::Alt(branches) => branches
                 .iter()
-                .map(|branch| expanded_literal_chars(branch))
+                .map(|branch| required_literal_chars(branch))
                 .max()
                 .unwrap_or(0),
-            Part::Optional(inner) => expanded_literal_chars(inner),
+            Part::Optional(_) => 0,
             Part::Slot { .. } => 0,
         })
         .sum()
@@ -732,8 +751,8 @@ fn count_slots(parts: &[Part]) -> usize {
 fn slot_weight(kind: SlotKind) -> usize {
     match kind {
         SlotKind::Word | SlotKind::Rest => 1,
-        SlotKind::Number | SlotKind::Duration | SlotKind::Digits => 3,
-        SlotKind::Date | SlotKind::Clock | SlotKind::TimeOffset => 5,
+        SlotKind::Number | SlotKind::Duration => 3,
+        SlotKind::Digits | SlotKind::Date | SlotKind::Clock | SlotKind::TimeOffset => 5,
     }
 }
 
