@@ -9,7 +9,9 @@ Item {
 
     function detailText() {
         if (!item) return ""
-        var parts = ["" + item.size]
+        var parts = []
+        if (item.lang_name) parts.push(item.lang_name)
+        parts.push("" + item.size)
         if (item.recommended) parts.push(qsTr("recommended"))
         if (item.downloaded) {
             parts.push(item.shared ? qsTr("available from shared storage") : qsTr("downloaded"))

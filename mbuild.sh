@@ -102,6 +102,12 @@ docker run --rm \
   if ! grep -qF -- "--audio-ctx" third_party/whisper.cpp/examples/main/main.cpp; then
     patch -p1 -d third_party/whisper.cpp < /src/packaging/whisper-cli-audio-ctx.patch
   fi
+  if ! grep -qF -- "audio_ctx_before_detect" third_party/whisper.cpp/whisper.cpp; then
+    patch -p1 -d third_party/whisper.cpp < /src/packaging/whisper-audio-ctx-before-detect.patch
+  fi
+  if ! grep -qF -- "reuse_detect_encoding" third_party/whisper.cpp/whisper.cpp; then
+    patch -p1 -d third_party/whisper.cpp < /src/packaging/whisper-reuse-detect-encoding.patch
+  fi
   # Piper (TTS): prebuilt static aarch64 release.
   PIPER_DIR="$HOME/cargo-cache/piper-aarch64"
   if [ ! -e "$PIPER_DIR/piper/piper" ]; then

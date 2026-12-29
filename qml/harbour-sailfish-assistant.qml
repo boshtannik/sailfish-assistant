@@ -15,6 +15,8 @@ ApplicationWindow {
     property bool listening: false
     property bool transcribing: false
     property bool autoSpeak: true
+    property string sttLang: "auto"
+    property bool speaking: false
     property string ttsFile: ""
     property string lastTtsFile: ""
 
@@ -24,7 +26,9 @@ ApplicationWindow {
 
     MediaPlayer {
         id: ttsPlayer
+        onPlaybackStateChanged: app.speaking = (playbackState === MediaPlayer.PlayingState)
         onError: {
+            app.speaking = false
             if (typeof bridge !== "undefined")
                 bridge.clear_error()
         }
@@ -49,6 +53,7 @@ ApplicationWindow {
         listening = bridge.listening
         transcribing = bridge.transcribing
         autoSpeak = bridge.auto_speak
+        sttLang = bridge.stt_lang
 
         if (bridge.tts_file !== "" && bridge.tts_file !== lastTtsFile) {
             lastTtsFile = bridge.tts_file
@@ -107,9 +112,15 @@ ApplicationWindow {
         refresh()
     }
 
+    function setSttLang(lang) {
+        if (typeof bridge === "undefined") return
+        bridge.set_stt_lang(lang)
+        refresh()
+    }
+
     function startRecording() {
         if (typeof bridge === "undefined") return
-        ttsPlayer.stop()
+        stopSpeech()
         bridge.start_recording()
         refresh()
     }
@@ -122,12 +133,15 @@ ApplicationWindow {
 
     function speakMessage(text) {
         if (typeof bridge === "undefined") return
-        ttsPlayer.stop()
+        stopSpeech()
         bridge.speak_text(text)
     }
 
     function stopSpeech() {
         ttsPlayer.stop()
+        speaking = false
+        if (typeof bridge !== "undefined")
+            bridge.stop_speech()
     }
 
     Timer {

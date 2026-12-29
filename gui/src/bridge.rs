@@ -16,7 +16,7 @@ use assistant_contract::{
 };
 use assistant_core::{AutoConfirm, Core, Model, PluginRegistry, TranscriptItem};
 use assistant_llm::{CandleConfig, CandleModel};
-use assistant_models::{self as models, Kind};
+use assistant_models::{self as models, Kind, ModelSpec};
 use assistant_native::{NativePlugin, NativePluginConfig};
 use assistant_plugins::{NotesPlugin, TimersPlugin};
 use assistant_voice::{PiperTts, Recorder, WhisperStt};
@@ -33,7 +33,6 @@ const PACKAGES_FILE: &str = "packages.json";
 const MODELS_DIR: &str = "models";
 const TIMED_APP_ID: &str = "sailfish_assistant";
 const LIBEXEC_DEFAULT: &str = "/usr/libexec/harbour-sailfish-assistant";
-const SHARED_MODELS_DIR: &str = ".local/share/harbour-opencode/models";
 
 fn default_auto_speak() -> bool {
     true
@@ -80,6 +79,7 @@ struct RuntimeState {
     pending_tts: Option<Result<String, String>>,
     downloads: HashMap<String, DownloadEntry>,
     completed_downloads: Vec<String>,
+    tts_generation: u64,
 }
 
 #[derive(Default, QObject)]
@@ -116,13 +116,16 @@ pub struct AppBridge {
     auto_speak: qt_property!(bool; NOTIFY auto_speak_changed),
     auto_speak_changed: qt_signal!(),
 
+    stt_lang: qt_property!(QString; NOTIFY stt_lang_changed),
+    stt_lang_changed: qt_signal!(),
+
     core: Option<Arc<Mutex<Core>>>,
     model: Option<Arc<Mutex<Box<dyn Model + Send>>>>,
     config: Config,
     home_dir: PathBuf,
     state_dir: PathBuf,
     models_root: PathBuf,
-    shared_models_root: PathBuf,
+    shared_models_roots: Vec<PathBuf>,
     cache_dir: PathBuf,
     libexec_dir: PathBuf,
     runtime: Arc<Mutex<RuntimeState>>,
@@ -140,7 +143,10 @@ pub struct AppBridge {
                 .unwrap_or_else(|| PathBuf::from("/home/defaultuser"));
             self.state_dir = self.home_dir.join(APP_DATA_DIR);
             self.models_root = self.state_dir.join(MODELS_DIR);
-            self.shared_models_root = self.home_dir.join(SHARED_MODELS_DIR);
+            self.shared_models_roots = vec![
+                self.home_dir.join(".local/share/harbour-opencode/models"),
+                self.home_dir.join(".local/share/harbour-translate/models"),
+            ];
             self.cache_dir = self.home_dir.join(".cache/harbour-sailfish-assistant");
             self.libexec_dir = std::env::var_os("SA_LIBEXEC")
                 .map(PathBuf::from)
@@ -164,6 +170,12 @@ pub struct AppBridge {
             );
             self.auto_speak = self.config.auto_speak;
             self.auto_speak_changed();
+            self.stt_lang = QString::from(if self.config.stt_lang.is_empty() {
+                "auto"
+            } else {
+                self.config.stt_lang.as_str()
+            });
+            self.stt_lang_changed();
 
             log::info!("bridge.init: state dir {}", self.state_dir.display());
             match self.build_core() {
@@ -218,6 +230,7 @@ pub struct AppBridge {
             if self.busy || self.transcribing || self.recorder.is_recording() {
                 return;
             }
+            self.stop_speech();
             self.set_error("");
             match self.recorder.start(self.cache_dir.join("rec.raw")) {
                 Ok(()) => {
@@ -253,7 +266,7 @@ pub struct AppBridge {
                 self.set_error("Download a speech recognition model in Models first.");
                 return;
             };
-            let Some(location) = models::locate(spec, &self.models_root, &self.shared_models_root)
+            let Some(location) = models::locate(spec, &self.models_root, &self.shared_models_roots)
             else {
                 let _ = fs::remove_file(&wav);
                 self.set_error("Download a speech recognition model in Models first.");
@@ -290,7 +303,39 @@ pub struct AppBridge {
 
     speak_text: qt_method!(
         pub fn speak_text(&mut self, text: QString) {
-            self.start_tts(&text.to_string());
+            self.start_tts(&text.to_string(), true);
+        }
+    ),
+
+    stop_speech: qt_method!(
+        pub fn stop_speech(&mut self) {
+            if let Ok(mut runtime) = self.runtime.lock() {
+                runtime.tts_generation = runtime.tts_generation.wrapping_add(1);
+                runtime.pending_tts = None;
+            }
+        }
+    ),
+
+    set_stt_lang: qt_method!(
+        pub fn set_stt_lang(&mut self, lang: QString) {
+            let lang = lang.to_string();
+            let lang = lang.trim();
+            let value = if lang.is_empty() || lang == "auto" {
+                String::new()
+            } else {
+                lang.to_string()
+            };
+            if self.config.stt_lang == value {
+                return;
+            }
+            self.config.stt_lang = value;
+            self.stt_lang = QString::from(if self.config.stt_lang.is_empty() {
+                "auto"
+            } else {
+                self.config.stt_lang.as_str()
+            });
+            self.stt_lang_changed();
+            self.save_config_now();
         }
     ),
 
@@ -313,7 +358,7 @@ pub struct AppBridge {
                 self.set_error("Unknown model.");
                 return;
             };
-            if models::locate(spec, &self.models_root, &self.shared_models_root).is_some() {
+            if models::locate(spec, &self.models_root, &self.shared_models_roots).is_some() {
                 self.select_model(id.into());
                 return;
             }
@@ -394,7 +439,7 @@ pub struct AppBridge {
                 self.set_error("Unknown model.");
                 return;
             };
-            if models::locate(spec, &self.models_root, &self.shared_models_root).is_none() {
+            if models::locate(spec, &self.models_root, &self.shared_models_roots).is_none() {
                 self.set_error("Download this model first.");
                 return;
             }
@@ -423,10 +468,10 @@ pub struct AppBridge {
                 return;
             };
             if let Some(location) =
-                models::locate(spec, &self.models_root, &self.shared_models_root)
+                models::locate(spec, &self.models_root, &self.shared_models_roots)
             {
                 if !location.owned {
-                    self.set_error("This model is shared by harbour-opencode and is read-only.");
+                    self.set_error("This model is shared by another app and is read-only.");
                     return;
                 }
             }
@@ -478,7 +523,7 @@ pub struct AppBridge {
                     Ok(reply) => {
                         self.set_error("");
                         if self.auto_speak && !reply.trim().is_empty() {
-                            self.start_tts(&reply);
+                            self.start_tts(&reply, false);
                         }
                     }
                     Err(error) => self.set_error(&error),
@@ -525,7 +570,8 @@ pub struct AppBridge {
                     let Some(spec) = models::by_id(&id) else {
                         continue;
                     };
-                    if models::locate(spec, &self.models_root, &self.shared_models_root).is_none() {
+                    if models::locate(spec, &self.models_root, &self.shared_models_roots).is_none()
+                    {
                         continue;
                     }
                     match spec.kind {
@@ -574,7 +620,7 @@ impl AppBridge {
         if !current.is_empty() {
             if let Some(spec) = models::by_id(&current) {
                 if spec.kind == kind
-                    && models::locate(spec, &self.models_root, &self.shared_models_root).is_some()
+                    && models::locate(spec, &self.models_root, &self.shared_models_roots).is_some()
                 {
                     return false;
                 }
@@ -582,7 +628,7 @@ impl AppBridge {
         }
         let mut chosen = String::new();
         for spec in models::CATALOG.iter().filter(|spec| spec.kind == kind) {
-            if models::locate(spec, &self.models_root, &self.shared_models_root).is_some() {
+            if models::locate(spec, &self.models_root, &self.shared_models_roots).is_some() {
                 chosen = spec.id.to_string();
                 break;
             }
@@ -647,7 +693,7 @@ impl AppBridge {
             "Offline commands ready — open Models to download an assistant model".to_string();
         if let Some(spec) = models::by_id(&self.config.assistant_model) {
             if let Some(location) =
-                models::locate(spec, &self.models_root, &self.shared_models_root)
+                models::locate(spec, &self.models_root, &self.shared_models_roots)
             {
                 let mut config = CandleConfig::new(location.main_file());
                 config.n_ctx = 4096;
@@ -703,24 +749,56 @@ impl AppBridge {
         });
     }
 
-    fn start_tts(&mut self, text: &str) {
+    fn voice_for_language(&self, lang: &str) -> Option<&'static ModelSpec> {
+        if let Some(spec) = models::by_id(&self.config.tts_model) {
+            if spec.kind == Kind::Tts
+                && spec.lang == lang
+                && models::locate(spec, &self.models_root, &self.shared_models_roots).is_some()
+            {
+                return Some(spec);
+            }
+        }
+        models::CATALOG.iter().find(|spec| {
+            spec.kind == Kind::Tts
+                && spec.lang == lang
+                && models::locate(spec, &self.models_root, &self.shared_models_roots).is_some()
+        })
+    }
+
+    fn start_tts(&mut self, text: &str, explicit: bool) {
         let text = text.trim().to_string();
         if text.is_empty() {
             return;
         }
-        let Some(spec) = models::by_id(&self.config.tts_model) else {
-            self.set_error("Download a voice model in Models first.");
+        let lang = models::detect_language(&text);
+        let Some(spec) = self.voice_for_language(lang) else {
+            log::info!("voice: no TTS voice available for language {lang}");
+            if explicit {
+                let name = models::language_name(lang);
+                let label = if name.is_empty() { lang } else { name };
+                self.set_error(&format!(
+                    "No {label} voice downloaded. Open Models & voice to download one."
+                ));
+            }
             return;
         };
-        let Some(location) = models::locate(spec, &self.models_root, &self.shared_models_root)
+        let Some(location) = models::locate(spec, &self.models_root, &self.shared_models_roots)
         else {
-            self.set_error("Download a voice model in Models first.");
             return;
         };
         if location.files.len() < 2 {
-            self.set_error("Voice model is incomplete — download it again in Models.");
+            if explicit {
+                self.set_error("Voice model is incomplete — download it again in Models.");
+            }
             return;
         }
+        let generation = match self.runtime.lock() {
+            Ok(mut runtime) => {
+                runtime.tts_generation = runtime.tts_generation.wrapping_add(1);
+                runtime.tts_generation
+            }
+            Err(_) => return,
+        };
         let home = self.libexec_dir.join("piper");
         let model_path = location.files[0].clone();
         let config_path = location.files[1].clone();
@@ -740,7 +818,11 @@ impl AppBridge {
                 .map(|path| path.display().to_string())
                 .map_err(|error| error.to_string());
             if let Ok(mut runtime) = runtime.lock() {
-                runtime.pending_tts = Some(result);
+                if runtime.tts_generation == generation {
+                    runtime.pending_tts = Some(result);
+                } else if let Ok(path) = result {
+                    let _ = fs::remove_file(path);
+                }
             }
         });
     }
@@ -789,7 +871,7 @@ impl AppBridge {
         };
         let mut list = Vec::new();
         for spec in models::CATALOG {
-            let location = models::locate(spec, &self.models_root, &self.shared_models_root);
+            let location = models::locate(spec, &self.models_root, &self.shared_models_roots);
             let downloaded = location.is_some();
             let owned = location.as_ref().map(|loc| loc.owned).unwrap_or(false);
             let actual_size = location
@@ -818,6 +900,8 @@ impl AppBridge {
                 "id": spec.id,
                 "kind": spec.kind.as_str(),
                 "kind_title": spec.kind.title(),
+                "lang": spec.lang,
+                "lang_name": models::language_name(spec.lang),
                 "name": spec.name,
                 "description": spec.description,
                 "size": actual_size.map(models::human_size).unwrap_or_else(|| spec.approx_size.to_string()),

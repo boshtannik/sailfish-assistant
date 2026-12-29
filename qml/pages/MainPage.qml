@@ -145,6 +145,28 @@ Page {
             }
             spacing: Theme.paddingSmall
 
+            Row {
+                width: parent.width
+                spacing: Theme.paddingSmall
+                visible: app.speaking
+
+                IconButton {
+                    width: Theme.itemSizeSmall
+                    height: Theme.itemSizeSmall
+                    icon.source: "image://theme/icon-m-stop"
+                    icon.sourceSize.width: Theme.iconSizeSmall
+                    icon.sourceSize.height: Theme.iconSizeSmall
+                    onClicked: app.stopSpeech()
+                }
+
+                Label {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: qsTr("Speaking — tap to stop")
+                    color: Theme.highlightColor
+                    font.pixelSize: Theme.fontSizeExtraSmall
+                }
+            }
+
             Label {
                 width: parent.width
                 wrapMode: Text.Wrap

@@ -1,0 +1,33 @@
+--- a/whisper.cpp
++++ b/whisper.cpp
+@@ -4991,6 +4991,9 @@
+         state->exp_n_audio_ctx = params.audio_ctx;
+     }
+ 
++    // reuse-detect-encoding: remember that language detection already encoded this audio
++    bool reuse_detect_encoding = false;
++
+     // auto-detect language if not specified
+     if (params.language == nullptr || strlen(params.language) == 0 || strcmp(params.language, "auto") == 0 || params.detect_language) {
+         std::vector<float> probs(whisper_lang_max_id() + 1, 0.0f);
+@@ -5007,6 +5010,7 @@
+         if (params.detect_language) {
+             return 0;
+         }
++        reuse_detect_encoding = params.offset_ms == 0 && params.audio_ctx > 0;
+     }
+ 
+     if (params.token_timestamps) {
+@@ -5176,8 +5180,10 @@
+             }
+         }
+ 
+-        // encode audio features starting at offset seek
+-        if (!whisper_encode_internal(*ctx, *state, seek, params.n_threads, params.abort_callback, params.abort_callback_user_data)) {
++        // encode audio features starting at offset seek (reuse detection encode when possible)
++        if (reuse_detect_encoding && seek == seek_start) {
++            reuse_detect_encoding = false;
++        } else if (!whisper_encode_internal(*ctx, *state, seek, params.n_threads, params.abort_callback, params.abort_callback_user_data)) {
+             WHISPER_LOG_ERROR("%s: failed to encode\n", __func__);
+             return -6;
+         }

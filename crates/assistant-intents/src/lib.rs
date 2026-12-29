@@ -167,6 +167,11 @@ pub fn parse(text: &str) -> Option<ModelAction> {
             .strip_prefix("to ")
             .or_else(|| body.strip_prefix("о "))
             .or_else(|| body.strip_prefix("про "))
+            .or_else(|| body.strip_prefix("в заметке "))
+            .or_else(|| body.strip_prefix("в заметку "))
+            .or_else(|| body.strip_prefix("в заметки "))
+            .or_else(|| body.strip_prefix("заметке "))
+            .or_else(|| body.strip_prefix("заметку "))
             .unwrap_or(body)
             .trim();
         if !body.is_empty() {
@@ -610,6 +615,9 @@ mod tests {
         let (name, args) = tool_call("запомни купить хлеб");
         assert_eq!(name, "notes_create");
         assert_eq!(args["body"], "купить хлеб");
+        let (name, args) = tool_call("Запиши в заметке купить хлеб.");
+        assert_eq!(name, "notes_create");
+        assert_eq!(args["body"], "купить хлеб.");
     }
 
     #[test]

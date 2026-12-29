@@ -22,7 +22,12 @@ impl Model for DevModel {
     fn next_action(&mut self, context: &ModelContext<'_>) -> Result<ModelAction, ModelError> {
         match context.transcript.last() {
             Some(TranscriptItem::ToolResult { name, result }) => {
-                Ok(ModelAction::Reply(format_tool_result(name, result)))
+                let russian = last_user_text(context.transcript)
+                    .map(has_cyrillic)
+                    .unwrap_or(false);
+                Ok(ModelAction::Reply(format_tool_result(
+                    name, result, russian,
+                )))
             }
             Some(TranscriptItem::User(text)) => {
                 Ok(assistant_intents::parse(text).unwrap_or_else(|| parse_user_intent(text)))
@@ -57,19 +62,13 @@ impl Model for IntentModel {
             Some(TranscriptItem::ToolResult { name, result }) => {
                 // Deterministic commands are answered locally too: don't make a
                 // simple timer wait for an LLM to summarise the tool result.
-                let intent_command = context
-                    .transcript
-                    .iter()
-                    .rev()
-                    .find_map(|item| match item {
-                        TranscriptItem::User(text) => {
-                            Some(assistant_intents::parse(text).is_some())
-                        }
-                        _ => None,
-                    })
-                    .unwrap_or(false);
-                if intent_command {
-                    return Ok(ModelAction::Reply(format_tool_result(name, result)));
+                let user_text = last_user_text(context.transcript).unwrap_or("");
+                if assistant_intents::parse(user_text).is_some() {
+                    return Ok(ModelAction::Reply(format_tool_result(
+                        name,
+                        result,
+                        has_cyrillic(user_text),
+                    )));
                 }
             }
             _ => {}
@@ -158,9 +157,26 @@ fn parse_user_intent(text: &str) -> ModelAction {
             json!({ (FIELD_ID): rest.trim() }),
         );
     }
-    reply(
-        "I don't understand that yet. Try «поставь таймер на 5 минут», «создай заметку Купить молоко» or download an assistant model in Models for free-form conversation.",
-    )
+    if has_cyrillic(text) {
+        reply(
+            "Пока не понимаю эту команду. Попробуйте: «поставь таймер на 5 минут», «запиши заметку купить молоко» или скачайте модель ассистента в разделе «Модели и голос».",
+        )
+    } else {
+        reply(
+            "I don't understand that yet. Try \"set a timer for 5 minutes\", \"note buy milk\", or download an assistant model in Models for free-form conversation.",
+        )
+    }
+}
+
+fn has_cyrillic(text: &str) -> bool {
+    text.chars().any(|c| ('\u{0400}'..='\u{04FF}').contains(&c))
+}
+
+fn last_user_text(transcript: &[TranscriptItem]) -> Option<&str> {
+    transcript.iter().rev().find_map(|item| match item {
+        TranscriptItem::User(text) => Some(text.as_str()),
+        _ => None,
+    })
 }
 
 fn split_id_and_text(rest: &str) -> Option<(&str, &str)> {
@@ -183,14 +199,21 @@ fn reply(text: &str) -> ModelAction {
     ModelAction::Reply(text.to_string())
 }
 
-pub fn format_tool_result(name: &str, result: &assistant_contract::ToolResult) -> String {
+pub fn format_tool_result(
+    name: &str,
+    result: &assistant_contract::ToolResult,
+    russian: bool,
+) -> String {
     let Some(tool) = BuiltinTool::parse(name) else {
         return format_generic(name, result);
     };
     if !result.ok {
+        let label = tool_label(tool, russian);
         return match &result.error {
-            Some(error) => format!("{} failed: {}", tool_label(tool), error.message),
-            None => format!("{} failed.", tool_label(tool)),
+            Some(error) if russian => format!("Ошибка ({}): {}", label, error.message),
+            Some(error) => format!("{} failed: {}", label, error.message),
+            None if russian => format!("Ошибка: {}.", label),
+            None => format!("{} failed.", label),
         };
     }
     let data = result.data.as_ref().cloned().unwrap_or(Value::Null);
@@ -198,22 +221,34 @@ pub fn format_tool_result(name: &str, result: &assistant_contract::ToolResult) -
         BuiltinTool::TimersHelp | BuiltinTool::NotesHelp => data
             .get(FIELD_MARKDOWN)
             .and_then(Value::as_str)
-            .unwrap_or("No help available.")
+            .unwrap_or(if russian {
+                "Справка недоступна."
+            } else {
+                "No help available."
+            })
             .to_string(),
         BuiltinTool::TimersCreate => data
             .get(FIELD_TIMER)
             .map(|timer| {
-                format!(
-                    "Timer set: {} ({} s, id {})",
-                    str_field(timer, FIELD_TITLE),
-                    timer
-                        .get(FIELD_DURATION_SECONDS)
-                        .and_then(Value::as_u64)
-                        .unwrap_or(0),
-                    str_field(timer, FIELD_ID)
-                )
+                let title = str_field(timer, FIELD_TITLE);
+                let seconds = timer
+                    .get(FIELD_DURATION_SECONDS)
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                let id = str_field(timer, FIELD_ID);
+                if russian {
+                    format!("Таймер установлен: {} ({} с, id {})", title, seconds, id)
+                } else {
+                    format!("Timer set: {} ({} s, id {})", title, seconds, id)
+                }
             })
-            .unwrap_or_else(|| "Timer created.".to_string()),
+            .unwrap_or_else(|| {
+                if russian {
+                    "Таймер создан.".to_string()
+                } else {
+                    "Timer created.".to_string()
+                }
+            }),
         BuiltinTool::TimersList => {
             let timers = data
                 .get(FIELD_TIMERS)
@@ -221,20 +256,26 @@ pub fn format_tool_result(name: &str, result: &assistant_contract::ToolResult) -
                 .cloned()
                 .unwrap_or_default();
             if timers.is_empty() {
-                "No active timers.".to_string()
+                if russian {
+                    "Активных таймеров нет.".to_string()
+                } else {
+                    "No active timers.".to_string()
+                }
             } else {
                 timers
                     .iter()
                     .map(|timer| {
-                        format!(
-                            "- {} — {} s (id {})",
-                            str_field(timer, FIELD_TITLE),
-                            timer
-                                .get(FIELD_DURATION_SECONDS)
-                                .and_then(Value::as_u64)
-                                .unwrap_or(0),
-                            str_field(timer, FIELD_ID)
-                        )
+                        let title = str_field(timer, FIELD_TITLE);
+                        let seconds = timer
+                            .get(FIELD_DURATION_SECONDS)
+                            .and_then(Value::as_u64)
+                            .unwrap_or(0);
+                        let id = str_field(timer, FIELD_ID);
+                        if russian {
+                            format!("- {} — {} с (id {})", title, seconds, id)
+                        } else {
+                            format!("- {} — {} s (id {})", title, seconds, id)
+                        }
                     })
                     .collect::<Vec<_>>()
                     .join("\n")
@@ -243,18 +284,33 @@ pub fn format_tool_result(name: &str, result: &assistant_contract::ToolResult) -
         BuiltinTool::TimersGet => data
             .get(FIELD_TIMER)
             .map(|timer| {
-                format!(
-                    "{} — {} s (id {})",
-                    str_field(timer, FIELD_TITLE),
-                    timer
-                        .get(FIELD_DURATION_SECONDS)
-                        .and_then(Value::as_u64)
-                        .unwrap_or(0),
-                    str_field(timer, FIELD_ID)
-                )
+                let title = str_field(timer, FIELD_TITLE);
+                let seconds = timer
+                    .get(FIELD_DURATION_SECONDS)
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                let id = str_field(timer, FIELD_ID);
+                if russian {
+                    format!("{} — {} с (id {})", title, seconds, id)
+                } else {
+                    format!("{} — {} s (id {})", title, seconds, id)
+                }
             })
-            .unwrap_or_else(|| "Timer not found.".to_string()),
-        BuiltinTool::TimersCancel => format!("Timer {} cancelled.", str_field(&data, FIELD_ID)),
+            .unwrap_or_else(|| {
+                if russian {
+                    "Таймер не найден.".to_string()
+                } else {
+                    "Timer not found.".to_string()
+                }
+            }),
+        BuiltinTool::TimersCancel => {
+            let id = str_field(&data, FIELD_ID);
+            if russian {
+                format!("Таймер {} отменён.", id)
+            } else {
+                format!("Timer {} cancelled.", id)
+            }
+        }
         BuiltinTool::NotesList => {
             let notes = data
                 .get(FIELD_NOTES)
@@ -262,7 +318,11 @@ pub fn format_tool_result(name: &str, result: &assistant_contract::ToolResult) -
                 .cloned()
                 .unwrap_or_default();
             if notes.is_empty() {
-                "No notes in Jolla Notes.".to_string()
+                if russian {
+                    "В Jolla Notes нет заметок.".to_string()
+                } else {
+                    "No notes in Jolla Notes.".to_string()
+                }
             } else {
                 notes
                     .iter()
@@ -284,7 +344,11 @@ pub fn format_tool_result(name: &str, result: &assistant_contract::ToolResult) -
                 .cloned()
                 .unwrap_or_default();
             if matches.is_empty() {
-                "No matching notes.".to_string()
+                if russian {
+                    "Ничего не найдено.".to_string()
+                } else {
+                    "No matching notes.".to_string()
+                }
             } else {
                 matches
                     .iter()
@@ -303,20 +367,30 @@ pub fn format_tool_result(name: &str, result: &assistant_contract::ToolResult) -
         BuiltinTool::NotesGet => data
             .get(FIELD_NOTE)
             .map(|note| str_field(note, FIELD_BODY).to_string())
-            .unwrap_or_else(|| "Note not found.".to_string()),
+            .unwrap_or_else(|| {
+                if russian {
+                    "Заметка не найдена.".to_string()
+                } else {
+                    "Note not found.".to_string()
+                }
+            }),
         BuiltinTool::NotesCreate => {
             let note = data.get(FIELD_NOTE);
-            format!(
-                "Note created (id {}).",
-                note.map(|note| str_field(note, FIELD_ID)).unwrap_or("?")
-            )
+            let id = note.map(|note| str_field(note, FIELD_ID)).unwrap_or("?");
+            if russian {
+                format!("Заметка создана (id {}).", id)
+            } else {
+                format!("Note created (id {}).", id)
+            }
         }
         BuiltinTool::NotesAppend => {
             let note = data.get(FIELD_NOTE);
-            format!(
-                "Note {} updated.",
-                note.map(|note| str_field(note, FIELD_ID)).unwrap_or("?")
-            )
+            let id = note.map(|note| str_field(note, FIELD_ID)).unwrap_or("?");
+            if russian {
+                format!("Заметка {} обновлена.", id)
+            } else {
+                format!("Note {} updated.", id)
+            }
         }
     }
 }
@@ -333,19 +407,31 @@ fn format_generic(name: &str, result: &assistant_contract::ToolResult) -> String
     }
 }
 
-fn tool_label(tool: BuiltinTool) -> &'static str {
+fn tool_label(tool: BuiltinTool, russian: bool) -> &'static str {
     match tool {
         BuiltinTool::TimersHelp
         | BuiltinTool::TimersCreate
         | BuiltinTool::TimersList
         | BuiltinTool::TimersGet
-        | BuiltinTool::TimersCancel => "Timer",
+        | BuiltinTool::TimersCancel => {
+            if russian {
+                "Таймер"
+            } else {
+                "Timer"
+            }
+        }
         BuiltinTool::NotesHelp
         | BuiltinTool::NotesList
         | BuiltinTool::NotesSearch
         | BuiltinTool::NotesGet
         | BuiltinTool::NotesCreate
-        | BuiltinTool::NotesAppend => "Note",
+        | BuiltinTool::NotesAppend => {
+            if russian {
+                "Заметка"
+            } else {
+                "Note"
+            }
+        }
     }
 }
 
