@@ -368,3 +368,10 @@ Chronological decision log for the new Sailfish Assistant project. Status values
   - cancel/get patterns use the same verbs/lexicons rather than raw repeated strings.
   - Keep `are` required in `timer_question` and test `what time is it?` still returns no match against timer rules after the time extension is deleted.
 - **Why:** Templates become declarative, inspectable, and reusable across phrasings; new synonyms are added as lexicon entries rather than copied full sentences, while required anchors prevent fuzzy collisions with time questions.
+## D-069 — Latest usage cases: strip connector/article from timer titles; stop the current timer without id
+- **Status:** Accepted (implemented; built-in timers v0.6.0, seed marker `builtin-rules-15`)
+- **Context:** Latest transcript: `set a timer for 10 seconds for a tea.` created timer title `for a tea` (the title connector only recognized `to`, and `for a tea` fell into the optional title rest); `Stop the timer.` and `Stop it.` matched `timers_list`/unknown instead of cancelling the only active timer.
+- **Decision:**
+  1. Add macro `timer_title = "(to|for|about) [a|an|the] {title:rest}"` and use it for timer create/remind patterns, so `for a tea` / `to tea` / `about a tea` capture title `tea` (connector and optional article consumed); clean `[a] timer` and alarm article variants (`set [an] alarm`, `set [a] wake up alarm`).
+  2. Add `timer_cancel_current` rules (`@cancel_verb [the|my] timer`, `@cancel_verb it`, `timer @cancel_verb`) with no id argument. Runtime `resolve_timer_reference_arguments` injects the id when exactly one active timer exists; with multiple active timers or none it leaves the id absent so the existing timer clarification asks which timer or replies no active timers. Same resolution applies to `timers_get`.
+- **Why:** Removes the observed title pollution and lets natural stop/cancel phrasing act on the obvious single timer while preserving explicit clarification for multiple timers.

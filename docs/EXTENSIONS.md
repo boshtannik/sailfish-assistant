@@ -135,7 +135,7 @@ This keeps exact grammar deterministic and fast, while tolerating ASR fillers, d
 If a matched command cannot run because a required value is missing, invalid, or not found, the runtime asks a short clarifying question instead of showing a technical `action failed: ... Hint:` error:
 
 - Note id errors (`notes_append`, `notes_get`) list recent notes (`[id] title`) and ask which note; the user can answer with a note id, a unique phrase from a note body, or `last note`.
-- Timer id errors (`timers_get`, `timers_cancel`) list active timers and ask which timer; the user can answer with a timer id or words from its title.
+- Timer id errors (`timers_get`, `timers_cancel`) list active timers and ask which timer; the user can answer with a timer id or words from its title. `stop/cancel the timer` / `stop it` without an id resolves automatically when exactly one timer is active; with multiple active timers it asks which one. Timer titles strip `to/for/about [a/an/the]` connectors (`set a timer for 10 seconds for a tea` → title `tea`).
 - Missing note body/search query/duration/timer title ask for just that value.
 - Any other action/template with a missing or invalid field gets a generic field clarification (including WASM extension actions).
 - The pending clarification is remembered for the next turn: ambiguous phrase matches list the candidates and ask again. Every clarification/deletion prompt includes a cancel hint (`Say "cancel" to stop.` or `no to cancel`), and any pending state can be cancelled with `cancel`, `cancel that/it/this`, `never mind`, `forget it`, `stop`, `skip`, `no`/`nope`, `leave it`, etc. (punctuation-insensitive); issuing a new command abandons the pending question and runs normally.

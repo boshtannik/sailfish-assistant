@@ -15,22 +15,23 @@ alarm_phrase = [
   "wake me",
   "wake up",
   "wakeup",
-  "set [a|an] alarm",
-  "set [a|an] wake up alarm",
-  "set [a|an] wakeup alarm",
+  "set [an] alarm",
+  "set [a] wake up alarm",
+  "set [a] wakeup alarm",
   "alarm",
 ]
 
 [macros]
 timer_question = "@ask_word [did] [@timer_owner] @timer_noun are [@timer_state]"
+timer_title = "(to|for|about) [a|an|the] {title:rest}"
 
 [[commands]]
 name = "timer_create"
 action = "timers_create"
 patterns = [
-  "@duration_verb [a|an] timer for {duration:duration} [to {title:rest}]",
-  "@remind_phrase in {duration:duration} [to {title:rest}]",
-  "timer for {duration:duration} [to {title:rest}]",
+  "@duration_verb [a] timer for {duration:duration} [@timer_title]",
+  "@remind_phrase in {duration:duration} [@timer_title]",
+  "timer for {duration:duration} [@timer_title]",
 ]
 arguments = { duration_seconds = "{duration.seconds}", title = "{title|Timer}" }
 reply = "Timer set: {result.timer.title} ({result.timer.duration_seconds} s, id {result.timer.id})"
@@ -65,6 +66,15 @@ patterns = [
   "@ask_word are [@timer_owner] @timer_noun",
   "@ask_word @timer_noun do i have",
   "@timer_question",
+]
+
+[[commands]]
+name = "timer_cancel_current"
+action = "timers_cancel"
+patterns = [
+  "@cancel_verb [the|my] timer",
+  "@cancel_verb it",
+  "timer @cancel_verb",
 ]
 
 [[commands]]

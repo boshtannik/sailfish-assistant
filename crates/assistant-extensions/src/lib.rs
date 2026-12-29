@@ -879,6 +879,9 @@ impl ExtensionRuntime {
                 arguments = resolved;
             }
         }
+        if matches!(action, "timers_cancel" | "timers_get") {
+            arguments = self.resolve_timer_reference_arguments(arguments);
+        }
         if action == "notes_delete" {
             return self.start_note_delete(&arguments, reply_template);
         }
@@ -886,6 +889,34 @@ impl ExtensionRuntime {
             return self.start_note_remove_text(&arguments, reply_template);
         }
         self.execute_action(action, arguments, reply_template)
+    }
+
+    fn resolve_timer_reference_arguments(&self, arguments: Value) -> Value {
+        let Some(mut object) = arguments.as_object().cloned() else {
+            return arguments;
+        };
+        let id = object
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_lowercase();
+        let contextual = id.is_empty()
+            || matches!(
+                id.as_str(),
+                "it" | "this" | "that" | "timer" | "the timer" | "my timer"
+            );
+        if contextual {
+            let timers = self.timer_entries();
+            if timers.len() == 1 {
+                if let Some(timer_id) = timers[0].get("id").and_then(Value::as_str) {
+                    object.insert("id".to_string(), Value::String(timer_id.to_string()));
+                }
+            } else if !id.is_empty() {
+                object.remove("id");
+            }
+        }
+        Value::Object(object)
     }
 
     fn resolve_context_note_arguments(&self, arguments: &Value) -> Option<Value> {
@@ -2207,7 +2238,7 @@ impl ExtensionRuntime {
     }
 }
 
-const BUILTIN_SEED_GENERATION: &str = "builtin-rules-14";
+const BUILTIN_SEED_GENERATION: &str = "builtin-rules-15";
 
 fn seed_builtin_extensions(extensions_dir: &Path) {
     // Migrate release 65/66 monolithic core-en to the split built-ins once.
@@ -4235,6 +4266,31 @@ else = { reply = "timer missing" }
                 "{query}: {result:?}"
             );
         }
+
+        // "Stop the timer." cancels the only active timer without an id;
+        // "Stop it." does the same. With multiple timers it asks which one.
+        let stopped = runtime.handle_text("Stop the timer.").unwrap();
+        assert!(stopped.reply.contains("cancelled"), "{stopped:?}");
+        assert_eq!(
+            runtime.handle_text("Show me my timer.").unwrap().reply,
+            "No active timers."
+        );
+        let titled = runtime
+            .handle_text("set a timer for 10 seconds for a tea.")
+            .unwrap();
+        assert!(titled.reply.contains("Timer set: tea (10 s"), "{titled:?}");
+        assert!(!titled.reply.contains("for a tea"), "{titled:?}");
+        let stopped = runtime.handle_text("Stop it.").unwrap();
+        assert!(stopped.reply.contains("cancelled"), "{stopped:?}");
+        runtime
+            .handle_text("set a timer for 5 minutes to one")
+            .unwrap();
+        runtime
+            .handle_text("set a timer for 6 minutes to two")
+            .unwrap();
+        let ask = runtime.handle_text("Stop the timer.").unwrap();
+        assert!(ask.reply.contains("Which timer do you mean?"), "{ask:?}");
+        runtime.handle_text("cancel").unwrap();
 
         let created = runtime
             .handle_text("Create a note to buy a bicycle.")
