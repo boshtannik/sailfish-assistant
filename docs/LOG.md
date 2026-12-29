@@ -179,3 +179,14 @@ Reviewed the docs as a new project member and adjusted:
 - Built WASM example package against the new SDK, which surfaced a shadowed host import in `assistant-wasm-sdk` (`capability` parameter vs extern fn); renamed parameter and added wasm32-target clippy check.
 - Rebuilt example package (`example_plugin.wasm`, hash `e1023a859fff`) and `sailfish-assistant-0.1.0-6.aarch64.rpm`; installed release 6 on Xperia 10 IV and refreshed the persisted example package record on phone.
 - Tests: **66 passing** default; 7 embedded-llm tests with feature; clippy clean default, wasm32 target, and embedded feature.
+
+## 2026-12-29 — Jolla Notes SQLite backend for notes MCP (RPM 0.1.0-7)
+
+- Rewrote `assistant-capabilities::notes::NotesStore` to use only Sailfish Jolla Notes storage via `rusqlite` (bundled SQLite):
+  - default path `~/.local/share/com.jolla/notes/QML/OfflineStorage/Databases/8b63c31a7656301b3f7bcbbfef8a2b6f.sqlite` (`MD5("silicanotes")`), `--notes-db <path>` override; creates missing DB + `.ini` (`Version=3`) with exact `notes(pagenr, color, body)` schema; validates existing schema.
+  - list/search/get ordered by `pagenr`; IDs are numeric SQLite rowids; title derived from first line of `body`; 5s SQLite busy timeout.
+  - create takes `body` only, inserts at top (`pagenr=1`) shifting existing pages like Jolla Notes, cycles the app's 9-color palette; append updates `body` only and preserves `pagenr`/`color`; max 1 MiB body, empty/whitespace validation.
+- Updated built-in notes plugin metadata/schemas, CLI (`--notes-db`, dev command `note new <text>`, demo, help), host capability constructor, WASM/native/CLI tests, and docs.
+- Verified against a copy of the phone's real Jolla Notes DB (29 notes, rowid max 43): list/get worked, create inserted rowid 44 at pagenr 1 shifting all existing pages, append preserved page/color, and all existing rows/colors/text were unchanged; live phone DB default read verified 10-note list with unchanged DB hash.
+- Rebuilt example package? No source change; rebuilt RPM `sailfish-assistant-0.1.0-7.aarch64.rpm` (~2.3 MB, bundled SQLite) and installed on Xperia 10 IV.
+- Tests: **69 passing** default (3 new Jolla Notes backend tests); embedded-llm tests pass; clippy clean default/wasm32/embedded.

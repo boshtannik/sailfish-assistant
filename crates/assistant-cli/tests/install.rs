@@ -14,10 +14,10 @@ fn native_example_package() -> PathBuf {
 #[test]
 fn installs_example_package_with_badge_and_grants() {
     let dir = tempdir().unwrap();
-    let notes = dir.path().join("notes");
+    let notes = dir.path().join("jolla-notes.sqlite");
     let output = Command::new(env!("CARGO_BIN_EXE_assistant-cli"))
         .args([
-            "--notes-dir",
+            "--notes-db",
             notes.to_str().unwrap(),
             "--install-package",
             example_package().to_str().unwrap(),
@@ -46,10 +46,10 @@ fn installs_example_package_with_badge_and_grants() {
 #[test]
 fn install_prompts_for_permissions_without_yes() {
     let dir = tempdir().unwrap();
-    let notes = dir.path().join("notes");
+    let notes = dir.path().join("jolla-notes.sqlite");
     let mut child = Command::new(env!("CARGO_BIN_EXE_assistant-cli"))
         .args([
-            "--notes-dir",
+            "--notes-db",
             notes.to_str().unwrap(),
             "--install-package",
             example_package().to_str().unwrap(),
@@ -83,11 +83,11 @@ fn install_prompts_for_permissions_without_yes() {
 #[test]
 fn persists_installs_grants_and_loads_them_on_next_run() {
     let dir = tempdir().unwrap();
-    let notes = dir.path().join("notes");
+    let notes = dir.path().join("jolla-notes.sqlite");
     let state = dir.path().join("state");
     let first = Command::new(env!("CARGO_BIN_EXE_assistant-cli"))
         .args([
-            "--notes-dir",
+            "--notes-db",
             notes.to_str().unwrap(),
             "--state-dir",
             state.to_str().unwrap(),
@@ -128,7 +128,7 @@ fn persists_installs_grants_and_loads_them_on_next_run() {
 
     let second = Command::new(env!("CARGO_BIN_EXE_assistant-cli"))
         .args([
-            "--notes-dir",
+            "--notes-db",
             notes.to_str().unwrap(),
             "--state-dir",
             state.to_str().unwrap(),
@@ -177,11 +177,11 @@ fn installs_native_example_package_on_x86_64() {
         return;
     }
     let dir = tempdir().unwrap();
-    let notes = dir.path().join("notes");
+    let notes = dir.path().join("jolla-notes.sqlite");
     let state = dir.path().join("state");
     let output = Command::new(env!("CARGO_BIN_EXE_assistant-cli"))
         .args([
-            "--notes-dir",
+            "--notes-db",
             notes.to_str().unwrap(),
             "--state-dir",
             state.to_str().unwrap(),

@@ -94,7 +94,7 @@ cargo run -p mcp-lint -- badge path/to/my-plugin/package
 cargo run -p mcp-lint -- docs path/to/my-plugin/package --out target/my_plugin.md
 
 # Install into the assistant at startup; prompts per permission unless --yes
-cargo run -p assistant-cli -- --notes-dir /tmp/sa-notes \
+cargo run -p assistant-cli -- --notes-db /tmp/sa-notes.sqlite \
   --state-dir /tmp/sa-state --install-package path/to/my-plugin/package
 ```
 

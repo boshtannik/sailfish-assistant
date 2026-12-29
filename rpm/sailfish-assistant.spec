@@ -1,7 +1,7 @@
 Name:       sailfish-assistant
 Summary:    Local assistant core, plugin runtime and CLI for Sailfish OS
 Version:    0.1.0
-Release:    6
+Release:    7
 Group:      Applications/System
 License:    MIT
 URL:        https://github.com/boshtannik/sailfish-assistant
@@ -15,7 +15,7 @@ BuildRequires: cargo
 %description
 Headless local assistant core for Sailfish OS: text-first conversation
 core, local/OpenAI-compatible model adapters, timers (Sailfish timed
-backend), plain-text notes, WASM/native MCP plugin runtime, package
+backend), Jolla Notes SQLite database, WASM/native MCP plugin runtime, package
 validation and management CLI. No graphical user interface is included.
 
 %prep

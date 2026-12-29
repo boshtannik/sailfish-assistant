@@ -22,11 +22,13 @@ fn load_metadata() -> PackageMetadata {
 }
 
 fn capabilities_with_shopping_note(root: &std::path::Path) -> Arc<Mutex<HostCapabilities>> {
-    let capabilities = Arc::new(Mutex::new(HostCapabilities::new(root).unwrap()));
-    let result = capabilities.lock().unwrap().dispatch(
-        Capability::NotesCreate,
-        json!({"title": "Shopping", "body": "milk and bread"}),
-    );
+    let capabilities = Arc::new(Mutex::new(
+        HostCapabilities::new(root.join("jolla-notes.sqlite")).unwrap(),
+    ));
+    let result = capabilities
+        .lock()
+        .unwrap()
+        .dispatch(Capability::NotesCreate, json!({"body": "milk and bread"}));
     assert!(result.ok, "{:?}", result.error);
     capabilities
 }
@@ -72,7 +74,7 @@ fn compiled_example_plugin_reads_note_through_core() {
         .unwrap();
     let mut core = Core::new(registry);
 
-    let result = run_turn(&mut core, "example_get", json!({"id": "Shopping"}));
+    let result = run_turn(&mut core, "example_get", json!({"id": "1"}));
     assert!(result.ok, "{:?}", result.error);
     let data = result.data.unwrap();
     assert_eq!(data["note"]["body"], "milk and bread");
@@ -99,14 +101,14 @@ fn compiled_example_plugin_appends_and_help_is_generated() {
     let appended = run_turn(
         &mut core,
         "example_append",
-        json!({"id": "Shopping", "text": "eggs"}),
+        json!({"id": "1", "text": "eggs"}),
     );
     assert!(appended.ok, "{:?}", appended.error);
 
     let note = capabilities
         .lock()
         .unwrap()
-        .dispatch(Capability::NotesGet, json!({"id": "Shopping"}));
+        .dispatch(Capability::NotesGet, json!({"id": "1"}));
     assert!(note.ok, "{:?}", note.error);
     assert_eq!(note.data.unwrap()["note"]["body"], "milk and bread\neggs");
 
@@ -130,7 +132,7 @@ fn compiled_example_plugin_denies_when_permission_not_granted() {
     )
     .unwrap();
     plugin.set_granted_permissions(&[]);
-    let denied = plugin.call("example_get", json!({"id": "Shopping"}));
+    let denied = plugin.call("example_get", json!({"id": "1"}));
     assert!(!denied.ok);
     assert_eq!(
         denied.error.unwrap().code,

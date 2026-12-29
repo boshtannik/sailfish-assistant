@@ -21,7 +21,7 @@ Modules that only do local computation may have no imports. To access OS capabil
 1. Host serializes:
 
 ```json
-{"tool":"notes_get","arguments":{"id":"Shopping"}}
+{"tool":"notes_get","arguments":{"id":"1"}}
 ```
 
 as UTF-8 JSON bytes.
@@ -41,7 +41,7 @@ result_len = packed & 0xffffffff
 `call_tool` returns a `ToolResult` envelope, e.g.:
 
 ```json
-{"ok":true,"data":{"note":{"id":"Shopping","body":"milk"}}}
+{"ok":true,"data":{"note":{"id":"1","body":"milk"}}}
 ```
 
 ```json
@@ -61,7 +61,7 @@ Modules may import one host function:
 The plugin writes a JSON request at `req_ptr`/`req_len`:
 
 ```json
-{"capability":"notes.get","arguments":{"id":"Shopping"}}
+{"capability":"notes.get","arguments":{"id":"1"}}
 ```
 
 The host writes a `ToolResult` JSON envelope to `out_ptr`/`out_cap` and returns the number of bytes written, or a negative host-level error:

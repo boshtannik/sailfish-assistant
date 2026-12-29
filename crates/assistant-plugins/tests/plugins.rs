@@ -90,51 +90,66 @@ fn timers_validate_arguments_and_unknown_fields() {
 #[test]
 fn notes_create_get_append_list_search_flow() {
     let dir = tempdir().unwrap();
-    let mut plugin = NotesPlugin::open(dir.path()).unwrap();
+    let db = dir.path().join("jolla-notes.sqlite");
+    let mut plugin = NotesPlugin::open(&db).unwrap();
 
-    let created = data(plugin.call(
-        "notes_create",
-        json!({"title": "Shopping", "body": "milk and bread"}),
-    ));
-    assert_eq!(created["note"]["id"], "Shopping");
+    let created = data(plugin.call("notes_create", json!({"body": "milk and bread"})));
+    let id = created["note"]["id"].as_str().unwrap().to_string();
+    assert_eq!(id, "1");
+    assert_eq!(created["note"]["pagenr"], 1);
+    assert_eq!(created["note"]["title"], "milk and bread");
 
-    assert_eq!(
-        error_code(plugin.call(
-            "notes_create",
-            json!({"title": "Shopping", "body": "duplicate"})
-        )),
-        ErrorCode::Conflict
-    );
+    let second = data(plugin.call("notes_create", json!({"body": "Shopping\neggs"})));
+    let second_id = second["note"]["id"].as_str().unwrap().to_string();
+    assert_eq!(second["note"]["pagenr"], 1);
+    assert_eq!(second["note"]["title"], "Shopping");
 
-    let appended = data(plugin.call("notes_append", json!({"id": "Shopping", "body": "eggs"})));
-    assert_eq!(appended["note"]["id"], "Shopping");
+    let appended = data(plugin.call("notes_append", json!({"id": id, "body": "eggs"})));
+    assert_eq!(appended["note"]["id"], "1");
+    assert_eq!(appended["note"]["pagenr"], 2);
 
-    let got = data(plugin.call("notes_get", json!({"id": "Shopping"})));
+    let got = data(plugin.call("notes_get", json!({"id": id})));
     assert_eq!(got["note"]["body"], "milk and bread\neggs");
+    assert_eq!(got["note"]["title"], "milk and bread");
 
     let listed = data(plugin.call("notes_list", json!({})));
-    assert_eq!(listed["notes"].as_array().unwrap().len(), 1);
+    let notes = listed["notes"].as_array().unwrap();
+    assert_eq!(notes.len(), 2);
+    assert_eq!(notes[0]["id"], second_id);
+    assert_eq!(notes[0]["pagenr"], 1);
+    assert_eq!(notes[1]["id"], "1");
+    assert_eq!(notes[1]["pagenr"], 2);
 
     let found = data(plugin.call("notes_search", json!({"query": "EGGS"})));
-    assert_eq!(found["matches"].as_array().unwrap().len(), 1);
-    assert_eq!(found["matches"][0]["id"], "Shopping");
+    assert_eq!(found["matches"].as_array().unwrap().len(), 2);
+    assert_eq!(found["matches"][0]["id"], second_id);
+    assert_eq!(found["matches"][1]["id"], "1");
 
     let missing = data(plugin.call("notes_search", json!({"query": "coffee"})));
     assert!(missing["matches"].as_array().unwrap().is_empty());
 }
 
 #[test]
-fn notes_reject_unsafe_paths_and_bad_limits() {
+fn notes_reject_invalid_ids_bodies_and_bad_limits() {
     let dir = tempdir().unwrap();
-    let mut plugin = NotesPlugin::open(dir.path()).unwrap();
+    let db = dir.path().join("jolla-notes.sqlite");
+    let mut plugin = NotesPlugin::open(&db).unwrap();
 
     assert_eq!(
-        error_code(plugin.call("notes_create", json!({"title": "../escape", "body": "bad"}))),
+        error_code(plugin.call("notes_create", json!({"body": "   "}))),
         ErrorCode::InvalidArgument
+    );
+    assert_eq!(
+        error_code(plugin.call("notes_create", json!({}))),
+        ErrorCode::MissingField
     );
     assert_eq!(
         error_code(plugin.call("notes_get", json!({"id": "../escape"}))),
         ErrorCode::InvalidArgument
+    );
+    assert_eq!(
+        error_code(plugin.call("notes_get", json!({"id": "99"}))),
+        ErrorCode::NotFound
     );
     assert_eq!(
         error_code(plugin.call("notes_list", json!({"limit": 0}))),
@@ -145,16 +160,15 @@ fn notes_reject_unsafe_paths_and_bad_limits() {
         ErrorCode::InvalidArgument
     );
     assert_eq!(
-        error_code(plugin.call("notes_delete", json!({"id": "Shopping"}))),
+        error_code(plugin.call("notes_delete", json!({"id": "1"}))),
         ErrorCode::NotFound
     );
-    assert!(!dir.path().join("../escape.txt").exists());
 }
 
 #[test]
 fn notes_help_is_generated_markdown_and_filterable() {
     let dir = tempdir().unwrap();
-    let mut plugin = NotesPlugin::open(dir.path()).unwrap();
+    let mut plugin = NotesPlugin::open(dir.path().join("jolla-notes.sqlite")).unwrap();
 
     let full = data(plugin.call("notes_help", json!({})));
     let markdown = full["markdown"].as_str().unwrap();
@@ -171,7 +185,9 @@ fn notes_help_is_generated_markdown_and_filterable() {
 fn builtin_timers_and_host_capability_bridge_share_state() {
     let dir = tempdir().unwrap();
     let timers = Arc::new(Mutex::new(TimerStore::new()));
-    let notes = Arc::new(Mutex::new(NotesStore::open(dir.path()).unwrap()));
+    let notes = Arc::new(Mutex::new(
+        NotesStore::open(dir.path().join("jolla-notes.sqlite")).unwrap(),
+    ));
     let mut plugin = TimersPlugin::from_store(timers.clone());
     let created = data(plugin.call(
         "timers_create",

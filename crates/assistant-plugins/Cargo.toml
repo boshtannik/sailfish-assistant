@@ -3,7 +3,7 @@ name = "assistant-plugins"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "First-party reference MCP plugins: timers and plain-text notes"
+description = "First-party reference MCP plugins: timers and Jolla Notes"
 
 [dependencies]
 assistant-capabilities.workspace = true

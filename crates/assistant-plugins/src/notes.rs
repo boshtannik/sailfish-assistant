@@ -28,9 +28,9 @@ pub struct NotesPlugin {
 }
 
 impl NotesPlugin {
-    pub fn open(root: impl Into<PathBuf>) -> io::Result<Self> {
+    pub fn open(db_path: impl Into<PathBuf>) -> io::Result<Self> {
         Ok(Self::from_store(Arc::new(Mutex::new(NotesStore::open(
-            root,
+            db_path,
         )?))))
     }
 
@@ -42,8 +42,8 @@ impl NotesPlugin {
         }
     }
 
-    pub fn root(&self) -> PathBuf {
-        lock(&self.store).root().to_path_buf()
+    pub fn db_path(&self) -> PathBuf {
+        lock(&self.store).db_path().to_path_buf()
     }
 
     fn help(&self, args: HelpArgs) -> ToolResult {
@@ -124,7 +124,7 @@ pub fn notes_metadata() -> PackageMetadata {
         [Permission::NotesRead, Permission::NotesWrite],
     );
     manifest.description =
-        "Read and write plain-text notes in a configured directory. No delete tool in v1."
+        "Read and append notes in the Sailfish OS Jolla Notes SQLite database. No delete tool in v1."
             .to_string();
     manifest.entry = Some("notes.wasm".to_string());
 
@@ -142,7 +142,7 @@ pub fn notes_metadata() -> PackageMetadata {
         ),
         tool_metadata(
             BuiltinTool::NotesList.as_str(),
-            "List plain-text notes, sorted by id, up to the given limit.",
+            "List Jolla Notes notes ordered by page, up to the given limit.",
             strict_schema::<NotesListArgs>(),
             RiskClass::Read,
             &[Permission::NotesRead],
@@ -153,7 +153,7 @@ pub fn notes_metadata() -> PackageMetadata {
         ),
         tool_metadata(
             BuiltinTool::NotesSearch.as_str(),
-            "Search note titles and bodies for a query string.",
+            "Search Jolla Notes note bodies for a query string.",
             strict_schema::<NotesSearchArgs>(),
             RiskClass::Read,
             &[Permission::NotesRead],
@@ -164,7 +164,7 @@ pub fn notes_metadata() -> PackageMetadata {
         ),
         tool_metadata(
             BuiltinTool::NotesGet.as_str(),
-            "Get one note's title and body by id.",
+            "Get one Jolla Notes note by numeric id.",
             strict_schema::<NotesGetArgs>(),
             RiskClass::Read,
             &[Permission::NotesRead],
@@ -175,7 +175,7 @@ pub fn notes_metadata() -> PackageMetadata {
         ),
         tool_metadata(
             BuiltinTool::NotesCreate.as_str(),
-            "Create a new plain-text note. Fails if a note with that title already exists.",
+            "Create a new note at the top of Jolla Notes. The body is required.",
             strict_schema::<NotesCreateArgs>(),
             RiskClass::Write,
             &[Permission::NotesWrite],
@@ -186,7 +186,7 @@ pub fn notes_metadata() -> PackageMetadata {
         ),
         tool_metadata(
             BuiltinTool::NotesAppend.as_str(),
-            "Append plain text to an existing note, adding a newline first if needed.",
+            "Append plain text to an existing Jolla Notes note, adding a newline first if needed.",
             strict_schema::<NotesAppendArgs>(),
             RiskClass::Write,
             &[Permission::NotesWrite],

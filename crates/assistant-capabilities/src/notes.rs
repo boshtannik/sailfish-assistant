@@ -1,20 +1,43 @@
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use assistant_contract::{ErrorCode, ToolError};
+use rusqlite::{params, Connection, OptionalExtension};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 const DEFAULT_LIMIT: usize = 10;
 const MAX_LIMIT: u32 = 50;
-const MAX_TITLE_CHARS: usize = 120;
 const MAX_BODY_BYTES: usize = 1_048_576;
+const MAX_TITLE_CHARS: usize = 80;
+const SQLITE_BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
-static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+/// Jolla Notes stores its QML LocalStorage database as MD5("silicanotes").sqlite.
+const JOLLA_NOTES_DIR: &str = ".local/share/com.jolla/notes/QML/OfflineStorage/Databases";
+const JOLLA_NOTES_DB_FILE: &str = "8b63c31a7656301b3f7bcbbfef8a2b6f.sqlite";
+const JOLLA_NOTES_SCHEMA: &str =
+    "CREATE TABLE IF NOT EXISTS notes (pagenr INTEGER, color TEXT, body TEXT)";
+const JOLLA_NOTES_SCHEMA_CHECK: &str = "SELECT rowid, pagenr, color, body FROM notes LIMIT 0";
+const JOLLA_NOTES_LOCALSTORAGE_INI: &str = "\
+[General]
+Description=Notes
+Driver=QSQLITE
+EstimatedSize=10000
+Name=silicanotes
+Version=3
+";
+const JOLLA_NOTES_COLORS: [&str; 9] = [
+    "#cc0000", "#cc7700", "#ccbb00", "#88cc00", "#00b315", "#00bf9f", "#005fcc", "#0016de",
+    "#bb00cc",
+];
+
+/// Default Jolla Notes SQLite database path under a Sailfish home directory.
+pub fn jolla_notes_db_path(home: &Path) -> PathBuf {
+    home.join(JOLLA_NOTES_DIR).join(JOLLA_NOTES_DB_FILE)
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -26,7 +49,7 @@ pub struct NotesListArgs {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NotesSearchArgs {
-    /// Text to search for in note titles and bodies.
+    /// Text to search for in Jolla Notes note bodies.
     pub query: String,
     /// Maximum number of matches to return (1..=50, default 10).
     pub limit: Option<u32>,
@@ -35,61 +58,103 @@ pub struct NotesSearchArgs {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NotesGetArgs {
-    /// Note id (the file stem) returned by `notes_list`, `notes_search` or `notes_create`.
+    /// Numeric Jolla Notes note id returned by `notes_list`, `notes_search` or `notes_create`.
     pub id: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NotesCreateArgs {
-    /// Title used as the note filename (without `.txt`).
-    pub title: String,
-    /// Note body (plain text).
+    /// Note text. Jolla Notes has no separate title; the first line is used for display.
     pub body: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NotesAppendArgs {
-    /// Note id (file stem) to append to.
+    /// Numeric Jolla Notes note id to append to.
     pub id: String,
     /// Plain text to append.
     pub body: String,
 }
 
 #[derive(Debug, Clone)]
-struct NoteSummary {
-    id: String,
-    title: String,
-    size_bytes: u64,
+struct NoteRow {
+    id: i64,
+    pagenr: i64,
+    color: String,
+    body: String,
 }
 
+impl NoteRow {
+    fn id_string(&self) -> String {
+        self.id.to_string()
+    }
+
+    fn title(&self) -> String {
+        note_title(&self.body)
+    }
+}
+
+/// Jolla Notes capability backend backed by the Jolla Notes SQLite database.
+#[derive(Debug)]
 pub struct NotesStore {
-    root: PathBuf,
+    db_path: PathBuf,
 }
 
 impl NotesStore {
-    pub fn open(root: impl Into<PathBuf>) -> io::Result<Self> {
-        let root = root.into();
-        fs::create_dir_all(&root)?;
-        Ok(Self { root })
+    pub fn open(db_path: impl Into<PathBuf>) -> io::Result<Self> {
+        let db_path = db_path.into();
+        if let Some(parent) = db_path.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent)?;
+            }
+        }
+
+        let existed = db_path.exists();
+        let conn = Connection::open(&db_path).map_err(sqlite_io_error)?;
+        conn.busy_timeout(SQLITE_BUSY_TIMEOUT)
+            .map_err(sqlite_io_error)?;
+        if existed {
+            conn.prepare(JOLLA_NOTES_SCHEMA_CHECK).map_err(|error| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!(
+                        "`{}` is not a Jolla Notes database: {error}",
+                        db_path.display()
+                    ),
+                )
+            })?;
+        } else {
+            conn.execute_batch(JOLLA_NOTES_SCHEMA)
+                .map_err(sqlite_io_error)?;
+            let ini_path = db_path.with_extension("ini");
+            if !ini_path.exists() {
+                fs::write(ini_path, JOLLA_NOTES_LOCALSTORAGE_INI)?;
+            }
+        }
+
+        Ok(Self { db_path })
     }
 
-    pub fn root(&self) -> &Path {
-        &self.root
+    pub fn db_path(&self) -> &Path {
+        &self.db_path
     }
 
     pub fn list(&self, args: NotesListArgs) -> Result<Value, ToolError> {
         let limit = parse_limit(args.limit)?;
-        let mut notes = self.list_summaries()?;
-        notes.truncate(limit);
-        let notes: Vec<Value> = notes
+        let conn = self.connect()?;
+        let rows = load_rows(&conn)?;
+        let notes: Vec<Value> = rows
             .into_iter()
-            .map(|note| {
+            .take(limit)
+            .map(|row| {
                 json!({
-                    "id": note.id,
-                    "title": note.title,
-                    "size_bytes": note.size_bytes
+                    "id": row.id_string(),
+                    "title": row.title(),
+                    "pagenr": row.pagenr,
+                    "color": row.color,
+                    "size_bytes": row.body.len()
                 })
             })
             .collect();
@@ -106,18 +171,18 @@ impl NotesStore {
             );
         }
         let limit = parse_limit(args.limit)?;
-        let notes = self.list_summaries()?;
+        let conn = self.connect()?;
+        let rows = load_rows(&conn)?;
         let needle = query.to_lowercase();
         let mut matches = Vec::new();
-        for note in notes {
-            let body = self.read_body(&note.id)?;
-            let title_match = note.title.to_lowercase().contains(&needle);
-            let body_match = body.to_lowercase().contains(&needle);
-            if title_match || body_match {
+        for row in rows {
+            if row.body.to_lowercase().contains(&needle) {
                 matches.push(json!({
-                    "id": note.id,
-                    "title": note.title,
-                    "snippet": snippet(&body)
+                    "id": row.id_string(),
+                    "title": row.title(),
+                    "pagenr": row.pagenr,
+                    "color": row.color,
+                    "snippet": snippet(&row.body)
                 }));
                 if matches.len() >= limit {
                     break;
@@ -129,31 +194,43 @@ impl NotesStore {
 
     pub fn get(&self, args: NotesGetArgs) -> Result<Value, ToolError> {
         let id = validate_id(&args.id)?;
-        let body = self.read_body(id)?;
+        let conn = self.connect()?;
+        let row = get_row(&conn, id)?.ok_or_else(|| note_not_found(id))?;
         Ok(json!({
-            "note": { "id": id, "title": id, "body": body }
+            "note": {
+                "id": row.id_string(),
+                "title": row.title(),
+                "pagenr": row.pagenr,
+                "color": row.color,
+                "body": row.body
+            }
         }))
     }
 
     pub fn create(&self, args: NotesCreateArgs) -> Result<Value, ToolError> {
-        let id = validate_title(&args.title)?;
-        if args.body.len() > MAX_BODY_BYTES {
-            return Err(body_too_large());
-        }
-        let path = self.note_path(id);
-        if path.exists() {
-            return Err(ToolError::new(
-                ErrorCode::Conflict,
-                format!("note `{id}` already exists; use notes_append to add to it"),
-            )
-            .with_field("title"));
-        }
-        atomic_write(&path, args.body.as_bytes())
-            .map_err(|error| io_error_to_tool(error, "could not write note"))?;
+        validate_new_body(&args.body)?;
+        let mut conn = self.connect()?;
+        let tx = conn.transaction().map_err(sqlite_to_tool)?;
+        let existing_count: i64 = tx
+            .query_row("SELECT COUNT(*) FROM notes", [], |row| row.get(0))
+            .map_err(sqlite_to_tool)?;
+        let color = JOLLA_NOTES_COLORS
+            [(existing_count.rem_euclid(JOLLA_NOTES_COLORS.len() as i64)) as usize];
+        tx.execute("UPDATE notes SET pagenr = pagenr + 1 WHERE pagenr >= 1", [])
+            .map_err(sqlite_to_tool)?;
+        tx.execute(
+            "INSERT INTO notes (pagenr, color, body) VALUES (1, ?1, ?2)",
+            params![color, args.body],
+        )
+        .map_err(sqlite_to_tool)?;
+        let id = tx.last_insert_rowid();
+        tx.commit().map_err(sqlite_to_tool)?;
         Ok(json!({
             "note": {
-                "id": id,
-                "title": id,
+                "id": id.to_string(),
+                "title": note_title(&args.body),
+                "pagenr": 1,
+                "color": color,
                 "size_bytes": args.body.len()
             }
         }))
@@ -171,70 +248,70 @@ impl NotesStore {
         if args.body.len() > MAX_BODY_BYTES {
             return Err(body_too_large());
         }
-        let mut existing = self.read_body(id)?;
-        if existing.len().saturating_add(args.body.len()) > MAX_BODY_BYTES {
+        let mut conn = self.connect()?;
+        let tx = conn.transaction().map_err(sqlite_to_tool)?;
+        let row = get_row(&tx, id)?.ok_or_else(|| note_not_found(id))?;
+        let mut updated = row.body;
+        if !updated.is_empty() && !updated.ends_with('\n') {
+            updated.push('\n');
+        }
+        updated.push_str(&args.body);
+        if updated.len() > MAX_BODY_BYTES {
             return Err(body_too_large());
         }
-        if !existing.is_empty() && !existing.ends_with('\n') {
-            existing.push('\n');
-        }
-        existing.push_str(&args.body);
-        let path = self.note_path(id);
-        atomic_write(&path, existing.as_bytes())
-            .map_err(|error| io_error_to_tool(error, "could not write note"))?;
+        tx.execute(
+            "UPDATE notes SET body = ?1 WHERE rowid = ?2",
+            params![updated, id],
+        )
+        .map_err(sqlite_to_tool)?;
+        tx.commit().map_err(sqlite_to_tool)?;
         Ok(json!({
             "note": {
-                "id": id,
-                "title": id,
-                "size_bytes": existing.len()
+                "id": id.to_string(),
+                "title": note_title(&updated),
+                "pagenr": row.pagenr,
+                "color": row.color,
+                "size_bytes": updated.len()
             }
         }))
     }
 
-    fn note_path(&self, id: &str) -> PathBuf {
-        self.root.join(format!("{id}.txt"))
+    fn connect(&self) -> Result<Connection, ToolError> {
+        let conn = Connection::open(&self.db_path).map_err(sqlite_to_tool)?;
+        conn.busy_timeout(SQLITE_BUSY_TIMEOUT)
+            .map_err(sqlite_to_tool)?;
+        Ok(conn)
     }
+}
 
-    fn read_body(&self, id: &str) -> Result<String, ToolError> {
-        let path = self.note_path(id);
-        match fs::read_to_string(&path) {
-            Ok(body) => Ok(body),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Err(ToolError::new(
-                ErrorCode::NotFound,
-                format!("note `{id}` was not found"),
-            )
-            .with_field("id")),
-            Err(error) => Err(io_error_to_tool(error, "could not read note")),
-        }
-    }
+fn map_note_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<NoteRow> {
+    Ok(NoteRow {
+        id: row.get(0)?,
+        pagenr: row.get::<_, Option<i64>>(1)?.unwrap_or(0),
+        color: row.get::<_, Option<String>>(2)?.unwrap_or_default(),
+        body: row.get::<_, Option<String>>(3)?.unwrap_or_default(),
+    })
+}
 
-    fn list_summaries(&self) -> Result<Vec<NoteSummary>, ToolError> {
-        let entries = fs::read_dir(&self.root)
-            .map_err(|error| io_error_to_tool(error, "could not read notes directory"))?;
-        let mut notes = Vec::new();
-        for entry in entries {
-            let entry =
-                entry.map_err(|error| io_error_to_tool(error, "could not read notes directory"))?;
-            let path = entry.path();
-            if !path.is_file() || path.extension().and_then(|e| e.to_str()) != Some("txt") {
-                continue;
-            }
-            let Some(id) = path.file_stem().and_then(|s| s.to_str()) else {
-                continue;
-            };
-            if validate_id(id).is_err() {
-                continue;
-            }
-            let size_bytes = entry.metadata().map(|m| m.len()).unwrap_or(0);
-            notes.push(NoteSummary {
-                id: id.to_string(),
-                title: id.to_string(),
-                size_bytes,
-            });
-        }
-        notes.sort_by(|a, b| a.id.cmp(&b.id));
-        Ok(notes)
-    }
+fn load_rows(conn: &Connection) -> Result<Vec<NoteRow>, ToolError> {
+    let mut statement = conn
+        .prepare("SELECT rowid, pagenr, color, body FROM notes ORDER BY pagenr ASC, rowid ASC")
+        .map_err(sqlite_to_tool)?;
+    let rows = statement
+        .query_map([], map_note_row)
+        .map_err(sqlite_to_tool)?;
+    rows.collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(sqlite_to_tool)
+}
+
+fn get_row(conn: &Connection, id: i64) -> Result<Option<NoteRow>, ToolError> {
+    conn.query_row(
+        "SELECT rowid, pagenr, color, body FROM notes WHERE rowid = ?1",
+        params![id],
+        map_note_row,
+    )
+    .optional()
+    .map_err(sqlite_to_tool)
 }
 
 fn parse_limit(limit: Option<u32>) -> Result<usize, ToolError> {
@@ -249,50 +326,44 @@ fn parse_limit(limit: Option<u32>) -> Result<usize, ToolError> {
     Ok(limit as usize)
 }
 
-fn validate_id(id: &str) -> Result<&str, ToolError> {
-    let trimmed = id.trim();
-    if trimmed.is_empty()
-        || trimmed != id
-        || trimmed == "."
-        || trimmed == ".."
-        || trimmed.starts_with('.')
-        || trimmed.chars().count() > MAX_TITLE_CHARS
-        || trimmed.contains('/')
-        || trimmed.contains('\\')
-        || trimmed.contains('\0')
-        || trimmed.chars().any(|c| c.is_control())
-    {
-        return Err(ToolError::new(
-            ErrorCode::InvalidArgument,
-            "id must be a non-empty note filename stem without path separators or control characters",
-        )
-        .with_field("id")
-        .retryable(true));
+fn validate_id(id: &str) -> Result<i64, ToolError> {
+    if id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(invalid_id());
+    }
+    let id = id.parse::<i64>().map_err(|_| invalid_id())?;
+    if id <= 0 {
+        return Err(invalid_id());
     }
     Ok(id)
 }
 
-fn validate_title(title: &str) -> Result<&str, ToolError> {
-    let trimmed = title.trim();
-    if trimmed.is_empty()
-        || trimmed != title
-        || trimmed == "."
-        || trimmed == ".."
-        || trimmed.starts_with('.')
-        || trimmed.chars().count() > MAX_TITLE_CHARS
-        || trimmed.contains('/')
-        || trimmed.contains('\\')
-        || trimmed.contains('\0')
-        || trimmed.chars().any(|c| c.is_control())
-    {
-        return Err(ToolError::new(
-            ErrorCode::InvalidArgument,
-            "title must be 1..=120 characters, without path separators, control characters, leading/trailing spaces or a leading dot",
-        )
-        .with_field("title")
-        .retryable(true));
+fn invalid_id() -> ToolError {
+    ToolError::new(
+        ErrorCode::InvalidArgument,
+        "id must be a positive numeric Jolla Notes note id",
+    )
+    .with_field("id")
+    .retryable(true)
+}
+
+fn note_not_found(id: i64) -> ToolError {
+    ToolError::new(ErrorCode::NotFound, format!("note `{id}` was not found"))
+        .with_field("id")
+        .retryable(false)
+}
+
+fn validate_new_body(body: &str) -> Result<(), ToolError> {
+    if body.trim().is_empty() {
+        return Err(
+            ToolError::new(ErrorCode::InvalidArgument, "body must not be empty")
+                .with_field("body")
+                .retryable(true),
+        );
     }
-    Ok(title)
+    if body.len() > MAX_BODY_BYTES {
+        return Err(body_too_large());
+    }
+    Ok(())
 }
 
 fn body_too_large() -> ToolError {
@@ -304,53 +375,140 @@ fn body_too_large() -> ToolError {
     .retryable(false)
 }
 
+fn note_title(body: &str) -> String {
+    let first_line = body
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("(untitled)");
+    let mut chars = first_line.chars();
+    let truncated: String = chars.by_ref().take(MAX_TITLE_CHARS).collect();
+    if chars.next().is_some() {
+        format!("{truncated}…")
+    } else {
+        truncated
+    }
+}
+
 fn snippet(body: &str) -> String {
     let one_line = body.split_whitespace().collect::<Vec<_>>().join(" ");
     one_line.chars().take(160).collect()
 }
 
-fn io_error_to_tool(error: io::Error, context: &str) -> ToolError {
-    let code = if error.kind() == io::ErrorKind::NotFound {
-        ErrorCode::NotFound
-    } else {
-        ErrorCode::Unavailable
-    };
-    ToolError::new(code, format!("{context}: {error}"))
+fn sqlite_to_tool(error: rusqlite::Error) -> ToolError {
+    ToolError::new(
+        ErrorCode::Unavailable,
+        format!("Jolla Notes database error: {error}"),
+    )
 }
 
-fn atomic_write(final_path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let mut attempt = 0u64;
-    loop {
-        let counter = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let tmp_path = final_path.with_file_name(format!(
-            ".tmp-{}-{stamp}-{counter}-{attempt}",
-            std::process::id()
-        ));
-        match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&tmp_path)
+fn sqlite_io_error(error: rusqlite::Error) -> io::Error {
+    io::Error::other(format!("Jolla Notes database error: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    fn test_db(dir: &tempfile::TempDir) -> PathBuf {
+        dir.path().join("silicanotes.sqlite")
+    }
+
+    #[test]
+    fn creates_jolla_notes_database_and_ini_when_missing() {
+        let dir = tempdir().unwrap();
+        let db_path = test_db(&dir);
+        let store = NotesStore::open(&db_path).unwrap();
+        assert_eq!(store.db_path(), db_path);
+        assert!(db_path.is_file());
+        let ini = fs::read_to_string(db_path.with_extension("ini")).unwrap();
+        assert_eq!(ini, JOLLA_NOTES_LOCALSTORAGE_INI);
+
+        let conn = Connection::open(&db_path).unwrap();
+        let columns: Vec<String> = conn
+            .prepare("PRAGMA table_info(notes)")
+            .unwrap()
+            .query_map([], |row| row.get(1))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(columns, ["pagenr", "color", "body"]);
+    }
+
+    #[test]
+    fn open_rejects_non_jolla_notes_database() {
+        let dir = tempdir().unwrap();
+        let db_path = dir.path().join("other.sqlite");
+        let conn = Connection::open(&db_path).unwrap();
+        conn.execute("CREATE TABLE other (value TEXT)", []).unwrap();
+        drop(conn);
+        let error = NotesStore::open(&db_path).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn reads_preserves_order_and_updates_existing_jolla_notes_rows() {
+        let dir = tempdir().unwrap();
+        let db_path = test_db(&dir);
         {
-            Ok(mut file) => {
-                let result = (|| -> io::Result<()> {
-                    file.write_all(bytes)?;
-                    file.sync_all()?;
-                    fs::rename(&tmp_path, final_path)?;
-                    Ok(())
-                })();
-                if result.is_err() {
-                    let _ = fs::remove_file(&tmp_path);
-                }
-                return result;
-            }
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists && attempt < 100 => {
-                attempt += 1;
-            }
-            Err(error) => return Err(error),
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch(JOLLA_NOTES_SCHEMA).unwrap();
+            conn.execute(
+                "INSERT INTO notes (pagenr, color, body) VALUES (?1, ?2, ?3)",
+                params![1, "#005fcc", "Older existing note"],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO notes (pagenr, color, body) VALUES (?1, ?2, ?3)",
+                params![2, "#cc0000", "Even older note"],
+            )
+            .unwrap();
         }
+
+        let store = NotesStore::open(&db_path).unwrap();
+        let created = store
+            .create(NotesCreateArgs {
+                body: "New note from assistant".to_string(),
+            })
+            .unwrap();
+        assert_eq!(created["note"]["pagenr"], 1);
+        assert_eq!(created["note"]["color"], JOLLA_NOTES_COLORS[2]);
+        let new_id = created["note"]["id"].as_str().unwrap().to_string();
+
+        let listed = store.list(NotesListArgs { limit: None }).unwrap();
+        let notes = listed["notes"].as_array().unwrap();
+        assert_eq!(notes.len(), 3);
+        assert_eq!(notes[0]["id"], new_id);
+        assert_eq!(notes[0]["pagenr"], 1);
+        assert!(notes[1].get("body").is_none());
+        assert_eq!(notes[1]["title"], "Older existing note");
+        assert_eq!(notes[1]["pagenr"], 2);
+        assert_eq!(notes[1]["color"], "#005fcc");
+        assert_eq!(notes[2]["pagenr"], 3);
+        assert_eq!(notes[2]["color"], "#cc0000");
+
+        let appended = store
+            .append(NotesAppendArgs {
+                id: new_id.clone(),
+                body: "second line".to_string(),
+            })
+            .unwrap();
+        assert_eq!(appended["note"]["pagenr"], 1);
+        assert_eq!(appended["note"]["color"], JOLLA_NOTES_COLORS[2]);
+
+        let got = store.get(NotesGetArgs { id: new_id.clone() }).unwrap();
+        assert_eq!(got["note"]["body"], "New note from assistant\nsecond line");
+        assert_eq!(got["note"]["color"], JOLLA_NOTES_COLORS[2]);
+
+        let conn = Connection::open(&db_path).unwrap();
+        let colors: Vec<String> = conn
+            .prepare("SELECT color FROM notes ORDER BY pagenr")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(colors, [JOLLA_NOTES_COLORS[2], "#005fcc", "#cc0000"]);
     }
 }

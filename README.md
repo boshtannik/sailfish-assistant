@@ -2,7 +2,7 @@
 
 A fully local assistant for Sailfish OS: a local LLM core with a text-first interface, extensible through community MCP plugins that safely control the phone through host capabilities.
 
-**Status:** core/non-GUI stack implemented: text-first core, contract + multi-version registry, shared `timers`/`notes` capabilities, built-in plugins, `mcp-lint`, local OpenAI-compatible HTTP adapter, optional embedded `llama-cpp-2` backend, WASM SDK + proc macros + compiled example plugin, native fallback, persistent install registry/grants, Sailfish `timed` backend, headless aarch64 RPM (live-tested on Xperia 10 IV).
+**Status:** core/non-GUI stack implemented: text-first core, contract + multi-version registry, shared `timers`/Jolla Notes capabilities, built-in plugins, `mcp-lint`, local OpenAI-compatible HTTP adapter, optional embedded `llama-cpp-2` backend, WASM SDK + proc macros + compiled example plugin, native fallback, persistent install registry/grants, Sailfish `timed` backend, headless aarch64 RPM (live-tested on Xperia 10 IV).
 > **LLM note:** inference can run via an **external local OpenAI-compatible server** over loopback HTTP, or via the optional **embedded llama.cpp** backend (`--features embedded-llama`, PC-verified). Embedded Sailfish aarch64 packaging is not yet included in the RPM.
 
 This is a clean start. The earlier `glas` design is not carried forward as an architectural constraint.
@@ -21,7 +21,7 @@ This is a clean start. The earlier `glas` design is not carried forward as an ar
 2. Local LLM tool-calling loop.
 3. Two built-in/first-party MCP plugins:
    - `timers` — create, list, get, cancel timers
-   - `notes` — operate on plain `.txt` notes: list, search, get, create, append (no delete in v1)
+   - `notes` — operate on Sailfish OS Jolla Notes SQLite notes: list, search, get, create, append (no delete in v1)
 4. `mcp-lint` — strict contract validator / documentation generator for MCP packages.
 5. Same plugin contract works later on Sailfish aarch64 and other targets.
 
@@ -60,31 +60,31 @@ The MCP contract is versioned incrementally (`0.1`, `0.2`, `0.3`, …). The host
 cargo test --workspace
 
 # Play with the text-only prototype using the deterministic dev model
-cargo run -p assistant-cli -- --notes-dir /tmp/sa-notes
+cargo run -p assistant-cli -- --notes-db /tmp/sa-notes.sqlite
 
 # Or run the scripted demo end-to-end
-cargo run -p assistant-cli -- --notes-dir /tmp/sa-notes --demo
+cargo run -p assistant-cli -- --notes-db /tmp/sa-notes.sqlite --demo
 
 # Use a local OpenAI-compatible model server (loopback HTTP only),
 # e.g. llama.cpp server or an Ollama-compatible /v1/chat/completions endpoint
-cargo run -p assistant-cli -- --notes-dir /tmp/sa-notes \
+cargo run -p assistant-cli -- --notes-db /tmp/sa-notes.sqlite \
   --llm-model local-model --llm-url http://127.0.0.1:8080/v1
 
 # Install/inspect the compiled example WASM package at startup
 # (without --yes it prompts per requested permission)
-cargo run -p assistant-cli -- --notes-dir /tmp/sa-notes \
+cargo run -p assistant-cli -- --notes-db /tmp/sa-notes.sqlite \
   --install-package examples/wasm-example-plugin/package --yes --demo
 
 # Embedded llama.cpp inference (optional feature; needs cmake/clang/g++ and a GGUF model)
-cargo run -p assistant-cli --features embedded-llama -- --notes-dir /tmp/sa-notes \
+cargo run -p assistant-cli --features embedded-llama -- --notes-db /tmp/sa-notes.sqlite \
   --llama-model /path/to/model.gguf --llama-max-tokens 96
 
 # Sailfish timed backend on device / Sailfish build
 ./mbuild.sh
-# on phone: sailfish-assistant --timer-backend timed --timed-app-id sailfish_assistant --notes-dir ~/Documents/AssistantNotes
+# on phone: sailfish-assistant   (uses Sailfish timed + the Jolla Notes database automatically)
 
 # Persist transcript + audit log + installed packages/grants across runs
-cargo run -p assistant-cli -- --notes-dir /tmp/sa-notes --state-dir /tmp/sa-state
+cargo run -p assistant-cli -- --notes-db /tmp/sa-notes.sqlite --state-dir /tmp/sa-state
 
 # Manage persisted packages
 cargo run -p assistant-cli -- --state-dir /tmp/sa-state --list-packages
@@ -108,7 +108,7 @@ Current prototype layout:
 - `crates/assistant-contract` — contract types, strict JSON Schema helper, result/error envelopes, validation, generated help/docs
 - `crates/assistant-core` — model trait, transcript/audit, plugin registry, risk-based confirmation policy, bounded tool loop
 - `crates/assistant-capabilities` — shared `TimerStore`/`NotesStore`/`HostCapabilities` used by built-in and WASM plugins
-- `crates/assistant-plugins` — `timers` (in-memory PC backend) and `notes` (plain `.txt` files) metadata/tool wrappers
+- `crates/assistant-plugins` — `timers` (Sailfish timed backend default on phone) and `notes` (Jolla Notes SQLite backend) metadata/tool wrappers
 - `crates/assistant-llm` — local OpenAI-compatible `/v1/chat/completions` adapter with tool-call support, loopback-only
 - `crates/assistant-wasm` — `wasmi` sandboxed WASM plugin runtime (ABI v0 + `sailfish.capability` host import)
 - `crates/assistant-wasm-sdk` / `assistant-wasm-sdk-macros` — plugin authoring SDK: `#[assistant_plugin]`/`#[tool]` proc macros, `export_plugin!`, host capability helper, contract re-exports

@@ -19,7 +19,7 @@ The host spawns the executable with stdin/stdout/stderr piped.
 - **stdin:** one JSON object, then EOF:
 
 ```json
-{"tool":"notes_get","arguments":{"id":"Shopping"}}
+{"tool":"notes_get","arguments":{"id":"1"}}
 ```
 
 - **stdout:** one `ToolResult` JSON envelope, e.g.:

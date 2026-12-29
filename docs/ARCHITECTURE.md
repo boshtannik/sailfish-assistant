@@ -36,7 +36,7 @@ Host capability bridge
 - **LLM output is untrusted:** the model only proposes tool calls and replies; it never authorizes actions or changes permissions.
 - **Tool output is untrusted data:** notes, email, calendar text, etc. can contain prompt-injection attempts. They may influence the model, but policy, permissions, and confirmations still apply to any resulting tool call.
 - **Community plugins are untrusted code:** WASM plugins run with only the host capabilities they declare. Native fallback plugins have weaker isolation and must be labelled as such.
-- **The host is the final authority:** host capabilities validate arguments and boundaries (for example, confining note file access to the configured notes directory) even if the plugin already validated the call. The plugin's validation is for good tool ergonomics/error reporting, not the only security layer.
+- **The host is the final authority:** host capabilities validate arguments and boundaries (for example, validating Jolla Notes ids/bodies and using parameterized SQLite queries) even if the plugin already validated the call. The plugin's validation is for good tool ergonomics/error reporting, not the only security layer.
 
 ## Components
 

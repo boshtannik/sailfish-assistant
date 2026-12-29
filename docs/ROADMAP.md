@@ -2,7 +2,7 @@
 
 Status: 2026-12-29. Legend: `[x]` done, `[~]` in progress / partial, `[ ]` planned.
 
-**Current position:** Stages 0–2 complete; Stage 3 PC embedded prototype done (`llama-cpp-2`, feature-gated); Stage 4 non-GUI Sailfish integration done for timed backend, notes, WASM install, and headless RPM (tested on Xperia 10 IV). Remaining: wider real-model tuning/on-device embedded packaging, voice, and GUI (explicitly out of scope). Local models can run via a **local OpenAI-compatible HTTP server** or the optional **embedded llama.cpp** backend.
+**Current position:** Stages 0–2 complete; Stage 3 PC embedded prototype done (`llama-cpp-2`, feature-gated); Stage 4 non-GUI Sailfish integration done for timed backend, Jolla Notes backend, WASM install, and headless RPM (tested on Xperia 10 IV). Remaining app work: on-device embedded LLM packaging, real-model tuning, GUI and voice. Extra MCP plugins (calendar, alarms, notifications, email, etc.) are explicitly out of scope until the assistant app itself is ready. Local models can run via a **local OpenAI-compatible HTTP server** or the optional **embedded llama.cpp** backend.
 
 ## Stage 0 — Foundation and contracts
 
@@ -20,7 +20,7 @@ Status: 2026-12-29. Legend: `[x]` done, `[~]` in progress / partial, `[ ]` plann
 - [x] Text-only core, transcript + audit log, bounded tool loop
 - [x] Risk-based confirmations and host-side permission checks
 - [x] Built-in `timers` plugin (in-memory PC backend)
-- [x] Built-in `notes` plugin (plain `.txt`, list/search/get/create/append, path confinement, atomic write)
+- [x] Built-in `notes` plugin backed by the Sailfish Jolla Notes SQLite database (`notes` table; list/search/get/create/append with `pagenr`/`color` preservation)
 - [x] Dev text model + scripted end-to-end demo
 - [x] Local OpenAI-compatible HTTP LLM adapter (loopback-only, function tools, tool-result transcript mapping)
 - [~] Benchmark/tune real local models: PC embedded Qwen2.5-0.5B debug run works (tool call → timer; ~25 s/turn incl. load); tuning/larger model + HTTP server benchmark still open
@@ -55,8 +55,8 @@ Current state: local models run either in an **external local OpenAI-compatible 
 ## Stage 4 — Sailfish OS integration  ← non-GUI done, GUI out of scope
 
 - [x] Sailfish `timed` backend for timers (`timedclient-qt5`, live-tested on Xperia 10 IV)
-- [x] Notes directory configuration (`--notes-dir`; live phone test passed)
-- [x] Headless RPM packaging and `mbuild.sh` (`sailfish-assistant-0.1.0-6.aarch64.rpm`, installed on Xperia 10 IV; Sailfish defaults auto-detected)
+- [x] Jolla Notes SQLite backend (`--notes-db`; default path on Sailfish; tested against Jolla Notes database)
+- [x] Headless RPM packaging and `mbuild.sh` (`sailfish-assistant-0.1.0-7.aarch64.rpm`, installed on Xperia 10 IV; Sailfish defaults auto-detected)
 - [ ] On-device embedded LLM runtime packaging (PC feature works; aarch64 cross-build/packaging open; HTTP adapter works on Sailfish)
 - [ ] Sailfish GUI (QML/Silica) + permission/confirmation sheet (explicitly GUI, later)
 - [ ] Voice: local STT (whisper.cpp etc.) and TTS (piper etc.) (later feature)
@@ -66,5 +66,4 @@ Current state: local models run either in an **external local OpenAI-compatible 
 - [x] Plugin authoring guide (`docs/PLUGIN_AUTHORING.md`), reference example packages, conformance CLI (`mcp-lint`)
 - [x] WASM SDK + proc macros + compiled Rust example package; native fallback example package
 - [ ] Plugin distribution (OpenRepos etc.), package store/catalogue and compatibility matrix
-- [ ] More capabilities: alarms, calendar, email, system notifications, etc.
 - [ ] Multi-version contract migration examples and deprecation tooling (beyond contract 0.1)

@@ -87,11 +87,13 @@ fn capability_wat(request: Value) -> String {
 }
 
 fn capabilities_with_shopping_note(root: &std::path::Path) -> Arc<Mutex<HostCapabilities>> {
-    let capabilities = Arc::new(Mutex::new(HostCapabilities::new(root).unwrap()));
-    let result = capabilities.lock().unwrap().dispatch(
-        Capability::NotesCreate,
-        json!({"title": "Shopping", "body": "milk and bread"}),
-    );
+    let capabilities = Arc::new(Mutex::new(
+        HostCapabilities::new(root.join("jolla-notes.sqlite")).unwrap(),
+    ));
+    let result = capabilities
+        .lock()
+        .unwrap()
+        .dispatch(Capability::NotesCreate, json!({"body": "milk and bread"}));
     assert!(result.ok, "{:?}", result.error);
     capabilities
 }
@@ -102,7 +104,7 @@ fn wasm_plugin_reads_note_via_host_capability_through_core() {
     let capabilities = capabilities_with_shopping_note(dir.path());
     let wat = capability_wat(json!({
         "capability": "notes.get",
-        "arguments": {"id": "Shopping"}
+        "arguments": {"id": "1"}
     }));
     let plugin = WasmPlugin::from_bytes_with_capabilities(
         &demo_metadata(),
@@ -139,7 +141,7 @@ fn wasm_plugin_reads_note_via_host_capability_through_core() {
         .unwrap();
     assert!(result.ok, "{:?}", result.error);
     let data = result.data.unwrap();
-    assert_eq!(data["note"]["id"], "Shopping");
+    assert_eq!(data["note"]["id"], "1");
     assert_eq!(data["note"]["body"], "milk and bread");
 }
 
@@ -149,7 +151,7 @@ fn host_capability_checks_effective_permission_grants() {
     let capabilities = capabilities_with_shopping_note(dir.path());
     let wat = capability_wat(json!({
         "capability": "notes.get",
-        "arguments": {"id": "Shopping"}
+        "arguments": {"id": "1"}
     }));
     let mut plugin = WasmPlugin::from_bytes_with_capabilities(
         &demo_metadata(),
@@ -184,7 +186,7 @@ fn unknown_capability_returns_not_found_envelope() {
     let capabilities = capabilities_with_shopping_note(dir.path());
     let wat = capability_wat(json!({
         "capability": "notes.delete_everything",
-        "arguments": {"id": "Shopping"}
+        "arguments": {"id": "1"}
     }));
     let mut plugin = WasmPlugin::from_bytes_with_capabilities(
         &demo_metadata(),

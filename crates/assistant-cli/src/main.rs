@@ -4,7 +4,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{bail, Context, Result};
-use assistant_capabilities::{HostCapabilities, NotesStore, TimedBackend, TimerStore};
+use assistant_capabilities::{
+    jolla_notes_db_path, HostCapabilities, NotesStore, TimedBackend, TimerStore,
+};
 use assistant_contract::{
     host_architecture, inspect_package, InstallRegistry, InstalledPackage, Manifest,
     PackageInspection, Runtime, Severity, ToolResult,
@@ -63,9 +65,9 @@ impl TimerBackendKind {
 #[derive(Parser, Debug)]
 #[command(about = "Text-first PC prototype for Sailfish Assistant")]
 struct Args {
-    /// Directory for plain-text notes (created if missing; default: notes-data, on Sailfish ~/Documents/AssistantNotes)
+    /// Path to the Jolla Notes SQLite database (default on Sailfish: Jolla Notes app database)
     #[arg(long)]
-    notes_dir: Option<PathBuf>,
+    notes_db: Option<PathBuf>,
     /// Run the scripted demo and exit
     #[arg(long)]
     demo: bool,
@@ -117,11 +119,11 @@ fn main() -> Result<()> {
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/home/defaultuser"));
     let on_sailfish = Path::new("/etc/sailfish-release").exists();
-    let notes_dir = args.notes_dir.clone().unwrap_or_else(|| {
+    let notes_db = args.notes_db.clone().unwrap_or_else(|| {
         if on_sailfish {
-            home_dir.join("Documents/AssistantNotes")
+            jolla_notes_db_path(&home_dir)
         } else {
-            PathBuf::from("notes-data")
+            PathBuf::from("notes-data/jolla-notes.sqlite")
         }
     });
     let timer_backend = args.timer_backend.resolve(on_sailfish);
@@ -173,7 +175,7 @@ fn main() -> Result<()> {
             TimerStore::with_backend(Box::new(TimedBackend::new(args.timed_app_id.clone())))
         }
     }));
-    let notes_store = Arc::new(Mutex::new(NotesStore::open(&notes_dir)?));
+    let notes_store = Arc::new(Mutex::new(NotesStore::open(&notes_db)?));
     let capabilities = Arc::new(Mutex::new(HostCapabilities::from_parts(
         timers_store.clone(),
         notes_store.clone(),
@@ -276,7 +278,7 @@ fn main() -> Result<()> {
         print_usage();
         Box::new(DevModel)
     };
-    println!("Notes directory: {}", notes_dir.display());
+    println!("Notes database: {}", notes_db.display());
     println!(
         "Timer backend: {} · state dir: {}",
         timer_backend.as_str(),
@@ -509,10 +511,10 @@ const DEMO_INPUTS: &[&str] = &[
     "timer 300 Tea break",
     "timers",
     "timer get t1",
-    "note new Shopping | milk and bread",
-    "note append Shopping | eggs",
+    "note new milk and bread",
+    "note append 1 | eggs",
     "notes search milk",
-    "note get Shopping",
+    "note get 1",
     "timer cancel t1",
 ];
 
@@ -522,7 +524,7 @@ fn print_usage() {
     println!("  timers");
     println!("  timer get <id>");
     println!("  timer cancel <id>");
-    println!("  note new <title> | <body>");
+    println!("  note new <text>");
     println!("  note append <id> | <text>");
     println!("  note get <id>");
     println!("  notes");
@@ -625,14 +627,11 @@ fn parse_user_intent(text: &str) -> ModelAction {
         );
     }
     if let Some(rest) = trimmed.strip_prefix("note new ") {
-        return split_note_parts(rest)
-            .map(|(title, body)| {
-                call(
-                    BuiltinTool::NotesCreate.as_str(),
-                    json!({ "title": title, "body": body }),
-                )
-            })
-            .unwrap_or_else(|| reply("Usage: note new <title> | <body>"));
+        let body = rest.trim();
+        if body.is_empty() {
+            return reply("Usage: note new <text>");
+        }
+        return call(BuiltinTool::NotesCreate.as_str(), json!({ "body": body }));
     }
     if let Some(rest) = trimmed.strip_prefix("note append ") {
         return split_note_parts(rest)

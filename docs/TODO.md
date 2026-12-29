@@ -24,10 +24,11 @@
   - [x] tools: `timers_help`, `timers_create`, `timers_list`, `timers_get`, `timers_cancel`
   - [x] PC timer backend (in-memory)
   - [x] Sailfish `timed` backend (`TimedBackend` + `--timer-backend timed`, live-tested on phone)
-- [x] Implement `notes` MCP plugin over plain `.txt` files:
-  - [x] configured notes root, safe paths, atomic writes
+- [x] Implement `notes` MCP plugin over the Jolla Notes SQLite database:
+  - [x] open default Jolla Notes DB path (`~/.local/share/com.jolla/notes/QML/OfflineStorage/Databases/8b63c31a7656301b3f7bcbbfef8a2b6f.sqlite`) or `--notes-db` override
+  - [x] compatible `notes(pagenr, color, body)` schema check/creation, `.ini` metadata, SQLite busy timeout
   - [x] tools: `notes_help`, `notes_list`, `notes_search`, `notes_get`, `notes_create`, `notes_append`
-  - [x] size limits and truncation
+  - [x] create at pagenr 1 with existing page shift + palette color; append preserves pagenr/color; size limits and truncation
 - [x] Tool-call loop tests:
   - [x] valid calls
   - [x] malformed arguments → structured error → limited retry
@@ -66,17 +67,15 @@
 
 - [ ] Sailfish frontend (QML/Silica or chosen UI) — GUI, out of current non-GUI scope
 - [x] Sailfish timed backend for timers (live-tested on phone)
-- [x] RPM packaging / `mbuild` script (`sailfish-assistant-0.1.0-6.aarch64.rpm`, installed on phone)
+- [x] RPM packaging / `mbuild` script (`sailfish-assistant-0.1.0-7.aarch64.rpm`, installed on phone)
 - [x] Test headless binary on Xperia 10 IV (timed, notes, WASM package install)
 - [ ] On-device embedded LLM packaging/cross-build (PC feature works; HTTP adapter on Sailfish works)
 - [ ] Permissions/confirmation UI and settings — GUI, out of current scope
 - [ ] Voice later: local STT (whisper.cpp or similar) + TTS (piper or similar)
-- [ ] More MCP plugins: alarms, calendar, email, system notifications, etc.
 
 ## Open questions
 
 - [ ] final app/project name and package id (remember Sailfish `APPLICATION` identifiers must avoid hyphens)
-- [ ] default notes directory on Sailfish and how it maps to the Notes app's `.txt` files
 - [ ] local LLM runtime/model choice and speed on Xperia 10 IV
 - [ ] exact permission sheet UX and how capability grants are stored/revoked
 - [ ] whether/when to support non-Rust plugin authoring via WASM languages

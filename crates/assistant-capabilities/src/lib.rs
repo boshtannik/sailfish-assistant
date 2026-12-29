@@ -3,7 +3,8 @@ pub mod timed;
 pub mod timers;
 
 pub use notes::{
-    NotesAppendArgs, NotesCreateArgs, NotesGetArgs, NotesListArgs, NotesSearchArgs, NotesStore,
+    jolla_notes_db_path, NotesAppendArgs, NotesCreateArgs, NotesGetArgs, NotesListArgs,
+    NotesSearchArgs, NotesStore,
 };
 pub use timed::{CommandRunner, SystemCommandRunner, TimedBackend};
 pub use timers::{
@@ -25,10 +26,10 @@ pub struct HostCapabilities {
 }
 
 impl HostCapabilities {
-    pub fn new(notes_root: impl Into<PathBuf>) -> io::Result<Self> {
+    pub fn new(notes_db: impl Into<PathBuf>) -> io::Result<Self> {
         Ok(Self::from_parts(
             Arc::new(Mutex::new(TimerStore::new())),
-            Arc::new(Mutex::new(NotesStore::open(notes_root)?)),
+            Arc::new(Mutex::new(NotesStore::open(notes_db)?)),
         ))
     }
 
