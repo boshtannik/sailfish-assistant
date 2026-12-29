@@ -76,7 +76,7 @@ Command fields:
 | `arguments` | no | map action argument name -> template string rendered from captures |
 | `reply` | no | reply template for the primary branch |
 | `if` (aliases `when`, `condition`) | no | predicate expression evaluated after pattern capture (v2) |
-| `else` | no | optional branch when `if` is false; omitted means implicit empty/no-op (v2) |
+| `else` (alias `otherwise`) | no | optional branch when `if` is false; omitted means implicit empty/no-op (v2) |
 
 ---
 
@@ -217,6 +217,7 @@ enabled = true
 - Reference them in guards as `$name` or `$name.field` (for nested tables).
 - Captured slots take precedence over definitions with the same name (`$name` resolves from captures first, then definitions).
 - The compiler rejects unknown `$ref` roots and statically checks nested definition paths against the TOML values (e.g. `$settings.missing` is a compile error).
+- **`is` is overloaded in English:** the `[is]` table is only the definitions namespace. The literal token `is` in patterns remains an ordinary English word (copula/auxiliary verb), e.g. patterns like `what [is] the time` or leading-question templates `is {thing} ready` still match normally. Sentence-initial `is` is an English question form; currently templates represent it explicitly with a leading literal `is` rather than an implicit question node in the AST.
 
 ### 6.2 Condition syntax
 
@@ -239,6 +240,7 @@ value_call     := identifier "(" [value ("," value)*] ")"
 - Strings may be double- or single-quoted; numbers, booleans and `null` are JSON-like literals.
 - TIP: In TOML, a literal single-quoted string avoids escaping inner double quotes:
   `if = 'all(fact("writable"), not(equals($folder, "trash")))'`.
+- **"or if" conditions:** boolean OR of guard conditions is already expressible with `any(cond1, cond2, ...)`, e.g. `if = 'any(file_exists("/a"), file_exists("/b"))'`. Token `or` inside patterns is still alternative matching; it is not the boolean OR operator. Chained branches such as `otherwise if ...` (different actions per condition) are not part of the current single-guard/single-`else` AST yet; they would need a recursive conditional branch node (future extension).
 
 ### 6.3 Built-in predicates
 
@@ -280,7 +282,7 @@ After a pattern matches and captures its slots:
 2. Evaluate the predicate with `$ref` values resolved from captures then `[is]` definitions.
 3. **True:** run the primary `action` / `arguments` / `reply` with `branch = "then"` and `condition = Some(true)`.
 4. **False:** use the `else` branch if declared, otherwise an implicit empty branch:
-   - `else = { action = "other", arguments = {...}, reply = "..." }` → use that action/arguments/reply, `branch = "else"`, `condition = Some(false)`.
+   - `else = { action = "other", arguments = {...}, reply = "..." }` (or `otherwise = {...}`) → use that action/arguments/reply, `branch = "else"`, `condition = Some(false)`.
    - `else = { reply = "..." }` (no action) or `else = {}` → no action, `branch = "empty"`, optional message reply from `else`.
    - No `else` field at all → implicit silent no-op: empty action, no arguments, `reply = None`, `branch = "empty"`.
    - Primary action arguments/reply are never executed on a false guard.

@@ -894,8 +894,25 @@ impl ExtensionRuntime {
             .trim()
             .to_string();
         let lower = target.to_lowercase();
+        if let Some(ids) = parse_note_id_list(&lower) {
+            if ids.len() > 1 {
+                let missing: Vec<String> = ids
+                    .iter()
+                    .filter(|id| self.note_by_id(id).is_none())
+                    .cloned()
+                    .collect();
+                if !missing.is_empty() {
+                    return self.ask_delete_note(
+                        None,
+                        reply_template,
+                        &format!("I couldn't find note(s) {}.", missing.join(", ")),
+                    );
+                }
+                return self.ask_delete_multiple(&ids, reply_template);
+            }
+        }
         let note_id = match lower.as_str() {
-            "this" | "current" | "recent" => self.recent_note_id.clone(),
+            "this" | "current" | "recent" | "that" => self.recent_note_id.clone(),
             "last-edited" | "last edited" => self.last_edited_note_id.clone(),
             "last" | "latest" | "newest" => self
                 .note_entries(1)
@@ -966,7 +983,7 @@ impl ExtensionRuntime {
         };
 
         let Some(note_id) = note_id else {
-            let prompt = if matches!(lower.as_str(), "this" | "current" | "recent") {
+            let prompt = if matches!(lower.as_str(), "this" | "current" | "recent" | "that") {
                 "Which note do you mean? There is no current note in this conversation yet."
             } else if matches!(lower.as_str(), "last-edited" | "last edited") {
                 "Which note do you mean? I haven't edited a note in this conversation yet."
@@ -1093,18 +1110,18 @@ impl ExtensionRuntime {
         }
         let prompt = if let Some(id) = attempted_id {
             format!(
-                "I couldn't find note {id}. {prefix} Your notes: {}. Reply with a note id, a few words from the note, or \"last note\".",
+                "I couldn't find note {id}. {prefix} Your notes: {}. Reply with a note id (or several like \"45 and 44\"), a few words from the note, or \"last note\".",
                 format_note_choices(&notes)
             )
         } else if prefix.starts_with("Which note should") || prefix == "Which note should I delete?"
         {
             format!(
-                "Which note should I delete? Your notes: {}. Reply with a note id, a few words from the note, or \"last note\".",
+                "Which note should I delete? Your notes: {}. Reply with a note id (or several like \"45 and 44\"), a few words from the note, or \"last note\".",
                 format_note_choices(&notes)
             )
         } else {
             format!(
-                "{prefix} Your notes: {}. Reply with a note id, a few words from the note, or \"last note\".",
+                "{prefix} Your notes: {}. Reply with a note id (or several like \"45 and 44\"), a few words from the note, or \"last note\".",
                 format_note_choices(&notes)
             )
         };
@@ -1300,7 +1317,7 @@ impl ExtensionRuntime {
                     }
                 }
                 let prompt = format!(
-                    "Which note do you mean? Your notes: {}. Reply with a note id, a few words from the note, or \"last note\".",
+                    "Which note do you mean? Your notes: {}. Reply with a note id (or several like \"45 and 44\"), a few words from the note, or \"last note\".",
                     format_note_choices(&notes)
                 );
                 let pending = make_pending(args, PendingMissing::NoteId, &prompt);
@@ -1585,6 +1602,29 @@ impl ExtensionRuntime {
             return PendingResolution::Resolved(args);
         }
 
+        if pending.action == "notes_delete" {
+            if let Some(ids) = parse_note_id_list(&answer) {
+                if ids.len() > 1 {
+                    let missing: Vec<String> = ids
+                        .iter()
+                        .filter(|id| self.note_by_id(id).is_none())
+                        .cloned()
+                        .collect();
+                    if !missing.is_empty() {
+                        let notes = self.note_entries(5);
+                        let prompt = format!(
+                            "I couldn't find note(s) {}. Which notes should I delete? Your notes: {}. Reply with note ids like \"45 and 44\".",
+                            missing.join(", "),
+                            format_note_choices(&notes)
+                        );
+                        let mut updated = pending.clone();
+                        updated.prompt = prompt.clone();
+                        return PendingResolution::Ask(updated, prompt);
+                    }
+                    return PendingResolution::DeleteMultiple(ids);
+                }
+            }
+        }
         if let Some(id) = parse_note_id_answer(&answer) {
             let mut args = pending.arguments.clone();
             args.insert("id".to_string(), Value::String(id));
@@ -2008,7 +2048,7 @@ impl ExtensionRuntime {
     }
 }
 
-const BUILTIN_SEED_GENERATION: &str = "builtin-rules-10";
+const BUILTIN_SEED_GENERATION: &str = "builtin-rules-11";
 
 fn seed_builtin_extensions(extensions_dir: &Path) {
     // Migrate release 65/66 monolithic core-en to the split built-ins once.
@@ -2398,6 +2438,33 @@ fn parse_note_id_answer(answer: &str) -> Option<String> {
         Some(words[0].to_string())
     } else {
         None
+    }
+}
+
+/// Parse one or more numeric note ids from an answer or delete target, e.g.
+/// `45`, `45 and 44`, `45, 44`, `notes 45 and 44`.
+fn parse_note_id_list(input: &str) -> Option<Vec<String>> {
+    let mut ids = Vec::new();
+    for token in input
+        .split(|ch: char| !ch.is_alphanumeric())
+        .filter(|token| !token.is_empty())
+    {
+        let lower = token.to_lowercase();
+        match lower.as_str() {
+            "and" | "or" | "note" | "notes" | "number" | "id" | "ids" | "a" | "my" | "the"
+            | "both" | "delete" | "remove" | "erase" | "clear" | "delay" | "please" => {}
+            _ if lower.chars().all(|ch| ch.is_ascii_digit()) => {
+                if !ids.contains(&lower) {
+                    ids.push(lower);
+                }
+            }
+            _ => return None,
+        }
+    }
+    if ids.is_empty() {
+        None
+    } else {
+        Some(ids)
     }
 }
 
@@ -3854,6 +3921,171 @@ else = { reply = "timer missing" }
             .handle_text(&format!("check timer {timer_id}"))
             .unwrap();
         assert_eq!(active.reply, "timer active");
+    }
+
+    #[test]
+    fn delete_that_note_and_multiple_note_ids_from_usage_log() {
+        let dir = tempdir().unwrap();
+        let mut runtime = test_runtime(dir.path());
+        let created = runtime
+            .handle_text("Create a note to buy a bicycle.")
+            .unwrap();
+        let note1 = created
+            .reply
+            .trim_start_matches("Note created (id ")
+            .trim_end_matches(").")
+            .to_string();
+        let asked = runtime.handle_text("delete that note.").unwrap();
+        assert!(
+            asked.reply.contains(&format!("Delete note {note1}")),
+            "{asked:?}"
+        );
+        assert!(!asked.reply.contains("Which note"), "{asked:?}");
+        let deleted = runtime.handle_text("yes").unwrap();
+        assert_eq!(deleted.reply, format!("Note {note1} deleted."));
+
+        let created = runtime.handle_text("Create a note to buy milk.").unwrap();
+        let note1 = created
+            .reply
+            .trim_start_matches("Note created (id ")
+            .trim_end_matches(").")
+            .to_string();
+        let created = runtime.handle_text("Create a note to buy bread.").unwrap();
+        let note2 = created
+            .reply
+            .trim_start_matches("Note created (id ")
+            .trim_end_matches(").")
+            .to_string();
+
+        // Pending deletion accepts several numeric ids and asks once for both.
+        let asked = runtime.handle_text("delete a note").unwrap();
+        assert!(
+            asked.reply.contains("Which note should I delete?"),
+            "{asked:?}"
+        );
+        let ask_both = runtime
+            .handle_text(&format!("{note1} and {note2}."))
+            .unwrap();
+        assert!(ask_both.reply.contains("Delete notes"), "{ask_both:?}");
+        assert!(
+            ask_both.reply.contains(&format!("[{note1}]")),
+            "{ask_both:?}"
+        );
+        assert!(
+            ask_both.reply.contains(&format!("[{note2}]")),
+            "{ask_both:?}"
+        );
+        let cancelled = runtime.handle_text("no").unwrap();
+        assert_eq!(cancelled.reply, "Okay, cancelled.");
+
+        let asked = runtime.handle_text("delete a note").unwrap();
+        assert!(
+            asked.reply.contains("Which note should I delete?"),
+            "{asked:?}"
+        );
+        let ask_both = runtime
+            .handle_text(&format!("{note1} and {note2}."))
+            .unwrap();
+        assert!(ask_both.reply.contains("Delete notes"), "{ask_both:?}");
+        let deleted = runtime.handle_text("yes").unwrap();
+        assert_eq!(deleted.reply, format!("Deleted notes: {note1}, {note2}."));
+        assert!(runtime
+            .handle_text("notes")
+            .unwrap()
+            .reply
+            .contains("No notes"));
+
+        // Direct plural command with multiple ids also confirms and deletes both.
+        runtime.handle_text("Create a note to call mom.").unwrap();
+        runtime.handle_text("Create a note to call dad.").unwrap();
+        let noted = runtime.handle_text("notes").unwrap().reply;
+        let ids: Vec<String> = noted
+            .lines()
+            .filter_map(|line| {
+                line.strip_prefix("- [")
+                    .and_then(|rest| rest.split(']').next())
+                    .map(str::to_string)
+            })
+            .collect();
+        assert_eq!(ids.len(), 2, "{noted}");
+        let direct = runtime.handle_text("delete notes 1 and 2").unwrap();
+        assert!(direct.reply.contains("Delete notes"), "{direct:?}");
+        let confirmed = runtime.handle_text("yes").unwrap();
+        assert!(
+            confirmed.reply.starts_with("Deleted notes:"),
+            "{confirmed:?}"
+        );
+        assert!(runtime
+            .handle_text("notes")
+            .unwrap()
+            .reply
+            .contains("No notes"));
+
+        // Missing ids are rejected before any confirmation.
+        runtime.handle_text("Create a note to keep me.").unwrap();
+        let asked = runtime.handle_text("delete a note").unwrap();
+        assert!(
+            asked.reply.contains("Which note should I delete?"),
+            "{asked:?}"
+        );
+        let retry = runtime.handle_text("1 and 9999").unwrap();
+        assert!(
+            retry.reply.contains("I couldn't find note(s) 9999"),
+            "{retry:?}"
+        );
+        assert!(runtime
+            .handle_text("notes")
+            .unwrap()
+            .reply
+            .contains("keep me"));
+    }
+
+    #[test]
+    fn otherwise_alias_and_any_or_guard() {
+        let otherwise_source = r#"
+language_version = 2
+[[commands]]
+name = "probe"
+action = "primary_action"
+patterns = ["probe"]
+arguments = { item = "x" }
+if = 'fact("enabled")'
+otherwise = { action = "fallback_action", arguments = { item = "fallback" }, reply = "fell back" }
+"#;
+        let check = check_rules_source(otherwise_source).unwrap();
+        assert_eq!(check.language_version, 2);
+        assert_eq!(check.guards, 1);
+        let compiled = CompiledRules::from_source(otherwise_source).unwrap();
+        let provider = HostPredicateProvider::default().with_fact("enabled", json!(false));
+        let hit = compiled
+            .find_match_with_provider("probe", &provider)
+            .unwrap();
+        assert_eq!(hit.branch, "else");
+        assert_eq!(hit.action, "fallback_action");
+        assert_eq!(hit.condition, Some(false));
+        let ast = serde_json::to_value(rules_ast(otherwise_source).unwrap()).unwrap();
+        assert_eq!(ast["commands"][0]["else"]["action"], "fallback_action");
+
+        // "or if" as boolean OR of conditions works via any(...).
+        let any_source = r#"
+language_version = 2
+[[commands]]
+name = "either"
+action = "primary_action"
+patterns = ["route {folder}"]
+arguments = { folder = "{folder}" }
+if = 'any(equals($folder, "inbox"), equals($folder, "drafts"))'
+otherwise = { reply = "not a routed folder" }
+"#;
+        let compiled = CompiledRules::from_source(any_source).unwrap();
+        for folder in ["inbox", "drafts"] {
+            let hit = compiled.find_match(&format!("route {folder}")).unwrap();
+            assert_eq!(hit.branch, "then");
+            assert_eq!(hit.condition, Some(true));
+        }
+        let hit = compiled.find_match("route trash").unwrap();
+        assert_eq!(hit.branch, "empty");
+        assert_eq!(hit.reply.as_deref(), Some("not a routed folder"));
     }
 
     #[test]

@@ -74,7 +74,8 @@ pub struct CommandRule {
     #[serde(default, rename = "if", alias = "when", alias = "condition")]
     pub condition: Option<String>,
     /// Optional branch when `if` is false; omitted means implicit empty/no-op.
-    #[serde(default, rename = "else")]
+    /// TOML accepts either `else` or `otherwise`.
+    #[serde(default, rename = "else", alias = "otherwise")]
     pub else_branch: Option<ElseBranchRule>,
 }
 

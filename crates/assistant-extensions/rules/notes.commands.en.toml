@@ -155,6 +155,7 @@ name = "note_delete_this"
 action = "notes_delete"
 patterns = [
   "@delete_verb this note",
+  "@delete_verb that note",
   "@delete_verb [the] current note",
   "@delete_verb [the] recent note",
   "@delete_verb it",
@@ -185,6 +186,8 @@ name = "note_delete"
 action = "notes_delete"
 patterns = [
   "@delete_verb @opt_article note",
+  "@delete_verb notes {id:rest}",
+  "@delete_verb [the] notes {id:rest}",
   "@delete_verb @opt_article note {id:rest}",
   "@delete_verb note [number] {id}",
 ]

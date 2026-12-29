@@ -60,7 +60,7 @@ patterns = ["greet {name:rest}"]
 arguments = { name = "{name}" }
 reply = "{result.message}"
 if = 'all($polite, not(equals($name, "nobody")))'
-else = { reply = "I won't greet that name." }
+else = { reply = "I won't greet that name." }   # `otherwise` is an accepted alias
 ```
 
 Pattern syntax (shared Rust parser on the host):
