@@ -1,0 +1,115 @@
+locale = "en"
+
+[[commands]]
+name = "time"
+action = "system_time"
+patterns = [
+  "what time is it",
+  "what time is it now",
+  "what's the time",
+  "what is the time",
+  "current time",
+  "time now",
+  "tell me the time",
+  "time",
+]
+reply = "It is {result.time}."
+
+[[commands]]
+name = "date"
+action = "system_date"
+patterns = [
+  "what date is it",
+  "what's the date",
+  "what is the date",
+  "what's today's date",
+  "today's date",
+  "today date",
+  "current date",
+  "what day is it",
+  "what day is today",
+]
+reply = "Today is {result.date}."
+
+[[commands]]
+name = "timer_create"
+action = "timers_create"
+patterns = [
+  "(set|start) [a] timer for {duration:duration} [to {title:rest}]",
+  "remind me in {duration:duration} [to {title:rest}]",
+  "timer for {duration:duration} [to {title:rest}]",
+]
+arguments = { duration_seconds = "{duration.seconds}", title = "{title|Timer}" }
+reply = "Timer set: {result.timer.title} ({result.timer.duration_seconds} s, id {result.timer.id})"
+
+[[commands]]
+name = "timer_compact"
+action = "timers_create"
+patterns = ["timer {seconds:number} {title:rest}"]
+arguments = { duration_seconds = "{seconds}", title = "{title}" }
+reply = "Timer set: {result.timer.title} ({result.timer.duration_seconds} s, id {result.timer.id})"
+
+[[commands]]
+name = "timer_list"
+action = "timers_list"
+patterns = ["timers", "list timers", "show timers", "my timers"]
+
+[[commands]]
+name = "timer_cancel"
+action = "timers_cancel"
+patterns = ["timer cancel {id:rest}", "cancel timer {id:rest}"]
+arguments = { id = "{id}" }
+
+[[commands]]
+name = "timer_get"
+action = "timers_get"
+patterns = ["timer get {id:rest}", "show timer {id:rest}", "timer status {id:rest}"]
+arguments = { id = "{id}" }
+
+[[commands]]
+name = "note_create"
+action = "notes_create"
+patterns = [
+  "(write|create|make|save|add|take) [a|the] note [to|about|that] {body:rest}",
+  "note new {body:rest}",
+  "new note {body:rest}",
+  "remember {body:rest}",
+  "note {body:rest}",
+]
+arguments = { body = "{body}" }
+reply = "Note created (id {result.note.id})."
+
+[[commands]]
+name = "note_list"
+action = "notes_list"
+patterns = ["notes", "list notes", "show notes", "my notes"]
+
+[[commands]]
+name = "note_search"
+action = "notes_search"
+patterns = ["notes search {query:rest}", "search notes {query:rest}"]
+arguments = { query = "{query}" }
+
+[[commands]]
+name = "note_get"
+action = "notes_get"
+patterns = ["note get {id:rest}", "show note {id:rest}"]
+arguments = { id = "{id}" }
+
+[[commands]]
+name = "note_read_latest"
+action = "notes_read_latest"
+patterns = [
+  "(read|show|speak|open|play) [me] [the] (last|latest|newest) note",
+  "(read|show|speak|open|play) [me] [the] note",
+  "what is the last note",
+  "what's the last note",
+]
+reply = "{result.note.body}"
+
+[[commands]]
+name = "note_delete_unsupported"
+action = "system_reply"
+patterns = ["(delete|remove|erase|clear) [a|the] [last|latest] note [{rest:rest}]"]
+arguments = { text = "Deleting notes is not supported yet. I can create, list, search or read the latest note." }
+reply = "{result.text}"

@@ -3,7 +3,7 @@ resolver = "2"
 exclude = ["gui", "vendor"]
 members = [
     "crates/assistant-contract",
-    "crates/assistant-intents",
+    "crates/assistant-extensions",
     "crates/assistant-core",
     "crates/assistant-capabilities",
     "crates/assistant-models",
@@ -17,6 +17,7 @@ members = [
     "crates/mcp-lint",
     "crates/assistant-cli",
     "examples/wasm-example-plugin",
+    "examples/wasm-extension-example",
     "examples/native-example-plugin",
 ]
 

@@ -21,7 +21,7 @@ Page {
                 x: Theme.horizontalPageMargin
                 width: parent.width - 2 * Theme.horizontalPageMargin
                 wrapMode: Text.Wrap
-                text: qsTr("Loaded MCP plugins. Built-in and installed packages appear here automatically; every tool and its <resource>_help is added to the assistant tool catalog and LLM prompt without app changes.")
+                text: qsTr("Loaded command-rule extensions. Each extension provides declarative English parsing rules and optionally a sandboxed WASM action binary. The shared Rust parser matches all loaded rules; no LLM prompt is used.")
                 color: Theme.secondaryColor
                 font.pixelSize: Theme.fontSizeExtraSmall
             }
@@ -63,7 +63,17 @@ Page {
                         x: Theme.horizontalPageMargin
                         width: parent.width - 2 * Theme.horizontalPageMargin
                         wrapMode: Text.Wrap
-                        text: qsTr("Runtime: %1 · Permissions: %2").arg(modelData.runtime).arg(modelData.permissions.length > 0 ? modelData.permissions.join(", ") : "none")
+                        visible: modelData.error !== undefined && modelData.error !== ""
+                        text: qsTr("Error: %1").arg(modelData.error || "")
+                        color: "#ff6666"
+                        font.pixelSize: Theme.fontSizeExtraSmall
+                    }
+
+                    Label {
+                        x: Theme.horizontalPageMargin
+                        width: parent.width - 2 * Theme.horizontalPageMargin
+                        wrapMode: Text.Wrap
+                        text: qsTr("Runtime: %1 · Actions: %2").arg(modelData.runtime).arg(modelData.actions.length > 0 ? modelData.actions.join(", ") : "built-in")
                         color: Theme.secondaryColor
                         font.pixelSize: Theme.fontSizeExtraSmall
                     }
@@ -71,13 +81,13 @@ Page {
                     Label {
                         x: Theme.horizontalPageMargin
                         width: parent.width - 2 * Theme.horizontalPageMargin
-                        text: qsTr("Tools")
+                        text: qsTr("Commands")
                         color: Theme.highlightColor
                         font.pixelSize: Theme.fontSizeExtraSmall
                     }
 
                     Repeater {
-                        model: modelData.tools
+                        model: modelData.commands
                         delegate: Column {
                             x: Theme.horizontalPageMargin
                             width: page.width - 2 * Theme.horizontalPageMargin
@@ -86,14 +96,15 @@ Page {
                             Label {
                                 width: parent.width
                                 wrapMode: Text.Wrap
-                                text: "• " + modelData.name
+                                text: "• " + modelData.name + " → " + modelData.action
                                 color: Theme.primaryColor
                                 font.pixelSize: Theme.fontSizeExtraSmall
                             }
                             Label {
                                 width: parent.width
                                 wrapMode: Text.Wrap
-                                text: modelData.description
+                                visible: modelData.patterns.length > 0
+                                text: modelData.patterns.join("  |  ")
                                 color: Theme.secondaryColor
                                 font.pixelSize: Theme.fontSizeExtraSmall
                             }

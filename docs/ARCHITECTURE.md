@@ -1,6 +1,6 @@
 # Architecture
 
-Status: implemented prototype; Rust core + WASM/native plugins + Sailfish CLI and Silica GUI app (see `docs/ROADMAP.md`).
+Status: implemented prototype. The Sailfish GUI PoC (D-046, release 64+) runs a shared Rust command-rule engine with extension-provided declarative rules and optional WASM actions; the legacy LLM/MCP core, plugins, mcp-lint and CLI experiments remain in the workspace but are not linked into the GUI app. See `docs/ROADMAP.md` and `docs/EXTENSIONS.md`.
 
 ## Overview
 
@@ -71,7 +71,7 @@ Requirements:
 ### 3. Frontends
 
 - **CLI:** `assistant-cli` / `sailfish-assistant` text frontend for PC and headless phone use.
-- **Sailfish app:** `harbour-sailfish-assistant` QML/Silica GUI (`gui/`, `qml/`) with chat, Extensions, Models & voice, About and cover pages, launcher icon + desktop entry (launched via Sailfish generic booster `X-Nemo-Application-Type=generic`). The English-only PoC runs an explicit deterministic command fast path first (`assistant-intents`/`IntentModel`, D-044/D-045 — supported timers/notes/time/date commands call real MCP tools through Core in milliseconds, with no model needed), then the on-device candle GGUF model in a background worker for free-form requests (if no model is loaded, free-form gets an explicit no-model reply; see D-044). The Extensions page lists every loaded plugin/tool from the live `PluginRegistry` (built-in timers/notes + installed packages loaded from `packages.json`); tool metadata/`<resource>_help` feeds the optional LLM catalog automatically. Models & voice exposes curated downloadable assistant/STT/TTS models; recognition defaults to English for the PoC. The model prompt/tool interface follows D-043 and is documented in `docs/LLM_PROMPT.md`. Voice uses `parec` → `whisper-cli` → text and `piper` → WAV → QtMultimedia playback (`assistant-voice`).
+- **Sailfish app:** `harbour-sailfish-assistant` QML/Silica GUI (`gui/`, `qml/`) with chat, Extensions, Models & voice (STT/TTS models only), About and cover pages, launcher icon + desktop entry (launched via Sailfish generic booster `X-Nemo-Application-Type=generic`). The English-only PoC loads the shared `assistant-extensions` Rust rule engine at startup: built-in `core-en` rules plus external `extensions/<id>/commands.en.toml` rule packs and optional sandboxed WASM action binaries (`extension.wasm`). The engine matches text in one pass (specificity/order), binds slots, validates/invokes built-in actions (timers/notes/time/date) or extension WASM actions, and renders deterministic replies. No LLM/MCP prompt or tool loop is in the app binary (D-046). Pull-down Extensions lists loaded rule packs/actions/patterns; voice uses `parec` → `whisper-cli` → text and `piper` → WAV → QtMultimedia playback (`assistant-voice`).
 - **later:** push-to-talk, local STT/TTS.
 - Voice is only an input/output channel; permissions and policy remain in the host.
 

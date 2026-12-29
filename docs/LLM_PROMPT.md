@@ -1,4 +1,6 @@
-# What the on-device LLM receives
+# What the on-device LLM received (legacy)
+
+> **Legacy note (release 64+):** The GUI PoC no longer links or calls an LLM; it uses the shared Rust rule engine in `docs/EXTENSIONS.md`. This document is retained for the optional/legacy LLM crates in the workspace.
 
 The LLM is not prompted when the model is loaded. A prompt is built for each **free-form** turn in `CandleModel::next_action` (`crates/assistant-llm/src/candle.rs` + `prompt.rs`). Recognized timer/note/time/date commands are handled by the explicit deterministic command fast path (D-044) and never reach the LLM.
 

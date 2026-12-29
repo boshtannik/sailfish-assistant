@@ -30,7 +30,7 @@ Page {
                 x: Theme.horizontalPageMargin
                 width: parent.width - 2 * Theme.horizontalPageMargin
                 wrapMode: Text.Wrap
-                text: qsTr("Fully local assistant for Sailfish OS. Timers use the Sailfish Clock/timed service, notes use the Jolla Notes database, and plugins run through the assistant MCP runtime. Assistant and voice models are downloaded on demand from Models & voice.")
+                text: qsTr("Fully local English-only PoC for Sailfish OS. Timers use the Sailfish Clock/timed service and notes use the Jolla Notes database. One shared Rust rule parser matches declarative command rules; extensions can add rules and optional WASM actions. No LLM is used.")
                 color: Theme.primaryColor
             }
 
@@ -38,7 +38,7 @@ Page {
                 x: Theme.horizontalPageMargin
                 width: parent.width - 2 * Theme.horizontalPageMargin
                 wrapMode: Text.Wrap
-                text: qsTr("English fast path examples: \"set a timer for 5 minutes\", \"timers\", \"cancel timer <id>\", \"write note <text>\", \"search notes <text>\", \"notes\", \"read last note\", \"what time is it?\".")
+                text: qsTr("Examples: \"set a timer for 5 minutes\", \"timers\", \"cancel timer <id>\", \"write a note to buy milk\", \"search notes milk\", \"notes\", \"read last note\", \"what time is it?\". See Extensions for loaded command rules.")
                 color: Theme.secondaryColor
                 font.pixelSize: Theme.fontSizeExtraSmall
             }

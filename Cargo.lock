@@ -142,12 +142,16 @@ dependencies = [
 ]
 
 [[package]]
-name = "assistant-intents"
+name = "assistant-extensions"
 version = "0.1.0"
 dependencies = [
- "assistant-core",
- "assistant-plugins",
+ "assistant-capabilities",
+ "assistant-contract",
+ "serde",
  "serde_json",
+ "tempfile",
+ "toml",
+ "wasmi",
 ]
 
 [[package]]
@@ -2459,6 +2463,13 @@ checksum = "574848c680febb315739f766586b322da8ef271572c495ff5504c780d5de40ad"
 dependencies = [
  "leb128fmt",
  "wasmparser 0.264.0",
+]
+
+[[package]]
+name = "wasm-extension-example"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]

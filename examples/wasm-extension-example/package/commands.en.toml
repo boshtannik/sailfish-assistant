@@ -1,0 +1,11 @@
+locale = "en"
+
+[[commands]]
+name = "hello"
+action = "hello_greet"
+patterns = [
+  "(say hello|hello) [to {name:rest}]",
+  "greet {name:rest}",
+]
+arguments = { name = "{name|world}" }
+reply = "{result.message}"

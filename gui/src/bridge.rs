@@ -7,29 +7,17 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use anyhow::{anyhow, bail, Context, Result};
-use assistant_capabilities::{
-    jolla_notes_db_path, HostCapabilities, NotesStore, TimedBackend, TimerStore,
-};
-use assistant_contract::{
-    host_architecture, inspect_package, InstallRegistry, InstalledPackage, Runtime,
-};
-use assistant_core::{AutoConfirm, Core, Model, PluginRegistry, TranscriptItem};
-use assistant_llm::{CandleConfig, CandleModel};
+use anyhow::{anyhow, Result};
+use assistant_capabilities::{jolla_notes_db_path, NotesStore, TimedBackend, TimerStore};
+use assistant_extensions::{ChatItem, ExtensionRuntime, TurnResult};
 use assistant_models::{self as models, Kind, ModelSpec};
-use assistant_native::{NativePlugin, NativePluginConfig};
-use assistant_plugins::{NotesPlugin, TimersPlugin};
 use assistant_voice::{PiperTts, Recorder, WhisperStt};
-use assistant_wasm::{WasmPlugin, WasmPluginConfig};
 use qmetaobject::*;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::dev_model::{DevModel, IntentModel};
-
 const APP_DATA_DIR: &str = ".local/share/sailfish-assistant";
 const CONFIG_FILE: &str = "gui-config.json";
-const PACKAGES_FILE: &str = "packages.json";
 const MODELS_DIR: &str = "models";
 const TIMED_APP_ID: &str = "sailfish_assistant";
 const LIBEXEC_DEFAULT: &str = "/usr/libexec/harbour-sailfish-assistant";
@@ -78,7 +66,7 @@ struct DownloadEntry {
 
 #[derive(Default)]
 struct RuntimeState {
-    pending_chat: Option<Result<String, String>>,
+    pending_chat: Option<Result<(String, TurnResult), String>>,
     pending_stt: Option<Result<String, String>>,
     pending_tts: Option<Result<String, String>>,
     downloads: HashMap<String, DownloadEntry>,
@@ -126,8 +114,8 @@ pub struct AppBridge {
     stt_lang: qt_property!(QString; NOTIFY stt_lang_changed),
     stt_lang_changed: qt_signal!(),
 
-    core: Option<Arc<Mutex<Core>>>,
-    model: Option<Arc<Mutex<Box<dyn Model + Send>>>>,
+    extensions: Option<Arc<Mutex<ExtensionRuntime>>>,
+    transcript: Vec<ChatItem>,
     config: Config,
     home_dir: PathBuf,
     state_dir: PathBuf,
@@ -161,6 +149,7 @@ pub struct AppBridge {
             let _ = fs::create_dir_all(&self.state_dir);
             let _ = fs::create_dir_all(&self.models_root);
             let _ = fs::create_dir_all(&self.cache_dir.join("tts"));
+            self.transcript = load_transcript(&self.state_dir.join("transcript.json"));
             self.app_version = QString::from(env!("CARGO_PKG_VERSION"));
             self.app_version_changed();
 
@@ -174,8 +163,7 @@ pub struct AppBridge {
                 self.save_config_now();
             }
             log::info!(
-                "bridge.init: selected models assistant={} stt={} tts={}",
-                self.config.assistant_model,
+                "bridge.init: selected voice models stt={} tts={}",
                 self.config.stt_model,
                 self.config.tts_model
             );
@@ -189,15 +177,14 @@ pub struct AppBridge {
             self.stt_lang_changed();
 
             log::info!("bridge.init: state dir {}", self.state_dir.display());
-            match self.build_core() {
-                Ok(core) => self.core = Some(Arc::new(Mutex::new(core))),
+            match self.build_extensions() {
+                Ok(extensions) => self.extensions = Some(Arc::new(Mutex::new(extensions))),
                 Err(error) => {
-                    log::warn!("bridge: core init failed: {error:#}");
+                    log::warn!("bridge: extension init failed: {error:#}");
                     self.set_error(&format!("Backend error: {error:#}"));
-                    self.core = Some(Arc::new(Mutex::new(Core::new(PluginRegistry::new()))));
                 }
             }
-            self.rebuild_model();
+            self.set_model_status("English command rules ready — no LLM");
             self.refresh_messages();
             self.refresh_models();
             self.refresh_extensions();
@@ -216,16 +203,11 @@ pub struct AppBridge {
             if self.busy {
                 return;
             }
-            let result: Result<(), String> = match &self.core {
-                Some(core) => core
-                    .lock()
-                    .map_err(|_| "backend lock poisoned".to_string())
-                    .and_then(|mut core| core.clear_history().map_err(|error| error.to_string())),
-                None => Ok(()),
-            };
-            match result {
-                Ok(()) => self.set_error(""),
-                Err(error) => self.set_error(&error),
+            self.transcript.clear();
+            if let Err(error) = self.persist_transcript() {
+                self.set_error(&error);
+            } else {
+                self.set_error("");
             }
             self.refresh_messages();
         }
@@ -455,19 +437,14 @@ pub struct AppBridge {
                 self.set_error("Download this model first.");
                 return;
             }
-            let mut reload = false;
             match spec.kind {
                 Kind::Assistant => {
                     self.config.assistant_model = id;
-                    reload = true;
                 }
                 Kind::Stt => self.config.stt_model = id,
                 Kind::Tts => self.config.tts_model = id,
             }
             self.save_config_now();
-            if reload {
-                self.rebuild_model();
-            }
             self.set_error("");
             self.refresh_models();
         }
@@ -504,9 +481,6 @@ pub struct AppBridge {
                 }
                 self.fill_missing_selection(spec.kind);
                 self.save_config_now();
-                if spec.kind == Kind::Assistant {
-                    self.rebuild_model();
-                }
             }
             self.refresh_models();
         }
@@ -532,10 +506,27 @@ pub struct AppBridge {
                     self.busy_changed();
                 }
                 match result {
-                    Ok(reply) => {
-                        self.set_error("");
-                        if self.auto_speak && !reply.trim().is_empty() {
-                            self.start_tts(&reply, false);
+                    Ok((user_text, turn)) => {
+                        self.transcript.push(ChatItem::User(user_text));
+                        if let Some(trace) = turn.trace {
+                            self.transcript.push(ChatItem::ToolCall {
+                                name: trace.name.clone(),
+                                arguments: trace.arguments,
+                            });
+                            self.transcript.push(ChatItem::ToolResult {
+                                name: trace.name,
+                                result: trace.result,
+                            });
+                        }
+                        self.transcript
+                            .push(ChatItem::Assistant(turn.reply.clone()));
+                        if let Err(error) = self.persist_transcript() {
+                            self.set_error(&error);
+                        } else {
+                            self.set_error("");
+                        }
+                        if self.auto_speak && !turn.reply.trim().is_empty() {
+                            self.start_tts(&turn.reply, false);
                         }
                     }
                     Err(error) => self.set_error(&error),
@@ -577,7 +568,6 @@ pub struct AppBridge {
             }
 
             if !completed.is_empty() {
-                let mut reload_model = false;
                 for id in completed {
                     let Some(spec) = models::by_id(&id) else {
                         continue;
@@ -587,18 +577,12 @@ pub struct AppBridge {
                         continue;
                     }
                     match spec.kind {
-                        Kind::Assistant => {
-                            self.config.assistant_model = id;
-                            reload_model = true;
-                        }
+                        Kind::Assistant => {}
                         Kind::Stt => self.config.stt_model = id,
                         Kind::Tts => self.config.tts_model = id,
                     }
                 }
                 self.save_config_now();
-                if reload_model {
-                    self.rebuild_model();
-                }
             }
 
             self.refresh_models();
@@ -669,7 +653,7 @@ impl AppBridge {
         true
     }
 
-    fn build_core(&self) -> Result<Core> {
+    fn build_extensions(&self) -> Result<ExtensionRuntime> {
         let notes_db = jolla_notes_db_path(&self.home_dir);
         log::info!("bridge: opening timers backend");
         let timers_store = Arc::new(Mutex::new(TimerStore::with_backend(Box::new(
@@ -678,68 +662,16 @@ impl AppBridge {
         log::info!("bridge: opening Jolla Notes {}", notes_db.display());
         let notes_store = Arc::new(Mutex::new(
             NotesStore::open(&notes_db)
-                .with_context(|| format!("opening {}", notes_db.display()))?,
+                .map_err(|error| anyhow!("opening {}: {error}", notes_db.display()))?,
         ));
-        let capabilities = Arc::new(Mutex::new(HostCapabilities::from_parts(
-            timers_store.clone(),
-            notes_store.clone(),
-        )));
-        let mut registry = PluginRegistry::new();
-        registry
-            .register_with_all_permissions(Box::new(TimersPlugin::from_store(timers_store)))
-            .map_err(|error| anyhow!("registering timers plugin: {error}"))?;
-        registry
-            .register_with_all_permissions(Box::new(NotesPlugin::from_store(notes_store)))
-            .map_err(|error| anyhow!("registering notes plugin: {error}"))?;
-
-        let packages_path = self.state_dir.join(PACKAGES_FILE);
-        if let Ok(installed_registry) = InstallRegistry::load(&packages_path) {
-            for installed in installed_registry.packages {
-                if let Err(error) =
-                    load_installed_package(&mut registry, &installed, capabilities.clone())
-                {
-                    log::warn!(
-                        "bridge: skipping installed package `{}`: {error:#}",
-                        installed.id
-                    );
-                }
-            }
-        }
-
-        let core = Core::new(registry)
-            .with_persistence(&self.state_dir)
-            .map_err(|error| anyhow!("loading persisted state: {error}"))?;
-        Ok(core)
-    }
-
-    fn rebuild_model(&mut self) {
-        let mut inner: Box<dyn Model + Send> = Box::new(DevModel);
-        let mut status =
-            "Offline commands ready — download an assistant model for free-form requests"
-                .to_string();
-        if let Some(spec) = models::by_id(&self.config.assistant_model) {
-            if let Some(location) =
-                models::locate(spec, &self.models_root, &self.shared_models_roots)
-            {
-                let mut config = CandleConfig::new(location.main_file());
-                config.n_ctx = 4096;
-                config.max_tokens = 64;
-                match CandleModel::new(config) {
-                    Ok(model) => {
-                        inner = Box::new(model);
-                        status = format!("On-device: {}", spec.name);
-                    }
-                    Err(error) => {
-                        log::warn!("bridge: model load failed: {error}");
-                        status = format!("Model unavailable: {error} — offline commands ready");
-                        self.set_error(&format!("Could not load {}: {error}", spec.name));
-                    }
-                }
-            }
-        }
-        log::info!("bridge: model ready: {status}");
-        self.model = Some(Arc::new(Mutex::new(IntentModel::wrap(inner))));
-        self.set_model_status(&status);
+        let extensions_dir = self.state_dir.join("extensions");
+        let _ = fs::create_dir_all(&extensions_dir);
+        let runtime = ExtensionRuntime::load(timers_store, notes_store, &extensions_dir);
+        log::info!(
+            "bridge: command extensions ready ({} loaded)",
+            runtime.summaries().len()
+        );
+        Ok(runtime)
     }
 
     fn send_message_text(&mut self, text: String) {
@@ -747,11 +679,7 @@ impl AppBridge {
         if text.is_empty() || self.busy {
             return;
         }
-        let Some(core) = self.core.clone() else {
-            self.set_error("assistant backend is not initialized");
-            return;
-        };
-        let Some(model) = self.model.clone() else {
+        let Some(extensions) = self.extensions.clone() else {
             self.set_error("assistant backend is not initialized");
             return;
         };
@@ -761,18 +689,15 @@ impl AppBridge {
         let runtime = self.runtime.clone();
         std::thread::spawn(move || {
             let started = Instant::now();
-            log::info!("bridge: model turn started");
-            let result = match (core.lock(), model.lock()) {
-                (Ok(mut core), Ok(mut model)) => {
-                    let mut confirmation = AutoConfirm::new(false);
-                    let model_ref: &mut dyn Model = model.as_mut();
-                    core.handle_user_message(model_ref, &text, &mut confirmation)
-                        .map_err(|error| error.to_string())
-                }
-                _ => Err("assistant backend lock failed".to_string()),
+            let result = match extensions.lock() {
+                Ok(mut extensions) => extensions
+                    .handle_text(&text)
+                    .map(|turn| (text.clone(), turn))
+                    .map_err(|error| error.to_string()),
+                Err(_) => Err("extension runtime lock failed".to_string()),
             };
             log::info!(
-                "bridge: model turn finished in {} ms",
+                "bridge: command turn finished in {} ms",
                 started.elapsed().as_millis()
             );
             if let Ok(mut runtime) = runtime.lock() {
@@ -859,23 +784,24 @@ impl AppBridge {
         });
     }
 
+    fn persist_transcript(&self) -> Result<(), String> {
+        let path = self.state_dir.join("transcript.json");
+        let bytes = serde_json::to_vec_pretty(&self.transcript)
+            .map_err(|error| format!("serialize transcript: {error}"))?;
+        let tmp = path.with_extension("json.tmp");
+        fs::write(&tmp, bytes).map_err(|error| format!("write transcript: {error}"))?;
+        fs::rename(&tmp, &path).map_err(|error| format!("replace transcript: {error}"))
+    }
+
     fn refresh_messages(&mut self) {
         let mut messages = Vec::new();
-        if let Some(core) = &self.core {
-            if let Ok(core) = core.try_lock() {
-                for item in core.transcript() {
-                    match item {
-                        TranscriptItem::User(text) => {
-                            messages.push(json!({"role": "user", "text": text}));
-                        }
-                        TranscriptItem::Assistant(text) => {
-                            messages.push(json!({"role": "assistant", "text": text}));
-                        }
-                        TranscriptItem::ToolCall { .. } | TranscriptItem::ToolResult { .. } => {}
-                    }
+        for item in &self.transcript {
+            match item {
+                ChatItem::User(text) => messages.push(json!({"role": "user", "text": text})),
+                ChatItem::Assistant(text) => {
+                    messages.push(json!({"role": "assistant", "text": text}))
                 }
-            } else {
-                return; // keep the previous list while a background turn runs
+                ChatItem::ToolCall { .. } | ChatItem::ToolResult { .. } => {}
             }
         }
         let value = QString::from(serde_json::to_string(&messages).unwrap_or_else(|_| "[]".into()));
@@ -887,35 +813,21 @@ impl AppBridge {
 
     fn refresh_extensions(&mut self) {
         let mut list = Vec::new();
-        if let Some(core) = &self.core {
-            if let Ok(core) = core.lock() {
-                for metadata in core.registry().package_metadata_list() {
-                    let manifest = &metadata.manifest;
-                    let tools: Vec<serde_json::Value> = metadata
-                        .tools
-                        .iter()
-                        .map(|tool| {
-                            json!({
-                                "name": tool.name,
-                                "description": tool.description,
-                            })
-                        })
-                        .collect();
+        if let Some(extensions) = &self.extensions {
+            if let Ok(extensions) = extensions.lock() {
+                for summary in extensions.summaries() {
                     log::info!(
-                        "bridge: extension loaded: {} ({}, {} tools)",
-                        manifest.id,
-                        manifest.runtime.as_str(),
-                        tools.len()
+                        "bridge: extension loaded: {} ({}, {} commands{})",
+                        summary.id,
+                        summary.runtime,
+                        summary.commands.len(),
+                        summary
+                            .error
+                            .as_ref()
+                            .map(|error| format!(", error: {error}"))
+                            .unwrap_or_default()
                     );
-                    list.push(json!({
-                        "id": manifest.id,
-                        "name": manifest.name,
-                        "version": manifest.version,
-                        "description": manifest.description,
-                        "runtime": manifest.runtime.as_str(),
-                        "permissions": manifest.permissions,
-                        "tools": tools,
-                    }));
+                    list.push(summary);
                 }
             }
         }
@@ -944,6 +856,9 @@ impl AppBridge {
         };
         let mut list = Vec::new();
         for spec in models::CATALOG {
+            if spec.kind == Kind::Assistant {
+                continue;
+            }
             let location = models::locate(spec, &self.models_root, &self.shared_models_roots);
             let downloaded = location.is_some();
             let owned = location.as_ref().map(|loc| loc.owned).unwrap_or(false);
@@ -1030,62 +945,15 @@ fn save_config(path: &Path, config: &Config) -> Result<()> {
     Ok(())
 }
 
-fn load_installed_package(
-    registry: &mut PluginRegistry,
-    installed: &InstalledPackage,
-    capabilities: Arc<Mutex<HostCapabilities>>,
-) -> Result<()> {
-    let inspection = inspect_package(&installed.path, host_architecture(), None)?;
-    let manifest = &inspection.metadata.manifest;
-    if manifest.id != installed.id {
-        bail!(
-            "recorded package id `{}` does not match `{}`",
-            installed.id,
-            manifest.id
-        );
-    }
-    if inspection.package_hash != installed.package_hash {
-        bail!("package hash changed; reinstall with --install-package");
-    }
-    if !inspection.lint_ok {
-        bail!("stored package failed mcp-lint validation");
-    }
-    if !inspection.architecture_supported {
-        bail!(
-            "package no longer supports host architecture `{}`",
-            inspection.host_arch
-        );
-    }
-    let granted: Vec<String> = installed
-        .granted_permissions
-        .iter()
-        .filter(|permission| manifest.permissions.contains(*permission))
-        .cloned()
-        .collect();
-    let plugin = plugin_for_package(&inspection.metadata, &installed.path, capabilities)?;
-    registry
-        .register(plugin, granted)
-        .map_err(|error| anyhow!("registering stored plugin `{}`: {error}", installed.id))?;
-    Ok(())
-}
-
-fn plugin_for_package(
-    metadata: &assistant_contract::PackageMetadata,
-    package_dir: &Path,
-    capabilities: Arc<Mutex<HostCapabilities>>,
-) -> Result<Box<dyn assistant_contract::Plugin>> {
-    match metadata.manifest.runtime {
-        Runtime::Wasm => Ok(Box::new(WasmPlugin::from_package_dir_with_capabilities(
-            metadata,
-            package_dir,
-            capabilities,
-            WasmPluginConfig::default(),
-        )?)),
-        Runtime::Native => Ok(Box::new(NativePlugin::from_package_dir(
-            metadata,
-            package_dir,
-            host_architecture(),
-            NativePluginConfig::default(),
-        )?)),
+fn load_transcript(path: &Path) -> Vec<ChatItem> {
+    let Ok(text) = fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    match serde_json::from_str(&text) {
+        Ok(items) => items,
+        Err(error) => {
+            log::warn!("bridge: could not load transcript: {error}");
+            Vec::new()
+        }
     }
 }

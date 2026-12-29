@@ -50,7 +50,7 @@ Page {
                 x: Theme.horizontalPageMargin
                 width: parent.width - 2 * Theme.horizontalPageMargin
                 wrapMode: Text.Wrap
-                text: qsTr("English-only PoC. Download models once and they run privately on your phone. Supported English timer/note/time commands work even before downloading an assistant model.")
+                text: qsTr("English-only PoC. Commands are parsed by built-in Rust rules (Extensions), not an LLM. Download speech models/voices here; they run privately on your phone.")
                 color: Theme.secondaryColor
                 font.pixelSize: Theme.fontSizeExtraSmall
             }
@@ -89,13 +89,6 @@ Page {
                             app.setAutoSpeak(checked)
                     }
                 }
-            }
-
-            SectionHeader { text: qsTr("Assistant") }
-
-            Repeater {
-                model: page.modelsFor("assistant")
-                delegate: ModelRow { width: page.width; item: modelData }
             }
 
             SectionHeader { text: qsTr("Speech recognition") }
