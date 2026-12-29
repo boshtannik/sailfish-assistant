@@ -123,3 +123,14 @@ Reviewed the docs as a new project member and adjusted:
 - Added prompt-injection regression test: malicious tool output followed by `demo_delete` proposal is still blocked by confirmation denial.
 - Added shared-state test (built-in timer created then listed/cancelled via host capability dispatch).
 - Updated docs/README/TODO/roadmap. Workspace tests now 49 passing (verified below).
+
+## 2026-12-29 — Persistent package registry/grants + native fallback loader
+
+- Added `InstallRegistry`/`InstalledPackage` in `assistant-contract::package`: JSON `packages.json` load/save (atomic), upsert/remove/get.
+- Extended `assistant-cli`:
+  - `--install-package` now supports both WASM and native packages; persists `InstalledPackage` records (canonical path, package hash, contract, runtime, granted permissions) when `--state-dir` is set
+  - startup loads persisted packages, re-inspects, requires unchanged package hash, filters grants to manifest permissions, and registers them without prompting
+  - new flags `--list-packages`, `--uninstall-package <ID>`; hash mismatch/invalid package skipped with warning
+- Added `crates/assistant-native`: per-call process loader for per-arch binaries with JSON stdin / `ToolResult` stdout protocol, 10 s timeout, 4 MiB response cap, exit-status/stderr reporting, unknown-tool short-circuit; documented in `docs/NATIVE_PLUGIN_ABI.md`.
+- Added `examples/native-example-plugin` (`x86_64` package) and native package check in `mcp-lint` tests / CLI install tests.
+- Full workspace: **57 tests passing**, clippy clean, fmt clean. Updated docs/README/decisions (D-029/D-030)/TODO/roadmap.

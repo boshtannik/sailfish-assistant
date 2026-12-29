@@ -1,0 +1,12 @@
+contract = "0.1"
+id = "native_example"
+name = "Native Example Plugin"
+version = "0.1.0"
+description = "Example native fallback plugin executable demonstrating the per-architecture binary protocol."
+license = "MIT"
+runtime = "native"
+architectures = ["x86_64"]
+permissions = ["notes.read"]
+
+[bins]
+x86_64 = "bin/x86_64/native_example_plugin"

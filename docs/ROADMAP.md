@@ -2,7 +2,7 @@
 
 Status: 2026-12-29. Legend: `[x]` done, `[~]` in progress / partial, `[ ]` planned.
 
-**Current position:** Stage 2 in progress — WASM runtime, host capability bridge, SDK exports, compiled Rust→WASM example package, shared package inspection/badge/hash, and CLI package install (permission prompts, WASM registration) work. Next: share capability state between built-in and WASM plugins, derive SDK/native fallback, or move toward Stage 3 (real local model benchmarking / embedded backend). The local LLM is currently reached through a **local OpenAI-compatible HTTP server**, not an embedded inference library.
+**Current position:** Stage 2 nearly complete — WASM + native fallback plugins, host capability bridge, shared state, SDK, compiled example packages, package inspection/badge/hash, persistent install registry/grants and CLI package management work. Remaining non-GUI work: derive/proc-macro SDK, multi-version contract registry/snapshot, real local model benchmarking / embedded backend, Sailfish timed backend + packaging. The local LLM is currently reached through a **local OpenAI-compatible HTTP server**, not an embedded inference library.
 
 ## Stage 0 — Foundation and contracts
 
@@ -38,9 +38,9 @@ Status: 2026-12-29. Legend: `[x]` done, `[~]` in progress / partial, `[ ]` plann
 - [x] `mcp-lint check/docs/badge` supports package directories (`mcp.toml` + `metadata.json` + artifact; mismatch/missing artifact rejected)
 - [x] Host/CLI package install flow: load package dir, validate with same checks, show badge/hash, grant permissions, register plugin
 - [x] Share capability state between built-in plugins and WASM host bridge (`Arc<Mutex<TimerStore/NotesStore>>`)
-- [ ] Persistent install registry / saved grants on disk
+- [x] Persistent install registry / saved grants on disk (`packages.json`, `--list-packages`, `--uninstall-package`)
+- [x] Native fallback loader (per-architecture binaries, JSON stdio protocol, timeout/limits) + example native package
 - [ ] Proc-macro/derive SDK to reduce manual metadata boilerplate
-- [ ] Native fallback loader (per-architecture binaries)
 - [ ] Multi-version contract/validator registry tests
 
 ## Stage 3 — On-device / embedded LLM backend  ← planned

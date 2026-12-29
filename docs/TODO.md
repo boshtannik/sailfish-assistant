@@ -62,9 +62,9 @@
 - [x] Package-dir loading (`mcp.toml` + metadata + artifact checks) in `mcp-lint`
 - [x] Host/CLI package install flow: load package dir, run same validation, show badge/hash, prompt/auto permissions, register WASM plugin
 - [x] Share `HostCapabilities` state between built-in plugins and WASM bridge (timers + notes `Arc<Mutex<...>>`)
-- [ ] Persist installed packages/grants (currently `--install-package` is per-session)
+- [x] Persist installed packages/grants (`packages.json`, `--list-packages`, `--uninstall-package`)
+- [x] Native fallback loader (`assistant-native`, JSON stdio protocol, timeout/limits) + example package + CLI install support
 - [ ] Derive/proc-macro SDK for metadata/tool schemas (reduce manual boilerplate)
-- [ ] Native fallback manifest/runtime support
 - [ ] Multi-version contract registry in host/linter (only 0.1 exists now)
 
 ## Stage 3 — Sailfish OS

@@ -11,6 +11,7 @@ assistant-capabilities.workspace = true
 assistant-contract.workspace = true
 assistant-core.workspace = true
 assistant-llm.workspace = true
+assistant-native.workspace = true
 assistant-plugins.workspace = true
 assistant-wasm.workspace = true
 clap.workspace = true

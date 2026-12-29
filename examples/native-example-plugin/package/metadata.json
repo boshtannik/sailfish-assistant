@@ -1,0 +1,74 @@
+{
+  "manifest": {
+    "contract": "0.1",
+    "id": "native_example",
+    "name": "Native Example Plugin",
+    "version": "0.1.0",
+    "description": "Example native fallback plugin executable demonstrating the per-architecture binary protocol.",
+    "license": "MIT",
+    "runtime": "native",
+    "architectures": [
+      "x86_64"
+    ],
+    "bins": {
+      "x86_64": "bin/x86_64/native_example_plugin"
+    },
+    "permissions": [
+      "notes.read"
+    ]
+  },
+  "tools": [
+    {
+      "name": "native_example_help",
+      "description": "Show usage information for the native example plugin.",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "description": "Optional message echoed back by the native plugin.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "title": "GetArgs",
+        "type": "object"
+      },
+      "risk": "read",
+      "permissions": [],
+      "read_only": true,
+      "destructive": false,
+      "idempotent": true,
+      "open_world": false
+    },
+    {
+      "name": "native_example_get",
+      "description": "Echo a message through the native plugin process.",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "description": "Optional message echoed back by the native plugin.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "title": "GetArgs",
+        "type": "object"
+      },
+      "risk": "read",
+      "permissions": [
+        "notes.read"
+      ],
+      "read_only": true,
+      "destructive": false,
+      "idempotent": true,
+      "open_world": false
+    }
+  ]
+}

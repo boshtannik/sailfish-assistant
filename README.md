@@ -71,8 +71,12 @@ cargo run -p assistant-cli -- --notes-dir /tmp/sa-notes \
 cargo run -p assistant-cli -- --notes-dir /tmp/sa-notes \
   --install-package examples/wasm-example-plugin/package --yes --demo
 
-# Persist transcript + audit log across runs
+# Persist transcript + audit log + installed packages/grants across runs
 cargo run -p assistant-cli -- --notes-dir /tmp/sa-notes --state-dir /tmp/sa-state
+
+# Manage persisted packages
+cargo run -p assistant-cli -- --state-dir /tmp/sa-state --list-packages
+cargo run -p assistant-cli -- --state-dir /tmp/sa-state --uninstall-package example
 
 # Export generated package metadata for the built-in reference plugins
 cargo run -p assistant-plugins --bin export_metadata -- target/metadata
@@ -96,7 +100,9 @@ Current prototype layout:
 - `crates/assistant-llm` — local OpenAI-compatible `/v1/chat/completions` adapter with tool-call support, loopback-only
 - `crates/assistant-wasm` — `wasmi` sandboxed WASM plugin runtime (ABI v0 + `sailfish.capability` host import)
 - `crates/assistant-wasm-sdk` — Rust SDK helpers: `export_plugin!` macro, host capability helper, contract re-exports
+- `crates/assistant-native` — native fallback loader: per-arch executable, JSON stdin/stdout protocol, timeout/limits
 - `examples/wasm-example-plugin` — compiled Rust→WASM example package (`example_get`/`example_append` via notes capabilities)
+- `examples/native-example-plugin` — `x86_64` native fallback example package
 - `crates/mcp-lint` — strict contract checker, badge printer, docs generator, package-directory validation
 - `crates/assistant-cli` — interactive text CLI + scripted demo; deterministic dev model or `--llm-model` for a local server
 

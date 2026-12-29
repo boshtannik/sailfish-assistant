@@ -1,0 +1,16 @@
+[package]
+name = "assistant-native"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Native fallback plugin loader (per-architecture executables) for Sailfish Assistant"
+
+[dependencies]
+assistant-contract.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+schemars.workspace = true
+serde.workspace = true
+tempfile.workspace = true

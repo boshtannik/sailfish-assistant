@@ -1,6 +1,7 @@
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
@@ -15,10 +16,95 @@ pub enum PackageError {
         path: PathBuf,
         source: std::io::Error,
     },
+    #[error("writing {path}: {source}")]
+    Write {
+        path: PathBuf,
+        source: std::io::Error,
+    },
     #[error("parsing {path}: {message}")]
     Parse { path: PathBuf, message: String },
     #[error("manifest in mcp.toml does not match manifest in metadata.json")]
     ManifestMismatch,
+}
+
+/// Persisted record for an installed package and its granted permissions.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InstalledPackage {
+    pub id: String,
+    pub version: String,
+    pub contract: String,
+    pub runtime: Runtime,
+    pub path: PathBuf,
+    pub package_hash: String,
+    #[serde(default)]
+    pub granted_permissions: Vec<String>,
+}
+
+/// JSON-backed registry of installed packages (`packages.json`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InstallRegistry {
+    #[serde(default)]
+    pub packages: Vec<InstalledPackage>,
+}
+
+impl InstallRegistry {
+    pub fn load(path: &Path) -> Result<Self, PackageError> {
+        if !path.exists() {
+            return Ok(Self::default());
+        }
+        let text = read_string(path)?;
+        serde_json::from_str(&text).map_err(|error| PackageError::Parse {
+            path: path.to_path_buf(),
+            message: error.to_string(),
+        })
+    }
+
+    pub fn save(&self, path: &Path) -> Result<(), PackageError> {
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent).map_err(|source| PackageError::Write {
+                    path: parent.to_path_buf(),
+                    source,
+                })?;
+            }
+        }
+        let bytes = serde_json::to_vec_pretty(self).map_err(|error| PackageError::Parse {
+            path: path.to_path_buf(),
+            message: error.to_string(),
+        })?;
+        let tmp = path.with_extension("json.tmp");
+        fs::write(&tmp, bytes).map_err(|source| PackageError::Write {
+            path: tmp.clone(),
+            source,
+        })?;
+        fs::rename(&tmp, path).map_err(|source| PackageError::Write {
+            path: path.to_path_buf(),
+            source,
+        })?;
+        Ok(())
+    }
+
+    pub fn get(&self, id: &str) -> Option<&InstalledPackage> {
+        self.packages.iter().find(|package| package.id == id)
+    }
+
+    pub fn upsert(&mut self, package: InstalledPackage) {
+        if let Some(existing) = self
+            .packages
+            .iter_mut()
+            .find(|existing| existing.id == package.id)
+        {
+            *existing = package;
+        } else {
+            self.packages.push(package);
+        }
+    }
+
+    pub fn remove(&mut self, id: &str) -> bool {
+        let before = self.packages.len();
+        self.packages.retain(|package| package.id != id);
+        self.packages.len() != before
+    }
 }
 
 /// Result of inspecting a package directory (or single metadata JSON file).

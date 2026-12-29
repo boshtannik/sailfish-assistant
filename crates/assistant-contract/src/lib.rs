@@ -7,7 +7,8 @@ pub mod validate;
 pub use docs::{render_help, render_markdown_docs};
 pub use manifest::{Manifest, Runtime};
 pub use package::{
-    format_badge, host_architecture, inspect_package, PackageError, PackageInspection,
+    format_badge, host_architecture, inspect_package, InstallRegistry, InstalledPackage,
+    PackageError, PackageInspection,
 };
 pub use tool::{
     parse_args, strict_schema, tool_metadata, ErrorCode, PackageMetadata, RiskClass, ToolError,

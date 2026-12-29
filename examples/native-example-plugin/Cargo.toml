@@ -1,0 +1,24 @@
+[package]
+name = "native-example-plugin"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Example native fallback plugin executable package"
+
+[lib]
+name = "native_example_plugin"
+path = "src/lib.rs"
+
+[[bin]]
+name = "native_example_plugin"
+path = "src/main.rs"
+
+[[bin]]
+name = "emit_native_metadata"
+path = "src/bin/emit_native_metadata.rs"
+
+[dependencies]
+assistant-contract.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true

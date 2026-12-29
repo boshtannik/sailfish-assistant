@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -5,13 +6,15 @@ use std::sync::{Arc, Mutex};
 use anyhow::{bail, Context, Result};
 use assistant_capabilities::{HostCapabilities, NotesStore, TimerStore};
 use assistant_contract::{
-    host_architecture, inspect_package, Manifest, Runtime, Severity, ToolResult,
+    host_architecture, inspect_package, InstallRegistry, InstalledPackage, Manifest,
+    PackageInspection, Runtime, Severity, ToolResult,
 };
 use assistant_core::{
     AutoConfirm, ConfirmationHandler, ConfirmationRequest, Core, Model, ModelAction, ModelContext,
     ModelError, PluginRegistry, TranscriptItem,
 };
 use assistant_llm::{OpenAiLocalConfig, OpenAiLocalModel};
+use assistant_native::{NativePlugin, NativePluginConfig};
 use assistant_plugins::{NotesPlugin, TimersPlugin};
 use assistant_wasm::{WasmPlugin, WasmPluginConfig};
 use clap::Parser;
@@ -38,13 +41,54 @@ struct Args {
     /// Grant all requested permissions for --install-package packages without prompting
     #[arg(long)]
     yes: bool,
-    /// Directory for persisted transcript.json and audit.json (loaded on startup)
+    /// Directory for persisted transcript.json, audit.json and packages.json
     #[arg(long)]
     state_dir: Option<PathBuf>,
+    /// List persisted package installs from --state-dir and exit
+    #[arg(long)]
+    list_packages: bool,
+    /// Remove a persisted package record from --state-dir (repeatable)
+    #[arg(long = "uninstall-package", value_name = "ID")]
+    uninstall_packages: Vec<String>,
 }
 
 fn main() -> Result<()> {
     let args = Args::parse();
+    let registry_path = args.state_dir.as_ref().map(|dir| dir.join("packages.json"));
+    let mut install_registry = match &registry_path {
+        Some(path) => InstallRegistry::load(path)?,
+        None => InstallRegistry::default(),
+    };
+
+    if !args.uninstall_packages.is_empty() && registry_path.is_none() {
+        bail!("--uninstall-package requires --state-dir");
+    }
+    for id in &args.uninstall_packages {
+        if install_registry.remove(id) {
+            println!("Uninstalled package `{id}`");
+        } else {
+            println!("Package `{id}` is not installed");
+        }
+    }
+    if args.list_packages {
+        if registry_path.is_none() {
+            bail!("--list-packages requires --state-dir");
+        }
+        if let Some(path) = &registry_path {
+            if !args.uninstall_packages.is_empty() {
+                install_registry.save(path)?;
+            }
+        }
+        print_installed_packages(&install_registry);
+        return Ok(());
+    }
+    if let Some(path) = &registry_path {
+        // Persist uninstall changes before loading any packages.
+        if !args.uninstall_packages.is_empty() {
+            install_registry.save(path)?;
+        }
+    }
+
     let timers_store = Arc::new(Mutex::new(TimerStore::new()));
     let notes_store = Arc::new(Mutex::new(NotesStore::open(&args.notes_dir)?));
     let capabilities = Arc::new(Mutex::new(HostCapabilities::from_parts(
@@ -54,9 +98,43 @@ fn main() -> Result<()> {
     let mut registry = PluginRegistry::new();
     registry.register_with_all_permissions(Box::new(TimersPlugin::from_store(timers_store)))?;
     registry.register_with_all_permissions(Box::new(NotesPlugin::from_store(notes_store)))?;
+
+    // Inspect new packages first so their ids can replace persisted records.
+    let mut new_packages = Vec::new();
+    let mut new_ids = HashSet::new();
     for package_dir in &args.install_packages {
-        install_wasm_package(&mut registry, package_dir, capabilities.clone(), args.yes)?;
+        let inspection = inspect_package(package_dir, host_architecture(), None)?;
+        new_ids.insert(inspection.metadata.manifest.id.clone());
+        new_packages.push((package_dir.clone(), inspection));
     }
+
+    for installed in install_registry.packages.clone() {
+        if new_ids.contains(&installed.id) {
+            continue;
+        }
+        if let Err(error) = load_installed_package(&mut registry, &installed, capabilities.clone())
+        {
+            eprintln!(
+                "warning: skipping installed package `{}`: {error}",
+                installed.id
+            );
+        }
+    }
+
+    for (package_dir, inspection) in new_packages {
+        let installed = install_package(
+            &mut registry,
+            &package_dir,
+            inspection,
+            capabilities.clone(),
+            args.yes,
+        )?;
+        install_registry.upsert(installed);
+    }
+    if let Some(path) = &registry_path {
+        install_registry.save(path)?;
+    }
+
     let mut core = Core::new(registry);
     if let Some(state_dir) = &args.state_dir {
         core = core.with_persistence(state_dir)?;
@@ -122,18 +200,134 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-fn install_wasm_package(
+fn install_package(
     registry: &mut PluginRegistry,
     package_dir: &Path,
+    inspection: PackageInspection,
     capabilities: Arc<Mutex<HostCapabilities>>,
     auto_yes: bool,
-) -> Result<()> {
-    let host_arch = host_architecture();
-    let inspection = inspect_package(package_dir, host_arch, None)?;
-    let plugin_id = &inspection.metadata.manifest.id;
+) -> Result<InstalledPackage> {
+    let plugin_id = inspection.metadata.manifest.id.clone();
     println!("Package `{plugin_id}`:");
     println!("  {}", inspection.badge);
     println!("  hash: {}", inspection.package_hash);
+    print_diagnostics(&inspection);
+    if !inspection.lint_ok {
+        bail!(
+            "package `{}` failed mcp-lint validation; not installed",
+            package_dir.display()
+        );
+    }
+    if !inspection.architecture_supported {
+        bail!(
+            "package `{plugin_id}` does not support host architecture `{}`",
+            inspection.host_arch
+        );
+    }
+
+    let granted = if auto_yes {
+        inspection.metadata.manifest.permissions.clone()
+    } else {
+        prompt_permissions(&inspection.metadata.manifest)?
+    };
+
+    let plugin =
+        plugin_for_package(&inspection.metadata, package_dir, capabilities).with_context(|| {
+            format!(
+                "loading plugin `{plugin_id}` from {}",
+                package_dir.display()
+            )
+        })?;
+    registry
+        .register(plugin, granted.clone())
+        .map_err(|error| anyhow::anyhow!("registering plugin `{plugin_id}`: {error}"))?;
+
+    let granted_text = format_permissions(&granted);
+    println!("Installed plugin `{plugin_id}` with permissions: {granted_text}");
+    let path = std::fs::canonicalize(package_dir).unwrap_or_else(|_| package_dir.to_path_buf());
+    let manifest = &inspection.metadata.manifest;
+    Ok(InstalledPackage {
+        id: manifest.id.clone(),
+        version: manifest.version.clone(),
+        contract: manifest.contract.clone(),
+        runtime: manifest.runtime,
+        path,
+        package_hash: inspection.package_hash,
+        granted_permissions: granted,
+    })
+}
+
+fn load_installed_package(
+    registry: &mut PluginRegistry,
+    installed: &InstalledPackage,
+    capabilities: Arc<Mutex<HostCapabilities>>,
+) -> Result<()> {
+    let inspection = inspect_package(&installed.path, host_architecture(), None)?;
+    let manifest = &inspection.metadata.manifest;
+    if manifest.id != installed.id {
+        bail!(
+            "recorded package id `{}` does not match `{}`",
+            installed.id,
+            manifest.id
+        );
+    }
+    if inspection.package_hash != installed.package_hash {
+        bail!("package hash changed; reinstall with --install-package");
+    }
+    if !inspection.lint_ok {
+        print_diagnostics(&inspection);
+        bail!("stored package failed mcp-lint validation");
+    }
+    if !inspection.architecture_supported {
+        bail!(
+            "package no longer supports host architecture `{}`",
+            inspection.host_arch
+        );
+    }
+    let manifest_permissions: HashSet<&str> =
+        manifest.permissions.iter().map(String::as_str).collect();
+    let granted: Vec<String> = installed
+        .granted_permissions
+        .iter()
+        .filter(|permission| manifest_permissions.contains(permission.as_str()))
+        .cloned()
+        .collect();
+    let plugin = plugin_for_package(&inspection.metadata, &installed.path, capabilities)?;
+    registry
+        .register(plugin, granted.clone())
+        .map_err(|error| {
+            anyhow::anyhow!("registering stored plugin `{}`: {error}", installed.id)
+        })?;
+    println!(
+        "Loaded installed package `{}` with permissions: {}",
+        installed.id,
+        format_permissions(&granted)
+    );
+    Ok(())
+}
+
+fn plugin_for_package(
+    metadata: &assistant_contract::PackageMetadata,
+    package_dir: &Path,
+    capabilities: Arc<Mutex<HostCapabilities>>,
+) -> Result<Box<dyn assistant_contract::Plugin>> {
+    match metadata.manifest.runtime {
+        Runtime::Wasm => Ok(Box::new(WasmPlugin::from_package_dir_with_capabilities(
+            metadata,
+            package_dir,
+            capabilities,
+            WasmPluginConfig::default(),
+        )?)),
+        Runtime::Native => Ok(Box::new(NativePlugin::from_package_dir(
+            metadata,
+            package_dir,
+            host_architecture(),
+            NativePluginConfig::default(),
+        )?)),
+    }
+}
+
+fn print_diagnostics(inspection: &PackageInspection) {
     for diagnostic in &inspection.diagnostics {
         let label = match diagnostic.severity {
             Severity::Error => "error",
@@ -144,50 +338,33 @@ fn install_wasm_package(
             diagnostic.code, diagnostic.path, diagnostic.message
         );
     }
-    if !inspection.lint_ok {
-        bail!(
-            "package `{}` failed mcp-lint validation; not installed",
-            package_dir.display()
+}
+
+fn print_installed_packages(registry: &InstallRegistry) {
+    if registry.packages.is_empty() {
+        println!("No installed packages.");
+        return;
+    }
+    for package in &registry.packages {
+        println!(
+            "{} v{} · {} · {} · hash {} · permissions: {} · path: {}",
+            package.id,
+            package.version,
+            package.contract,
+            package.runtime.as_str(),
+            &package.package_hash[..package.package_hash.len().min(12)],
+            format_permissions(&package.granted_permissions),
+            package.path.display()
         );
     }
-    if !inspection.architecture_supported {
-        bail!("package `{plugin_id}` does not support host architecture `{host_arch}`");
-    }
-    if inspection.metadata.manifest.runtime != Runtime::Wasm {
-        bail!(
-            "package `{plugin_id}` is native; native fallback installation is not implemented yet"
-        );
-    }
+}
 
-    let granted = if auto_yes {
-        inspection.metadata.manifest.permissions.clone()
-    } else {
-        prompt_permissions(&inspection.metadata.manifest)?
-    };
-
-    let plugin = WasmPlugin::from_package_dir_with_capabilities(
-        &inspection.metadata,
-        package_dir,
-        capabilities,
-        WasmPluginConfig::default(),
-    )
-    .with_context(|| {
-        format!(
-            "loading plugin `{plugin_id}` from {}",
-            package_dir.display()
-        )
-    })?;
-    registry
-        .register(Box::new(plugin), granted.clone())
-        .map_err(|error| anyhow::anyhow!("registering plugin `{plugin_id}`: {error}"))?;
-
-    let granted_text = if granted.is_empty() {
+fn format_permissions(permissions: &[String]) -> String {
+    if permissions.is_empty() {
         "(none)".to_string()
     } else {
-        granted.join(", ")
-    };
-    println!("Installed plugin `{plugin_id}` with permissions: {granted_text}");
-    Ok(())
+        permissions.join(", ")
+    }
 }
 
 fn prompt_permissions(manifest: &Manifest) -> Result<Vec<String>> {

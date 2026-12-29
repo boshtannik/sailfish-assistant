@@ -70,6 +70,26 @@ fn check_accepts_example_package_directory_with_manifest_and_artifact() {
 }
 
 #[test]
+fn check_accepts_native_example_package_directory() {
+    let package_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/native-example-plugin/package");
+    let check = Command::new(env!("CARGO_BIN_EXE_mcp-lint"))
+        .args(["check", package_dir.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        check.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&check.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&check.stdout);
+    assert!(
+        stdout.contains("mcp-lint ✓ · contract 0.1 · native"),
+        "{stdout}"
+    );
+}
+
+#[test]
 fn check_rejects_mismatched_contract_and_reports_json_status() {
     let dir = tempdir().unwrap();
     let mex = builtin_metadata().into_iter().next().unwrap();

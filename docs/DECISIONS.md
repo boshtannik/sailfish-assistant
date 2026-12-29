@@ -144,3 +144,14 @@ Chronological decision log for the new Sailfish Assistant project. Status values
 - **Status:** Accepted
 - **Decision:** `HostCapabilities` stores `Arc<Mutex<TimerStore>>` and `Arc<Mutex<NotesStore>>`. Built-in `TimersPlugin`/`NotesPlugin` can be constructed from those same shared stores (`from_store`), so built-ins and the WASM capability bridge operate on identical state. `Core::with_persistence(dir)` loads/stores `transcript.json` and `audit.json` atomically; successful turns persist automatically. `assistant-cli --state-dir <dir>` enables persistence. Added an explicit prompt-injection regression test: malicious text in tool output followed by a dangerous tool proposal still requires confirmation and denial blocks execution.
 - **Why:** Avoids split-brain state between built-ins and sandboxed plugins, keeps conversation/audit history across CLI runs, and locks in the trust-boundary behavior with a test.
+
+## D-029 — Native fallback plugin loader
+- **Status:** Accepted (prototype)
+- **Decision:** `assistant-native` implements the native fallback as a per-call child process speaking one JSON request on stdin and one `ToolResult` JSON envelope on stdout; exit 0 means stdout is authoritative, non-zero/timeout is a structured failure. Response size limit 4 MiB, default 10 s timeout with process kill. Manifest `bins[host_arch]` selects the executable; missing arch/artifact is rejected. Native plugins are explicitly unsandboxed; tool permissions and risk confirmation still gate calls centrally. Added `examples/native-example-plugin` (`x86_64`) and native install support in `assistant-cli`.
+- **Why:** Completes the native fallback path for integrations WASM capabilities cannot cover, while keeping the protocol small, documented (`docs/NATIVE_PLUGIN_ABI.md`) and clearly separated from WASM sandboxing.
+
+## D-030 — Persistent package registry and grants
+- **Status:** Accepted
+- **Decision:** `assistant-contract::package::InstallRegistry` stores installed package records (`id`, `version`, `contract`, `runtime`, canonical path, SHA-256 package hash, granted permissions) in `--state-dir/packages.json`. CLI installs upsert records; later runs re-inspect the package, require the same package hash, filter grants to still-valid manifest permissions, and register the plugin without prompting. `--list-packages` and `--uninstall-package <id>` manage records. Hash mismatch or invalid package is skipped with a warning until reinstalled.
+- **Why:** Completed installs survive restarts and cannot silently change contents or gain permissions; package management is available headlessly before any GUI exists.
+- **Not yet:** per-package update flow/re-prompt on hash change, GUI permission sheet.
