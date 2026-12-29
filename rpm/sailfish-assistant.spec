@@ -1,7 +1,7 @@
 Name:       sailfish-assistant
 Summary:    Local assistant core, plugin runtime and CLI for Sailfish OS
 Version:    0.1.0
-Release:    4
+Release:    5
 Group:      Applications/System
 License:    MIT
 URL:        https://github.com/boshtannik/sailfish-assistant

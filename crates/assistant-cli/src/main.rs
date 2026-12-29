@@ -25,9 +25,9 @@ use serde_json::{json, Value};
 #[derive(Parser, Debug)]
 #[command(about = "Text-first PC prototype for Sailfish Assistant")]
 struct Args {
-    /// Directory for plain-text notes (created if missing)
-    #[arg(long, default_value = "notes-data")]
-    notes_dir: PathBuf,
+    /// Directory for plain-text notes (created if missing; default: notes-data, on Sailfish ~/Documents/AssistantNotes)
+    #[arg(long)]
+    notes_dir: Option<PathBuf>,
     /// Run the scripted demo and exit
     #[arg(long)]
     demo: bool,
@@ -44,6 +44,7 @@ struct Args {
     #[arg(long)]
     yes: bool,
     /// Directory for persisted transcript.json, audit.json and packages.json
+    /// (default on Sailfish: ~/.local/share/sailfish-assistant; PC default: off)
     #[arg(long)]
     state_dir: Option<PathBuf>,
     /// List persisted package installs from --state-dir and exit
@@ -52,8 +53,8 @@ struct Args {
     /// Remove a persisted package record from --state-dir (repeatable)
     #[arg(long = "uninstall-package", value_name = "ID")]
     uninstall_packages: Vec<String>,
-    /// Timer backend: `memory` (PC default) or `timed` (Sailfish timedclient-qt5)
-    #[arg(long, default_value = "memory")]
+    /// Timer backend: `auto` (default: timed on Sailfish, memory on PC), `memory`, or `timed`
+    #[arg(long, default_value = "auto")]
     timer_backend: String,
     /// Application id used for Sailfish timed events (must not contain hyphens)
     #[arg(long, default_value = "sailfish_assistant")]
@@ -74,7 +75,35 @@ struct Args {
 
 fn main() -> Result<()> {
     let args = Args::parse();
-    let registry_path = args.state_dir.as_ref().map(|dir| dir.join("packages.json"));
+    let home_dir = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/home/defaultuser"));
+    let on_sailfish = Path::new("/etc/sailfish-release").exists();
+    let notes_dir = args.notes_dir.clone().unwrap_or_else(|| {
+        if on_sailfish {
+            home_dir.join("Documents/AssistantNotes")
+        } else {
+            PathBuf::from("notes-data")
+        }
+    });
+    let timer_backend = match args.timer_backend.as_str() {
+        "auto" => {
+            if on_sailfish {
+                "timed".to_string()
+            } else {
+                "memory".to_string()
+            }
+        }
+        other => other.to_string(),
+    };
+    let state_dir = args.state_dir.clone().or_else(|| {
+        if on_sailfish {
+            Some(home_dir.join(".local/share/sailfish-assistant"))
+        } else {
+            None
+        }
+    });
+    let registry_path = state_dir.as_ref().map(|dir| dir.join("packages.json"));
     let mut install_registry = match &registry_path {
         Some(path) => InstallRegistry::load(path)?,
         None => InstallRegistry::default(),
@@ -109,12 +138,12 @@ fn main() -> Result<()> {
         }
     }
 
-    let timers_store = Arc::new(Mutex::new(match args.timer_backend.as_str() {
+    let timers_store = Arc::new(Mutex::new(match timer_backend.as_str() {
         "memory" => TimerStore::new(),
         "timed" => TimerStore::with_backend(Box::new(TimedBackend::new(args.timed_app_id.clone()))),
-        other => bail!("unknown --timer-backend `{other}` (expected `memory` or `timed`)"),
+        other => bail!("unknown --timer-backend `{other}` (expected `auto`, `memory` or `timed`)"),
     }));
-    let notes_store = Arc::new(Mutex::new(NotesStore::open(&args.notes_dir)?));
+    let notes_store = Arc::new(Mutex::new(NotesStore::open(&notes_dir)?));
     let capabilities = Arc::new(Mutex::new(HostCapabilities::from_parts(
         timers_store.clone(),
         notes_store.clone(),
@@ -160,7 +189,7 @@ fn main() -> Result<()> {
     }
 
     let mut core = Core::new(registry);
-    if let Some(state_dir) = &args.state_dir {
+    if let Some(state_dir) = &state_dir {
         core = core.with_persistence(state_dir)?;
     }
 
@@ -217,7 +246,15 @@ fn main() -> Result<()> {
         print_usage();
         Box::new(DevModel)
     };
-    println!("Notes directory: {}", args.notes_dir.display());
+    println!("Notes directory: {}", notes_dir.display());
+    println!(
+        "Timer backend: {} · state dir: {}",
+        timer_backend,
+        state_dir
+            .as_ref()
+            .map(|dir| dir.display().to_string())
+            .unwrap_or_else(|| "(session only)".to_string())
+    );
     let mut confirmation = StdinConfirmation;
     loop {
         print!("> ");

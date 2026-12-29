@@ -27,13 +27,26 @@ The resulting package installs:
 
 ## Runtime flags for Sailfish
 
-- `--timer-backend timed` uses Sailfish `timedclient-qt5` (events get application `<timed_app_id>`, default `sailfish_assistant`; ids look like `timed:<cookie>`). Default on PC is `memory`.
-- `--timed-app-id <id>` changes the timed application name (must not contain hyphens; `timed` rejects hyphenated application names).
-- `--notes-dir <dir>` maps notes to a directory of plain `.txt` files. On Sailfish pass e.g. `--notes-dir /home/defaultuser/Documents/AssistantNotes` or the actual notes directory.
-- `--state-dir <dir>` persists `transcript.json`, `audit.json`, and `packages.json` (installed packages/grants).
+On Sailfish OS (detected via `/etc/sailfish-release`) the defaults are chosen for the phone:
+
+- **Timer backend:** `--timer-backend auto` (default) → `timed` on Sailfish, `memory` on PC. Explicitly pass `--timer-backend timed|memory` to override.
+- **Notes dir:** default `<HOME>/Documents/AssistantNotes` on Sailfish (PC: `notes-data`).
+- **State dir:** default `<HOME>/.local/share/sailfish-assistant` on Sailfish (PC: off/session-only); stores `transcript.json`, `audit.json`, `packages.json`.
+- `--timed-app-id <id>` changes the timed application name (default `sailfish_assistant`; must not contain hyphens).
+- `--notes-dir <dir>` overrides the notes directory.
+- `--state-dir <dir>` overrides the state directory.
 - `--llm-model <name> --llm-url http://127.0.0.1:<port>/v1` talks to a local OpenAI-compatible server (loopback only).
-- `--install-package <package-dir>` installs a WASM/native plugin package (with persisted grants if `--state-dir` is set).
+- `--llama-model <path.gguf>` uses embedded llama.cpp (only if binary built with `--features embedded-llama`; current RPM does not include it).
+- `--install-package <package-dir>` installs a WASM/native plugin package (persisted with `--state-dir`/default Sailfish state).
 - `--list-packages` / `--uninstall-package <id>` manage persisted package records.
+
+On a fresh phone install, just run:
+
+```bash
+sailfish-assistant
+```
+
+It uses timed timers, `~/Documents/AssistantNotes`, and persisted state automatically.
 
 ## Verified on Xperia 10 IV (Sailfish OS 5.2.0.23, aarch64)
 
@@ -41,6 +54,7 @@ The resulting package installs:
 - `--timer-backend timed`: create produced `timed:209`, list showed it, cancel removed it, and `timedclient-qt5 --info` showed 0 remaining test events.
 - Notes: `note new PhoneNote | hello from sailfish` wrote `/tmp/sa-phone-notes/PhoneNote.txt` with the expected text.
 - Package install: the compiled `examples/wasm-example-plugin/package` passed `mcp-lint` and installed with `notes.read, notes.write` grants; persisted `packages.json` record matched the hash shown at install.
+- Installed `sailfish-assistant-0.1.0-5.aarch64` via `devel-su rpm -Uvh`; copied the example plugin package to `~/Documents/sailfish-assistant/plugins/example` and installed it with persisted grants.
 - Embedded llama.cpp model is **not** part of the Sailfish RPM yet (the optional `embedded-llama` feature is PC-tested); the HTTP adapter to a local server is available on Sailfish.
 
 ## Timed event details

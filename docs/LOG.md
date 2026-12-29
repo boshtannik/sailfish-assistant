@@ -159,7 +159,7 @@ Reviewed the docs as a new project member and adjusted:
 ## 2026-12-29 — Sailfish timed backend, headless RPM, live phone test, embedded llama.cpp
 
 - Refactored timers onto a `TimerBackend` trait (`MemoryTimerBackend`, new `TimedBackend` using `timedclient-qt5` via injectable `CommandRunner`); added `--timer-backend memory|timed` and `--timed-app-id`.
-- Added Sailfish headless packaging: `rpm/sailfish-assistant.spec` + `mbuild.sh` using sailo-rs Sailfish 5.2.0.15 image; rebuilt final `sailfish-assistant-0.1.0-4.aarch64.rpm` (~1.66 MB).
+- Added Sailfish headless packaging: `rpm/sailfish-assistant.spec` + `mbuild.sh` using sailo-rs Sailfish 5.2.0.15 image; rebuilt final `sailfish-assistant-0.1.0-5.aarch64.rpm` (~1.66 MB) with Sailfish auto defaults (timed backend, `~/Documents/AssistantNotes`, `~/.local/share/sailfish-assistant`), installed via `devel-su rpm -Uvh` on phone.
 - Tested aarch64 binary live on Xperia 10 IV (Sailfish 5.2.0.23): timed create (`timed:209`) → list → cancel with 0 leftover events; plain-text note file write; WASM example package validation/install with persisted `packages.json`/hash/grants.
 - Added optional `embedded-llama` feature to `assistant-llm` using `llama-cpp-2`:
   - `EmbeddedLlamaModel`: GGUF loading via llama.cpp, chat template (ChatML fallback), greedy decoding, strict JSON `tool_call`/`reply` protocol, tolerant parsing for common small-model variants
