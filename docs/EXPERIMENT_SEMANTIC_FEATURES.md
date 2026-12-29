@@ -81,18 +81,25 @@ error in matching or package install.
       (`src/generator.rs`): expands ASTs with group provenance, filters article
       sound, determiner/number, auxiliary agreement, `did`+`is/are` ASR-repair
       combos, and timer_title/timer_list/wake_up frames; real timer id sample.
-      `rulesc generate --stats` reports 3,153 -> after wake-up prep frame
-      **2,943** valid sentences (down from 13,120 raw expansions).
+      `rulesc generate --stats` reports **2,297** valid sentences after final
+      frame/quantifier/incomplete-sentence tightening (down from 13,120 raw
+      expansions); `rulesc grammar` reports 41 aggregated warnings across seven
+      diagnostic kinds.
 - [x] Add `rulesc generate [--stats] <commands.en.toml>` preview CLI (unfiltered
       reference remains `/tmp/generated_sentences.txt`; filtered output is
       `/tmp/generated_sentences2.txt`).
-- [ ] Add `rulesc grammar`/check diagnostics warnings for templates (without
-      rejecting permissive runtime matching).
-- [ ] Model agreement/conflict diagnostics in AST/compiler without rejecting
-      existing permissive templates by default.
-- [ ] Expand frame specs (`timer_title`, `timer_list`, note title/body frames)
-      and collocation metadata.
-- [ ] Write regression corpus of accepted/rejected generated examples.
+- [x] Add `rulesc grammar [--json] [--strict] <commands.en.toml>` warnings/diagnostics
+      for templates (non-rejecting by default; `--strict` exits 1).
+- [x] Model agreement/conflict diagnostics in AST/compiler (`analyze_grammar` →
+      `GrammarReport`/`GrammarDiagnostic` with `article_agreement`,
+      `determiner_agreement`, `auxiliary_agreement`, `asr_repair_question`,
+      `frame_preposition`, `frame_verb`, `quantifier_target`, `incomplete_sentence`)
+      without rejecting permissive runtime matching.
+- [x] Expand frame specs (`timer_title`, `timer_create`, `timer_list`, `wake_up`,
+      `note_append`, `note_remove`) and collocation metadata (quantified timers
+      cannot combine with a specific id).
+- [x] Write regression corpus of accepted/rejected generated examples in
+      `crates/assistant-extensions/tests/grammar_corpus.rs`, plus rulesc CLI test.
 
 ## Files touched on this branch
 
@@ -101,7 +108,10 @@ error in matching or package install.
   `[features]` merge helpers, `FRAME_WAKE_UP`).
 - `crates/assistant-extensions/src/generator.rs` — constrained AST sentence
   generator + tests.
-- `crates/assistant-extensions/src/bin/rulesc.rs` — `rulesc generate [--stats]`.
+- `crates/assistant-extensions/src/bin/rulesc.rs` — `rulesc generate [--stats]`,
+  `rulesc grammar [--json] [--strict]`.
+- `crates/assistant-extensions/tests/grammar_corpus.rs` — accepted/rejected
+  regression corpus; `tests/rulesc.rs` — CLI generate/grammar test.
 - `crates/assistant-extensions/src/rules.rs` — `RulePack.features`.
 - `crates/assistant-extensions/src/lib.rs` — exposes `pub mod grammar`,
   re-exports feature types/checks, exposes features in `RulePackAst` and

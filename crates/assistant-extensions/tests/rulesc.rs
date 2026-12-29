@@ -203,3 +203,48 @@ if = "true"
         "{stderr}"
     );
 }
+
+#[test]
+fn rulesc_generate_and_grammar_warnings() {
+    let timers = concat!(env!("CARGO_MANIFEST_DIR"), "/rules/timers.commands.en.toml");
+
+    let output = rulesc()
+        .args(["generate", "--stats", timers])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let stats = String::from_utf8(output.stdout).unwrap();
+    assert!(stats.contains("total "), "{stats}");
+    assert!(stats.contains("timer_create "), "{stats}");
+
+    let output = rulesc().args(["generate", timers]).output().unwrap();
+    assert!(output.status.success());
+    let generated = String::from_utf8(output.stdout).unwrap();
+    assert!(generated
+        .lines()
+        .any(|line| line == "set a timer for 5 minutes"));
+    assert!(!generated.lines().any(|line| line.contains("set an timer")));
+    assert!(!generated.lines().any(|line| line.contains("all timer ")));
+
+    let output = rulesc()
+        .args(["grammar", "--json", timers])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(value["raw_sentences"].as_u64().unwrap() > value["valid_sentences"].as_u64().unwrap());
+    assert!(value["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|diag| { diag["kind"] == "article_agreement" }));
+
+    let output = rulesc()
+        .args(["grammar", "--strict", timers])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("WARN [article_agreement]"), "{stdout}");
+    assert!(stdout.contains("SUMMARY raw_sentences="), "{stdout}");
+}

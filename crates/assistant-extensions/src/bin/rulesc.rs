@@ -3,8 +3,9 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use assistant_extensions::{
-    check_extension_dir, check_rules_source, generate_constrained_sentences, rules_ast,
-    CompiledRules, HostPredicateProvider, MIN_RULE_LANGUAGE_VERSION, RULE_LANGUAGE_VERSION,
+    analyze_grammar, check_extension_dir, check_rules_source, generate_constrained_sentences,
+    rules_ast, CompiledRules, HostPredicateProvider, MIN_RULE_LANGUAGE_VERSION,
+    RULE_LANGUAGE_VERSION,
 };
 use serde_json::{json, Value};
 
@@ -98,6 +99,60 @@ fn main() -> ExitCode {
             }
             Err(error) => {
                 print_error(false, path, &error);
+                return ExitCode::from(1);
+            }
+        }
+    }
+    if args[0] == "grammar" {
+        let json_output = args.iter().any(|arg| arg == "--json");
+        let strict = args.iter().any(|arg| arg == "--strict");
+        let Some(path) = args[1..].iter().find(|arg| !arg.starts_with("--")) else {
+            eprintln!("rulesc: `grammar` needs a commands.en.toml file");
+            return ExitCode::from(2);
+        };
+        let source = match std::fs::read_to_string(path) {
+            Ok(source) => source,
+            Err(error) => {
+                print_error(json_output, path, &format!("read file: {error}"));
+                return ExitCode::from(1);
+            }
+        };
+        match analyze_grammar(&source) {
+            Ok(report) => {
+                if json_output {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&report).unwrap_or_default()
+                    );
+                } else {
+                    for diagnostic in &report.diagnostics {
+                        println!(
+                            "WARN [{}] {} pattern `{}`: {} (example: `{}`, {} cases)",
+                            serde_json::to_value(diagnostic.kind)
+                                .ok()
+                                .and_then(|value| value.as_str().map(str::to_string))
+                                .unwrap_or_default(),
+                            diagnostic.command,
+                            diagnostic.pattern,
+                            diagnostic.message,
+                            diagnostic.example,
+                            diagnostic.count
+                        );
+                    }
+                    println!(
+                        "SUMMARY raw_sentences={} valid_sentences={} diagnostics={}",
+                        report.raw_sentences,
+                        report.valid_sentences,
+                        report.diagnostics.len()
+                    );
+                }
+                if strict && !report.diagnostics.is_empty() {
+                    return ExitCode::from(1);
+                }
+                return ExitCode::SUCCESS;
+            }
+            Err(error) => {
+                print_error(json_output, path, &error);
                 return ExitCode::from(1);
             }
         }
@@ -410,6 +465,7 @@ fn print_usage() {
            rulesc ast [--compact] [--json] <commands.en.toml>\n  \
            rulesc match [--json] [--exact-only] [--fact name=value]... <commands.en.toml | extension-dir> [sentence...]\n  \
            rulesc generate [--stats] <commands.en.toml>\n  \
+           rulesc grammar [--json] [--strict] <commands.en.toml>\n  \
            rulesc language\n  \
            rulesc --version\n\n\
          `check` validates a standalone rules file or a full extension directory\n\
@@ -419,6 +475,7 @@ fn print_usage() {
          `--fact name=value` supplies runtime facts to guard predicates (JSON value\n\
          when valid, otherwise a string).\n\
          `generate` expands templates through the constrained grammar filter\n\
-         (`--stats` prints per-command counts)."
+         (`--stats` prints per-command counts).\n\
+         `grammar` reports non-rejecting grammar warnings/diagnostics for a pack."
     );
 }

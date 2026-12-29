@@ -468,6 +468,12 @@ pub const FRAME_TIMER_TITLE: FrameConstraint = FrameConstraint {
     allowed_verbs: &[],
 };
 
+pub const FRAME_TIMER_CREATE: FrameConstraint = FrameConstraint {
+    name: "timer_create",
+    allowed_prepositions: &["to", "for", "about"],
+    allowed_verbs: &["set", "start", "create", "make", "schedule"],
+};
+
 pub const FRAME_TIMER_LIST: FrameConstraint = FrameConstraint {
     name: "timer_list",
     allowed_prepositions: &[],
@@ -480,11 +486,26 @@ pub const FRAME_WAKE_UP: FrameConstraint = FrameConstraint {
     allowed_verbs: &[],
 };
 
+pub const FRAME_NOTE_APPEND: FrameConstraint = FrameConstraint {
+    name: "note_append",
+    allowed_prepositions: &["to", "into", "with", "by", "about", "that"],
+    allowed_verbs: &["add", "append", "extend", "write", "put", "insert"],
+};
+
+pub const FRAME_NOTE_REMOVE: FrameConstraint = FrameConstraint {
+    name: "note_remove",
+    allowed_prepositions: &["from"],
+    allowed_verbs: &["delete", "remove", "erase", "clear", "subtract"],
+};
+
 pub fn frame_constraint(name: &str) -> Option<FrameConstraint> {
     match name {
         "timer_title" => Some(FRAME_TIMER_TITLE),
+        "timer_create" => Some(FRAME_TIMER_CREATE),
         "timer_list" => Some(FRAME_TIMER_LIST),
         "wake_up" => Some(FRAME_WAKE_UP),
+        "note_append" => Some(FRAME_NOTE_APPEND),
+        "note_remove" => Some(FRAME_NOTE_REMOVE),
         _ => None,
     }
 }
@@ -670,5 +691,17 @@ mod tests {
             assert!(check_frame_verb("timer_list", verb).is_ok(), "{verb}");
         }
         assert!(check_frame_verb("timer_list", "launch").is_err());
+        for verb in ["set", "start", "create", "make", "schedule"] {
+            assert!(check_frame_verb("timer_create", verb).is_ok(), "{verb}");
+        }
+        assert!(check_frame_verb("timer_create", "launch").is_err());
+        assert!(check_frame_preposition("timer_create", "for").is_ok());
+        assert!(check_frame_preposition("timer_create", "towards").is_err());
+        assert!(check_frame_preposition("note_remove", "from").is_ok());
+        assert!(check_frame_preposition("note_remove", "to").is_err());
+        assert!(check_frame_verb("note_remove", "remove").is_ok());
+        assert!(check_frame_verb("note_remove", "delay").is_err());
+        assert!(check_frame_verb("note_append", "append").is_ok());
+        assert!(check_frame_verb("note_append", "extend").is_ok());
     }
 }
