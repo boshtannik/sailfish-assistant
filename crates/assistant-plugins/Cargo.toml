@@ -6,6 +6,7 @@ rust-version.workspace = true
 description = "First-party reference MCP plugins: timers and plain-text notes"
 
 [dependencies]
+assistant-capabilities.workspace = true
 assistant-contract.workspace = true
 schemars.workspace = true
 serde.workspace = true

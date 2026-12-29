@@ -123,3 +123,8 @@ Chronological decision log for the new Sailfish Assistant project. Status values
 - **Status:** Accepted
 - **Decision:** For now local models run in an external local OpenAI-compatible server (llama.cpp server / Ollama-compatible) reached over loopback HTTP. Embedded inference (`llama-cpp-2` bindings or pure-Rust `candle`, evaluated for PC and Sailfish aarch64) is a separate Stage 3 milestone behind the existing `Model` trait.
 - **Why:** Keeps PC prototyping fast and model-agnostic; the adapter boundary means an embedded backend can be added later without touching plugins or policy code.
+
+## D-025 — Shared host capabilities crate and WASM capability import
+- **Status:** Accepted
+- **Decision:** Move timer/notes implementations into `assistant-capabilities` (`TimerStore`, `NotesStore`, `HostCapabilities`), shared by built-in plugins and the WASM host bridge. WASM modules access them through imported `sailfish.capability(req_ptr, req_len, out_ptr, out_cap) -> i32` using JSON request/response with `ToolResult` envelopes. The host enforces effective granted permissions (via `Plugin::set_granted_permissions` called by the registry), requires a minimum output buffer before write capabilities, and returns structured `permission_denied`/`not_found` results. Built-in plugin behavior and the public metadata schemas are unchanged.
+- **Why:** One implementation of OS capabilities, real sandboxed plugin access to timers/notes, defense-in-depth permission enforcement, and no behavior drift between built-in and WASM plugins.

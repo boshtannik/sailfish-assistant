@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/assistant-contract",
     "crates/assistant-core",
+    "crates/assistant-capabilities",
     "crates/assistant-plugins",
     "crates/assistant-llm",
     "crates/assistant-wasm",
@@ -28,5 +29,6 @@ wasmi = "2"
 
 assistant-contract = { path = "crates/assistant-contract" }
 assistant-core = { path = "crates/assistant-core" }
+assistant-capabilities = { path = "crates/assistant-capabilities" }
 assistant-plugins = { path = "crates/assistant-plugins" }
 assistant-llm = { path = "crates/assistant-llm" }

@@ -1,0 +1,15 @@
+[package]
+name = "assistant-capabilities"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Host capability implementations (timers, notes) shared by built-in and WASM plugins"
+
+[dependencies]
+assistant-contract.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

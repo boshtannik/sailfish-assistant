@@ -2,7 +2,7 @@
 
 A fully local assistant for Sailfish OS: a local LLM core with a text-first interface, extensible through community MCP plugins that safely control the phone through host capabilities.
 
-**Status:** text-only PC prototype + first WASM runtime slice. Core, contract, `timers`/`notes` plugins, `mcp-lint`, local OpenAI-compatible HTTP LLM adapter, and a `wasmi`-based WASM plugin loader/dispatcher (no host capability imports yet) are implemented.
+**Status:** text-only PC prototype + WASM runtime with host capability bridge. Core, contract, shared `timers`/`notes` capabilities, built-in plugins, `mcp-lint`, local OpenAI-compatible HTTP LLM adapter, and a `wasmi`-based WASM plugin loader/dispatcher with `sailfish.capability` host imports (effective-grant checks) are implemented. A compiled Rust SDK/example plugin is next.
 > **LLM note:** inference currently runs in an **external local server** (e.g. llama.cpp server / Ollama-compatible) over loopback HTTP; the Rust code is the adapter/client. Embedded/on-device inference is Stage 3 of the roadmap.
 
 This is a clean start. The earlier `glas` design is not carried forward as an architectural constraint.
@@ -79,9 +79,10 @@ Current prototype layout:
 
 - `crates/assistant-contract` — contract types, strict JSON Schema helper, result/error envelopes, validation, generated help/docs
 - `crates/assistant-core` — model trait, transcript/audit, plugin registry, risk-based confirmation policy, bounded tool loop
-- `crates/assistant-plugins` — `timers` (in-memory PC backend) and `notes` (plain `.txt` files)
+- `crates/assistant-capabilities` — shared `TimerStore`/`NotesStore`/`HostCapabilities` used by built-in and WASM plugins
+- `crates/assistant-plugins` — `timers` (in-memory PC backend) and `notes` (plain `.txt` files) metadata/tool wrappers
 - `crates/assistant-llm` — local OpenAI-compatible `/v1/chat/completions` adapter with tool-call support, loopback-only
-- `crates/assistant-wasm` — `wasmi` sandboxed WASM plugin runtime prototype (ABI v0; host capability imports not yet)
+- `crates/assistant-wasm` — `wasmi` sandboxed WASM plugin runtime prototype (ABI v0 + `sailfish.capability` host import)
 - `crates/mcp-lint` — strict contract checker, badge printer, docs generator
 - `crates/assistant-cli` — interactive text CLI + scripted demo; deterministic dev model or `--llm-model` for a local server
 

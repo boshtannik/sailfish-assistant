@@ -1,5 +1,4 @@
-use std::collections::BTreeMap;
-
+use assistant_capabilities::{EmptyArgs, TimerCreateArgs, TimerIdArgs, TimerStore};
 use assistant_contract::{
     parse_args, render_help, strict_schema, tool_metadata, ErrorCode, Manifest, PackageMetadata,
     Plugin, RiskClass, Runtime, ToolError, ToolResult,
@@ -15,38 +14,9 @@ struct HelpArgs {
     tool: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct TimerCreateArgs {
-    /// Short title describing the timer.
-    title: String,
-    /// Positive duration in seconds.
-    duration_seconds: u64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct TimerIdArgs {
-    /// Timer id returned by `timers_create` or `timers_list`.
-    id: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct EmptyArgs {}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-struct Timer {
-    id: String,
-    title: String,
-    duration_seconds: u64,
-    state: String,
-}
-
 pub struct TimersPlugin {
     metadata: PackageMetadata,
-    timers: BTreeMap<String, Timer>,
-    next_id: u64,
+    store: TimerStore,
 }
 
 impl Default for TimersPlugin {
@@ -59,8 +29,7 @@ impl TimersPlugin {
     pub fn new() -> Self {
         Self {
             metadata: timers_metadata(),
-            timers: BTreeMap::new(),
-            next_id: 1,
+            store: TimerStore::new(),
         }
     }
 
@@ -68,72 +37,6 @@ impl TimersPlugin {
         ToolResult::success(json!({
             "markdown": render_help(&self.metadata, args.tool.as_deref())
         }))
-    }
-
-    fn create(&mut self, args: TimerCreateArgs) -> ToolResult {
-        let title = args.title.trim();
-        if title.is_empty() || title.chars().count() > 120 {
-            return failure(
-                ToolError::new(
-                    ErrorCode::InvalidArgument,
-                    "title must be 1..=120 characters",
-                )
-                .with_field("title")
-                .retryable(true),
-            );
-        }
-        if args.duration_seconds == 0 {
-            return failure(
-                ToolError::new(
-                    ErrorCode::InvalidArgument,
-                    "duration_seconds must be a positive integer",
-                )
-                .with_field("duration_seconds")
-                .retryable(true),
-            );
-        }
-
-        let id = format!("t{}", self.next_id);
-        self.next_id += 1;
-        let timer = Timer {
-            id: id.clone(),
-            title: title.to_string(),
-            duration_seconds: args.duration_seconds,
-            state: "active".to_string(),
-        };
-        self.timers.insert(id, timer.clone());
-        ToolResult::success(json!({ "timer": timer }))
-    }
-
-    fn list(&self) -> ToolResult {
-        let timers: Vec<&Timer> = self.timers.values().collect();
-        ToolResult::success(json!({ "timers": timers }))
-    }
-
-    fn get(&self, args: TimerIdArgs) -> ToolResult {
-        match self.timers.get(&args.id) {
-            Some(timer) => ToolResult::success(json!({ "timer": timer })),
-            None => failure(
-                ToolError::new(
-                    ErrorCode::NotFound,
-                    format!("timer `{}` was not found", args.id),
-                )
-                .with_field("id"),
-            ),
-        }
-    }
-
-    fn cancel(&mut self, args: TimerIdArgs) -> ToolResult {
-        match self.timers.remove(&args.id) {
-            Some(_) => ToolResult::success(json!({ "id": args.id, "cancelled": true })),
-            None => failure(
-                ToolError::new(
-                    ErrorCode::NotFound,
-                    format!("timer `{}` was not found", args.id),
-                )
-                .with_field("id"),
-            ),
-        }
     }
 }
 
@@ -145,17 +48,30 @@ impl Plugin for TimersPlugin {
     fn call(&mut self, tool: &str, arguments: Value) -> ToolResult {
         match tool {
             "timers_help" => parse_args(arguments).map_or_else(failure, |args| self.help(args)),
-            "timers_create" => parse_args(arguments).map_or_else(failure, |args| self.create(args)),
-            "timers_list" => {
-                parse_args(arguments).map_or_else(failure, |_args: EmptyArgs| self.list())
-            }
-            "timers_get" => parse_args(arguments).map_or_else(failure, |args| self.get(args)),
-            "timers_cancel" => parse_args(arguments).map_or_else(failure, |args| self.cancel(args)),
-            _ => failure(ToolError::new(
-                ErrorCode::NotFound,
-                format!("unknown timers tool `{tool}`"),
-            )),
+            "timers_create" => parse_args(arguments)
+                .map_or_else(failure, |args: TimerCreateArgs| {
+                    to_result(self.store.create(args))
+                }),
+            "timers_list" => parse_args(arguments).map_or_else(failure, |_args: EmptyArgs| {
+                ToolResult::success(self.store.list())
+            }),
+            "timers_get" => parse_args(arguments)
+                .map_or_else(failure, |args: TimerIdArgs| to_result(self.store.get(args))),
+            "timers_cancel" => parse_args(arguments).map_or_else(failure, |args: TimerIdArgs| {
+                to_result(self.store.cancel(args))
+            }),
+            _ => failure(
+                ToolError::new(ErrorCode::NotFound, format!("unknown timers tool `{tool}`"))
+                    .retryable(false),
+            ),
         }
+    }
+}
+
+fn to_result(result: Result<Value, ToolError>) -> ToolResult {
+    match result {
+        Ok(data) => ToolResult::success(data),
+        Err(error) => ToolResult::failure(error),
     }
 }
 

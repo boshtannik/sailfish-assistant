@@ -17,6 +17,11 @@ use serde_json::Value;
 pub trait Plugin: Send {
     fn metadata(&self) -> PackageMetadata;
     fn call(&mut self, tool: &str, arguments: Value) -> ToolResult;
+
+    /// Host calls this after registration/permission grants so plugins that enforce
+    /// their own host capabilities (e.g. WASM host imports) know the effective grants.
+    /// Built-in plugins rely on the registry's pre-call permission check and can ignore it.
+    fn set_granted_permissions(&mut self, _permissions: &[String]) {}
 }
 
 /// Contract version targeted by this crate.

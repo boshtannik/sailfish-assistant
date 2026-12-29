@@ -14,7 +14,7 @@ dealloc(ptr: i32, len: i32) -> ()
 call_tool(req_ptr: i32, req_len: i32) -> i64
 ```
 
-No host imports are allowed in ABI v0. Host capability imports (timers, notes, etc.) will be added in the next ABI revision; v0 is currently sufficient to prove sandboxed loading, dispatch, result validation, and fuel metering.
+Modules that only do local computation may have no imports. To access OS capabilities (timers, notes, etc.) a module can import the host capability function described below.
 
 ## Call protocol
 
@@ -48,6 +48,38 @@ result_len = packed & 0xffffffff
 {"ok":false,"error":{"code":"not_found","message":"note not found","retryable":false}}
 ```
 
+## Host capability import
+
+Modules may import one host function:
+
+```wat
+(import "sailfish" "capability"
+  (func $cap (param req_ptr i32) (param req_len i32)
+             (param out_ptr i32) (param out_cap i32) (result i32)))
+```
+
+The plugin writes a JSON request at `req_ptr`/`req_len`:
+
+```json
+{"capability":"notes.get","arguments":{"id":"Shopping"}}
+```
+
+The host writes a `ToolResult` JSON envelope to `out_ptr`/`out_cap` and returns the number of bytes written, or a negative host-level error:
+
+- `-1` — invalid pointer, out-of-bounds memory, or broken host-side encoding
+- `-2` — output buffer too small (`out_cap < response length`; write capabilities require at least 65,536 bytes before any side effect is attempted)
+
+Capability names and required permissions:
+
+| Capability | Required permission |
+|---|---|
+| `timers.create`, `timers.cancel` | `timers.write` |
+| `timers.list`, `timers.get` | `timers.read` |
+| `notes.create`, `notes.append` | `notes.write` |
+| `notes.list`, `notes.search`, `notes.get` | `notes.read` |
+
+The host checks permissions against the **effective granted** permission set of the registered plugin (not just what the plugin's manifest declares). If a grant is missing, the host still writes a normal `ToolResult` failure (`permission_denied`) into the output buffer. Unknown capabilities return a `not_found` envelope. Read capabilities may return large JSON (e.g. a 1 MiB note body); plugins should allocate an output buffer large enough (up to the host's 4 MiB response limit).
+
 ## Limits and failure behavior
 
 - Requests larger than 1 MiB are rejected before entering WASM.
@@ -63,8 +95,8 @@ result_len = packed & 0xffffffff
 
 ## Not yet implemented
 
-- Host capability imports (calling back into the assistant for timers/notes/etc.)
 - WASI
 - Plugin SDK/export macros
 - Native fallback loader
 - Real compiled community plugin package (`mcp.toml` + metadata + wasm)
+- Multiple/async capability calls or streaming; v0 capability calls are synchronous request/response

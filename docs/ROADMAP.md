@@ -2,7 +2,7 @@
 
 Status: 2026-12-29. Legend: `[x]` done, `[~]` in progress / partial, `[ ]` planned.
 
-**Current position:** end of Stage 1 PC prototype + first slice of Stage 2 (WASM runtime spike). The local LLM is currently reached through a **local OpenAI-compatible HTTP server**, not an embedded inference library; embedded inference is Stage 3.
+**Current position:** Stage 2 in progress — WASM runtime, fuel metering and host capability bridge (timers/notes) work; next is the plugin SDK/macros + real compiled example plugin/package flow. The local LLM is currently reached through a **local OpenAI-compatible HTTP server**, not an embedded inference library; embedded inference is Stage 3.
 
 ## Stage 0 — Foundation and contracts
 
@@ -31,11 +31,11 @@ Status: 2026-12-29. Legend: `[x]` done, `[~]` in progress / partial, `[ ]` plann
 
 - [x] `wasmi` runtime prototype (`crates/assistant-wasm`): load module, call tool, parse `ToolResult`, fuel metering, trap isolation
 - [x] WASM ABI v0 prototype (`docs/WASM_ABI.md`): exported `memory`, `alloc`, `dealloc`, `call_tool`
-- [ ] Host capability imports / bridge for WASM plugins (timers/notes access from inside the sandbox)
+- [x] Host capability imports/bridge for WASM plugins (`sailfish.capability`), shared `assistant-capabilities` backends for timers/notes, effective-grant permission checks
 - [ ] Rust plugin SDK/macros: typed tool definitions → metadata, help, WASM exports
 - [ ] Package directory loading + install-time `mcp-lint` validation/badge in the host
 - [ ] Native fallback loader (per-architecture binaries)
-- [ ] Example community WASM plugin and template
+- [ ] Example community WASM plugin compiled from Rust and template
 - [ ] Multi-version contract/validator registry tests
 
 ## Stage 3 — On-device / embedded LLM backend  ← planned

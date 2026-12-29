@@ -55,7 +55,7 @@ impl PluginRegistry {
     /// Register a plugin with an explicit subset of its declared permissions granted.
     pub fn register(
         &mut self,
-        plugin: Box<dyn Plugin>,
+        mut plugin: Box<dyn Plugin>,
         granted_permissions: impl IntoIterator<Item = impl Into<String>>,
     ) -> Result<(), RegistryError> {
         let metadata = plugin.metadata();
@@ -99,6 +99,8 @@ impl PluginRegistry {
             }
             granted.insert(permission);
         }
+        let granted_vec: Vec<String> = granted.iter().cloned().collect();
+        plugin.set_granted_permissions(&granted_vec);
 
         let plugin_index = self.plugins.len();
         for (tool_index, tool) in metadata.tools.iter().enumerate() {

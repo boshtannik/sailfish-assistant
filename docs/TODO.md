@@ -55,8 +55,10 @@
 - [ ] `mcp.toml` manifest loading / package directory layout (`mcp.toml` + generated metadata) in `mcp-lint` (currently metadata JSON includes manifest)
 - [ ] Rust derive/macro SDK for typed tools and auto-generated `<resource>_help`
 - [x] WASM plugin loader prototype (`wasmi`): load module, call tool, validate `ToolResult`, fuel metering, limits, trap handling
-- [ ] Host capability bridge/imports for WASM plugins (timers/notes access from inside sandbox)
+- [x] Shared host capabilities crate (`assistant-capabilities`) for timers/notes
+- [x] Host capability bridge/imports for WASM plugins (`sailfish.capability`), effective-grant permission checks, write output-buffer preflight
 - [ ] Rust plugin SDK/macros for typed tools + metadata/help + WASM exports
+- [ ] Compile a real example WASM plugin from Rust and run it end-to-end
 - [ ] Package-dir loading (`mcp.toml` + metadata + `.wasm`) in `mcp-lint` and host install flow
 - [ ] Native fallback manifest/runtime support
 - [ ] Example community plugin template

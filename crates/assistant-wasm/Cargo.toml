@@ -6,6 +6,7 @@ rust-version.workspace = true
 description = "Sandboxed WASM plugin runtime prototype for Sailfish Assistant MCP plugins"
 
 [dependencies]
+assistant-capabilities.workspace = true
 assistant-contract.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

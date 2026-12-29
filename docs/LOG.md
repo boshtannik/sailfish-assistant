@@ -73,4 +73,17 @@ Reviewed the docs as a new project member and adjusted:
   - missing exports/imports rejected at load; runtime must be `wasm`
 - Added `docs/WASM_ABI.md` and D-023/D-024.
 - 7 WASM tests passing, including integration through `Core` + `PluginRegistry`; full workspace tests: 37 passing.
-- Not yet: host capability imports, WASM SDK/macros, package-dir loading in `mcp-lint`/host install flow, native fallback.
+- Not yet: WASM SDK/macros, package-dir loading in `mcp-lint`/host install flow, native fallback.
+
+## 2026-12-29 — WASM host capability bridge (timers/notes)
+
+- Added `crates/assistant-capabilities`: shared `TimerStore`, `NotesStore`, `HostCapabilities`, and argument types/schemas; dispatch for `timers.*` and `notes.*` capabilities with required-permission mapping.
+- Refactored `assistant-plugins` (`TimersPlugin`, `NotesPlugin`) to call the shared capability stores; existing metadata/tool behavior and tests preserved.
+- Extended `Plugin` trait with `set_granted_permissions` (default no-op); `PluginRegistry::register` now supplies effective grants to plugins that enforce host capabilities.
+- Extended `assistant-wasm` with the `sailfish.capability` import (`req_ptr, req_len, out_ptr, out_cap -> bytes written`):
+  - checks effective granted permission for the requested capability, returns structured `permission_denied`/`not_found` envelopes
+  - dispatches to shared `HostCapabilities` (notes/timers)
+  - validates memory bounds; write capabilities require >= 64 KiB output capacity before any side effect
+  - keeps ABI v0 exports unchanged; modules without capability calls still work
+- Added 3 WASM capability tests: note read through WASM/core integration, permission grant enforcement, unknown capability envelope.
+- Full workspace: **40 tests passing**, clippy clean. Updated `docs/WASM_ABI.md`, roadmap, decisions (D-025), README, TODO.
