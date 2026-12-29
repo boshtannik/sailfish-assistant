@@ -66,6 +66,11 @@ cargo run -p assistant-cli -- --notes-dir /tmp/sa-notes --demo
 cargo run -p assistant-cli -- --notes-dir /tmp/sa-notes \
   --llm-model local-model --llm-url http://127.0.0.1:8080/v1
 
+# Install/inspect the compiled example WASM package at startup
+# (without --yes it prompts per requested permission)
+cargo run -p assistant-cli -- --notes-dir /tmp/sa-notes \
+  --install-package examples/wasm-example-plugin/package --yes --demo
+
 # Export generated package metadata for the built-in reference plugins
 cargo run -p assistant-plugins --bin export_metadata -- target/metadata
 

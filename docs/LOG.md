@@ -99,3 +99,19 @@ Reviewed the docs as a new project member and adjusted:
 - Tested compiled example package through `assistant-wasm` + `PluginRegistry` + `Core`: reads note, appends note, generates help docs, and denies calls without grant.
 - Raised default WASM fuel per call from 1,000,000 to 10,000,000 (generated help/docs at runtime exceeded 1M; runaway-loop test still traps with low configured fuel).
 - Full workspace: **44 tests passing** (1 doc test ignored), clippy clean. Updated docs/README/roadmap/decisions (D-026)/TODO.
+
+## 2026-12-29 — Shared package inspection and CLI package install flow
+
+- Moved package loading/inspection into `assistant-contract::package`:
+  - loads package dirs (`mcp.toml` + `metadata.json` + artifact) or standalone metadata JSON
+  - checks manifest equality, artifact safety/existence, contract validation
+  - computes deterministic SHA-256 package hash
+  - checks host architecture compatibility and formats host badge
+  - `mcp-lint` now uses this shared code; `check --format json` includes hash/arch/badge
+- Added `assistant-cli --install-package <dir>` (repeatable) + `--yes`:
+  - prints badge, hash, diagnostics; refuses invalid or architecture-incompatible packages
+  - prompts per requested permission without `--yes`, or grants all with `--yes`
+  - loads `WasmPlugin` with shared `HostCapabilities` and registers it with the exact granted subset
+  - native fallback packages are refused for now (clear message)
+- Added CLI tests for automated grant and interactive per-permission prompt (deny read, grant write).
+- Full workspace: **46 tests passing**, clippy clean, fmt clean. Updated docs/README/roadmap/decisions (D-027)/TODO.

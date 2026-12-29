@@ -1,11 +1,10 @@
 use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result};
 use assistant_contract::{
-    has_errors, render_markdown_docs, validate_package, Diagnostic, Manifest, PackageMetadata,
-    Runtime, Severity,
+    host_architecture, inspect_package, render_markdown_docs, Diagnostic, Severity,
 };
 use clap::{Parser, Subcommand};
 use serde_json::json;
@@ -22,7 +21,7 @@ struct Cli {
 
 #[derive(Subcommand, Debug)]
 enum Command {
-    /// Validate a package metadata JSON file (or a directory containing metadata.json)
+    /// Validate a package metadata JSON file or package directory (mcp.toml + metadata.json + artifact)
     Check {
         package: PathBuf,
         /// Validate as if targeting this exact contract version (e.g. 0.1)
@@ -56,52 +55,44 @@ fn main() -> ExitCode {
 
 fn run() -> Result<bool> {
     let cli = Cli::parse();
+    let host_arch = host_architecture();
     match cli.command {
         Command::Check {
             package,
             contract,
             format,
         } => {
-            let metadata = load_package(&package)?;
-            let diagnostics = validate_package(&metadata, contract.as_deref());
-            let ok = !has_errors(&diagnostics);
+            let inspection = inspect_package(&package, host_arch, contract.as_deref())?;
+            let ok = inspection.lint_ok;
             if format == "json" {
                 let payload = json!({
                     "ok": ok,
-                    "badge": badge(&metadata, ok),
-                    "diagnostics": diagnostics_to_json(&diagnostics),
+                    "badge": inspection.badge,
+                    "host_arch": inspection.host_arch,
+                    "architecture_supported": inspection.architecture_supported,
+                    "package_hash": inspection.package_hash,
+                    "diagnostics": diagnostics_to_json(&inspection.diagnostics),
                 });
                 println!("{}", serde_json::to_string_pretty(&payload)?);
             } else {
-                print_diagnostics(&diagnostics);
-                if ok {
-                    println!("{}", badge(&metadata, true));
-                    if !diagnostics.is_empty() {
-                        println!("warnings: {}", diagnostics.len());
-                    }
-                } else {
-                    println!("{}", badge(&metadata, false));
+                print_diagnostics(&inspection.diagnostics);
+                println!("{}", inspection.badge);
+                if ok && !inspection.diagnostics.is_empty() {
+                    println!("warnings: {}", inspection.diagnostics.len());
                 }
             }
             Ok(ok)
         }
         Command::Docs { package, out } => {
-            let metadata = load_package(&package)?;
-            let diagnostics = validate_package(&metadata, None);
-            if has_errors(&diagnostics) {
-                print_diagnostics(&diagnostics);
+            let inspection = inspect_package(&package, host_arch, None)?;
+            if !inspection.lint_ok {
+                print_diagnostics(&inspection.diagnostics);
                 return Ok(false);
             }
-            let markdown = render_markdown_docs(&metadata);
+            let markdown = render_markdown_docs(&inspection.metadata);
             match out {
                 Some(path) => {
-                    if let Some(parent) = path.parent() {
-                        if !parent.as_os_str().is_empty() {
-                            fs::create_dir_all(parent)?;
-                        }
-                    }
-                    fs::write(&path, markdown)
-                        .with_context(|| format!("writing {}", path.display()))?;
+                    write_output(&path, &markdown)?;
                     println!("wrote {}", path.display());
                 }
                 None => print!("{markdown}"),
@@ -109,110 +100,23 @@ fn run() -> Result<bool> {
             Ok(true)
         }
         Command::Badge { package } => {
-            let metadata = load_package(&package)?;
-            let diagnostics = validate_package(&metadata, None);
-            let ok = !has_errors(&diagnostics);
-            println!("{}", badge(&metadata, ok));
-            if !ok {
-                print_diagnostics(&diagnostics);
+            let inspection = inspect_package(&package, host_arch, None)?;
+            println!("{}", inspection.badge);
+            if !inspection.lint_ok {
+                print_diagnostics(&inspection.diagnostics);
             }
-            Ok(ok)
+            Ok(inspection.lint_ok)
         }
     }
 }
 
-fn load_package(path: &Path) -> Result<PackageMetadata> {
-    if path.is_dir() {
-        return load_package_dir(path);
-    }
-    let text = fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-    serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))
-}
-
-fn load_package_dir(dir: &Path) -> Result<PackageMetadata> {
-    let manifest_path = dir.join("mcp.toml");
-    let manifest_text = fs::read_to_string(&manifest_path)
-        .with_context(|| format!("reading {}", manifest_path.display()))?;
-    let manifest = Manifest::from_toml_str(&manifest_text)
-        .with_context(|| format!("parsing {}", manifest_path.display()))?;
-
-    let metadata_path = dir.join("metadata.json");
-    let metadata_text = fs::read_to_string(&metadata_path)
-        .with_context(|| format!("reading {}", metadata_path.display()))?;
-    let metadata: PackageMetadata = serde_json::from_str(&metadata_text)
-        .with_context(|| format!("parsing {}", metadata_path.display()))?;
-
-    if metadata.manifest != manifest {
-        bail!("manifest in mcp.toml does not match manifest in metadata.json");
-    }
-    verify_artifacts(&manifest, dir)?;
-    Ok(metadata)
-}
-
-fn verify_artifacts(manifest: &Manifest, dir: &Path) -> Result<()> {
-    match manifest.runtime {
-        Runtime::Wasm => {
-            let entry = manifest
-                .entry
-                .as_deref()
-                .context("wasm package has no entry in mcp.toml")?;
-            let relative = safe_relative_path(entry)?;
-            let artifact = dir.join(relative);
-            if !artifact.is_file() {
-                bail!("missing wasm artifact `{}`", artifact.display());
-            }
-        }
-        Runtime::Native => {
-            for (arch, bin) in &manifest.bins {
-                let relative = safe_relative_path(bin)?;
-                let artifact = dir.join(relative);
-                if !artifact.is_file() {
-                    bail!(
-                        "missing native artifact for `{arch}`: `{}`",
-                        artifact.display()
-                    );
-                }
-            }
+fn write_output(path: &Path, markdown: &str) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)?;
         }
     }
-    Ok(())
-}
-
-fn safe_relative_path(path: &str) -> Result<&Path> {
-    let relative = Path::new(path);
-    if relative.as_os_str().is_empty()
-        || relative.is_absolute()
-        || relative
-            .components()
-            .any(|component| !matches!(component, Component::Normal(_)))
-    {
-        bail!("artifact path must be a relative path without `..`: `{path}`");
-    }
-    Ok(relative)
-}
-
-fn badge(metadata: &PackageMetadata, ok: bool) -> String {
-    if !ok {
-        return "mcp-lint failed".to_string();
-    }
-    let manifest = &metadata.manifest;
-    let arch = if manifest.architectures.is_empty() {
-        "no architectures".to_string()
-    } else {
-        manifest.architectures.join(", ")
-    };
-    let runtime = match manifest.runtime {
-        assistant_contract::Runtime::Wasm => "WASM (all architectures)",
-        assistant_contract::Runtime::Native => "native",
-    };
-    if manifest.runtime == assistant_contract::Runtime::Wasm {
-        format!("mcp-lint ✓ · contract {} · {}", manifest.contract, runtime)
-    } else {
-        format!(
-            "mcp-lint ✓ · contract {} · {} ({})",
-            manifest.contract, runtime, arch
-        )
-    }
+    fs::write(path, markdown).with_context(|| format!("writing {}", path.display()))
 }
 
 fn print_diagnostics(diagnostics: &[Diagnostic]) {

@@ -1,14 +1,19 @@
 use std::io::{self, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
-use anyhow::Result;
-use assistant_contract::ToolResult;
+use anyhow::{bail, Context, Result};
+use assistant_capabilities::HostCapabilities;
+use assistant_contract::{
+    host_architecture, inspect_package, Manifest, Runtime, Severity, ToolResult,
+};
 use assistant_core::{
     AutoConfirm, ConfirmationHandler, ConfirmationRequest, Core, Model, ModelAction, ModelContext,
     ModelError, PluginRegistry, TranscriptItem,
 };
 use assistant_llm::{OpenAiLocalConfig, OpenAiLocalModel};
 use assistant_plugins::{NotesPlugin, TimersPlugin};
+use assistant_wasm::{WasmPlugin, WasmPluginConfig};
 use clap::Parser;
 use serde_json::{json, Value};
 
@@ -27,13 +32,23 @@ struct Args {
     /// Local OpenAI-compatible base URL (loopback only; default http://127.0.0.1:8080/v1)
     #[arg(long)]
     llm_url: Option<String>,
+    /// Install a WASM plugin package directory at startup (repeatable)
+    #[arg(long = "install-package", value_name = "DIR")]
+    install_packages: Vec<PathBuf>,
+    /// Grant all requested permissions for --install-package packages without prompting
+    #[arg(long)]
+    yes: bool,
 }
 
 fn main() -> Result<()> {
     let args = Args::parse();
+    let capabilities = Arc::new(Mutex::new(HostCapabilities::new(&args.notes_dir)?));
     let mut registry = PluginRegistry::new();
     registry.register_with_all_permissions(Box::new(TimersPlugin::new()))?;
     registry.register_with_all_permissions(Box::new(NotesPlugin::open(&args.notes_dir)?))?;
+    for package_dir in &args.install_packages {
+        install_wasm_package(&mut registry, package_dir, capabilities.clone(), args.yes)?;
+    }
     let mut core = Core::new(registry);
 
     if args.demo {
@@ -94,6 +109,97 @@ fn main() -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn install_wasm_package(
+    registry: &mut PluginRegistry,
+    package_dir: &Path,
+    capabilities: Arc<Mutex<HostCapabilities>>,
+    auto_yes: bool,
+) -> Result<()> {
+    let host_arch = host_architecture();
+    let inspection = inspect_package(package_dir, host_arch, None)?;
+    let plugin_id = &inspection.metadata.manifest.id;
+    println!("Package `{plugin_id}`:");
+    println!("  {}", inspection.badge);
+    println!("  hash: {}", inspection.package_hash);
+    for diagnostic in &inspection.diagnostics {
+        let label = match diagnostic.severity {
+            Severity::Error => "error",
+            Severity::Warning => "warning",
+        };
+        println!(
+            "  {label}[{}] {}: {}",
+            diagnostic.code, diagnostic.path, diagnostic.message
+        );
+    }
+    if !inspection.lint_ok {
+        bail!(
+            "package `{}` failed mcp-lint validation; not installed",
+            package_dir.display()
+        );
+    }
+    if !inspection.architecture_supported {
+        bail!("package `{plugin_id}` does not support host architecture `{host_arch}`");
+    }
+    if inspection.metadata.manifest.runtime != Runtime::Wasm {
+        bail!(
+            "package `{plugin_id}` is native; native fallback installation is not implemented yet"
+        );
+    }
+
+    let granted = if auto_yes {
+        inspection.metadata.manifest.permissions.clone()
+    } else {
+        prompt_permissions(&inspection.metadata.manifest)?
+    };
+
+    let plugin = WasmPlugin::from_package_dir_with_capabilities(
+        &inspection.metadata,
+        package_dir,
+        capabilities,
+        WasmPluginConfig::default(),
+    )
+    .with_context(|| {
+        format!(
+            "loading plugin `{plugin_id}` from {}",
+            package_dir.display()
+        )
+    })?;
+    registry
+        .register(Box::new(plugin), granted.clone())
+        .map_err(|error| anyhow::anyhow!("registering plugin `{plugin_id}`: {error}"))?;
+
+    let granted_text = if granted.is_empty() {
+        "(none)".to_string()
+    } else {
+        granted.join(", ")
+    };
+    println!("Installed plugin `{plugin_id}` with permissions: {granted_text}");
+    Ok(())
+}
+
+fn prompt_permissions(manifest: &Manifest) -> Result<Vec<String>> {
+    if manifest.permissions.is_empty() {
+        return Ok(Vec::new());
+    }
+    println!("Plugin `{}` requests permissions:", manifest.id);
+    for permission in &manifest.permissions {
+        println!("  - {permission}");
+    }
+    let mut granted = Vec::new();
+    for permission in &manifest.permissions {
+        print!("Grant `{permission}`? [y/N]: ");
+        io::stdout().flush()?;
+        let mut answer = String::new();
+        if io::stdin().read_line(&mut answer)? == 0 {
+            break;
+        }
+        if matches!(answer.trim().to_lowercase().as_str(), "y" | "yes") {
+            granted.push(permission.clone());
+        }
+    }
+    Ok(granted)
 }
 
 const DEMO_INPUTS: &[&str] = &[

@@ -60,7 +60,9 @@
 - [x] WASM SDK helper crate (`assistant-wasm-sdk`): `export_plugin!`, host capability helper, contract re-exports
 - [x] Real compiled Rust→WASM example plugin (`examples/wasm-example-plugin`) with package + build script
 - [x] Package-dir loading (`mcp.toml` + metadata + artifact checks) in `mcp-lint`
-- [ ] Host/CLI package install flow: load package dir, run same validation, show badge, grant permissions, register plugin
+- [x] Host/CLI package install flow: load package dir, run same validation, show badge/hash, prompt/auto permissions, register WASM plugin
+- [ ] Share `HostCapabilities` state between built-in plugins and WASM bridge for timers (notes are file-backed and already shared)
+- [ ] Persist installed packages/grants (currently `--install-package` is per-session)
 - [ ] Derive/proc-macro SDK for metadata/tool schemas (reduce manual boilerplate)
 - [ ] Native fallback manifest/runtime support
 - [ ] Multi-version contract registry in host/linter (only 0.1 exists now)

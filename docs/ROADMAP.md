@@ -2,7 +2,7 @@
 
 Status: 2026-12-29. Legend: `[x]` done, `[~]` in progress / partial, `[ ]` planned.
 
-**Current position:** Stage 2 in progress — WASM runtime, host capability bridge, SDK exports, and a real compiled Rust→WASM example package work; package directories validate with `mcp-lint`. Next is wiring package-dir loading/install badge into the host/CLI and then moving toward Stage 3 (local model benchmarking / embedded backend). The local LLM is currently reached through a **local OpenAI-compatible HTTP server**, not an embedded inference library.
+**Current position:** Stage 2 in progress — WASM runtime, host capability bridge, SDK exports, compiled Rust→WASM example package, shared package inspection/badge/hash, and CLI package install (permission prompts, WASM registration) work. Next: share capability state between built-in and WASM plugins, derive SDK/native fallback, or move toward Stage 3 (real local model benchmarking / embedded backend). The local LLM is currently reached through a **local OpenAI-compatible HTTP server**, not an embedded inference library.
 
 ## Stage 0 — Foundation and contracts
 
@@ -26,7 +26,7 @@ Status: 2026-12-29. Legend: `[x]` done, `[~]` in progress / partial, `[ ]` plann
 - [ ] Benchmark/tune a real local model server with timers + notes
 - [ ] Persist transcript/audit to disk
 - [ ] Explicit prompt-injection regression test (tool output cannot bypass policy)
-- [ ] CLI/package install flow validating a downloaded package and showing the `mcp-lint` badge
+- [x] CLI/package install flow validating a downloaded package, showing badge/hash, prompting permissions and registering the WASM plugin
 
 ## Stage 2 — WASM plugin runtime and tooling  ← in progress
 
@@ -36,7 +36,9 @@ Status: 2026-12-29. Legend: `[x]` done, `[~]` in progress / partial, `[ ]` plann
 - [x] WASM SDK helper crate: `export_plugin!` macro, host capability helper, contract re-exports (`assistant-wasm-sdk`)
 - [x] Real compiled Rust→WASM example plugin package (`examples/wasm-example-plugin`, 353 KB wasm + metadata + `mcp.toml`)
 - [x] `mcp-lint check/docs/badge` supports package directories (`mcp.toml` + `metadata.json` + artifact; mismatch/missing artifact rejected)
-- [ ] Host/CLI package install flow: load package dir, validate with same checks, show badge, grant permissions, register plugin
+- [x] Host/CLI package install flow: load package dir, validate with same checks, show badge/hash, grant permissions, register plugin
+- [ ] Share capability state between built-in plugins and WASM host bridge (notes files are shared; in-memory timers currently are separate instances)
+- [ ] Persistent install registry / saved grants on disk
 - [ ] Proc-macro/derive SDK to reduce manual metadata boilerplate
 - [ ] Native fallback loader (per-architecture binaries)
 - [ ] Multi-version contract/validator registry tests
