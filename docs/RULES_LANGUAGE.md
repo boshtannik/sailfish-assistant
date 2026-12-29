@@ -1,16 +1,21 @@
-# Sailfish Rules Language — v1
+# Sailfish Rules Language — v2
 
-A small declarative language for describing English voice/text commands and binding them to actions. The parser, type checker, matcher and fuzzy fallback live in the Rust host; skills provide only `commands.en.toml` templates (plus their own WASM action binary for external skills).
+A small declarative language for describing English templates and binding them to actions. The parser, type checker, matcher, predicate evaluator and fuzzy fallback live in the Rust host (`assistant-extensions`); users provide only TOML template packs.
 
-**Language version:** `1`
-**Host constant:** `RULE_LANGUAGE_VERSION = 1`
-**Source file:** `commands.en.toml` inside an extension directory
-**Compiler/checker:** `rulesc` (`cargo run -p assistant-extensions --bin rulesc -- …` or installed as `/usr/bin/rulesc` on Sailfish).
+**Latest language version:** `2`
+**Oldest accepted language version:** `1`
+**Host constants:** `RULE_LANGUAGE_VERSION = 2`, `MIN_RULE_LANGUAGE_VERSION = 1`
+**Source file:** `commands.en.toml` inside an extension package (or any standalone `.toml` template checked with `rulesc`)
+**Compiler/checker/template tester:** `rulesc` (`check`, `ast`, `match`, `language`; packaged at `/usr/bin/rulesc` on Sailfish).
 
-The `language_version` field is the compatibility contract. A host supports only its known version(s); any other value is rejected at compile/install/load with:
+The `language_version` field is the compatibility contract:
+
+- **Version 1** is the original token-template layer: lexicons, macros, patterns, typed slots, commands/actions/arguments/replies. All bundled built-in and example packs still declare `language_version = 1` and continue to load.
+- **Version 2** adds the typed semantic layer: `[is]` definitions, per-command `if` predicate guards, and optional `else` branches. New templates should declare `language_version = 2`.
+- A pack declaring `language_version = 1` is accepted only for the v1 subset; using v2 fields in a v1 pack is rejected with a clear error instead of silently ignoring a guard. Versions outside `1..=2` are rejected:
 
 ```text
-unsupported rules language_version 2 (host supports 1)
+unsupported rules language_version 99 (host supports 1..=2)
 ```
 
 ---
@@ -18,7 +23,7 @@ unsupported rules language_version 2 (host supports 1)
 ## 1. File structure
 
 ```toml
-language_version = 1
+language_version = 2
 locale = "en"
 
 [lexicons]
@@ -28,28 +33,50 @@ append_verb = ["add", "append"]
 
 [macros]
 # named reusable pattern fragments referenced as @name
-last_note = "@opt_article @last_word note"
+last_note = "[@article] last note"
+
+[is]
+# named values referenced as $name in `if` guards (alias table: [definitions])
+blocked_folder = "trash"
+
+[is.settings]
+enabled = true
 
 [[commands]]
 name = "note_append_latest"       # unique within this file
-action = "notes_append_latest"    # allowed action for this skill
+action = "notes_append_latest"    # action name returned to caller
 patterns = [
   "@append_verb {body:rest} (to|into) @last_note",
   "@append_verb @last_note (with|by) {body:rest}",
 ]
 arguments = { body = "{body}" }   # capture -> action arguments
 reply = "Note {result.note.id} updated." # optional; built-ins have defaults
+if = 'all($settings.enabled, not(equals($body, "forbidden")))'
+else = { reply = "Appending is disabled or that body is blocked." }
 ```
 
 Fields:
 
 | Field | Required | Meaning |
 |---|---:|---|
-| `language_version` | default `1` | DSL version; explicit `1` recommended |
+| `language_version` | default `2` | Latest DSL version; explicit version recommended |
 | `locale` | no | BCP-47-ish tag; currently English |
 | `lexicons` | no | map `name -> [pattern-fragment, …]`; each entry is parsed as an alternative |
 | `macros` | no | map `name -> pattern-fragment`, expanded inline |
+| `is` (alias `definitions`) | no | map `name -> TOML value`; referenced as `$name` in `if` guards (v2) |
 | `commands` | yes (can be empty in draft) | intent/rule entries |
+
+Command fields:
+
+| Field | Required | Meaning |
+|---|---:|---|
+| `name` | yes | unique command name in the pack |
+| `action` | yes | primary action name returned to caller |
+| `patterns` | yes | non-empty list of template patterns |
+| `arguments` | no | map action argument name -> template string rendered from captures |
+| `reply` | no | reply template for the primary branch |
+| `if` (aliases `when`, `condition`) | no | predicate expression evaluated after pattern capture (v2) |
+| `else` | no | optional branch when `if` is false; omitted means implicit empty/no-op (v2) |
 
 ---
 
@@ -81,6 +108,8 @@ Lexicons and macros contain pattern fragments parsed with the same grammar and m
 
 Punctuation outside literals (commas, colons, apostrophes, hyphens, etc.) is treated as a separator by the tokenizer. Input is tokenized into lowercase alphanumeric words; punctuation does not affect matching. Use patterns like `what's the time` and `whats the time` if apostrophe contraction tokens matter (the parser sees `what`, `s`, `the`, `time` for `what's`).
 
+**Pattern `and`/`or` are not boolean operators.** A pattern sequence is an ordered token sequence (`and` AST nodes), and `(a|b)` / `[a|b]` are alternative branches (`or` AST nodes). State/boolean logic uses the separate predicate layer in section 6 (`all`, `any`, `not`).
+
 ---
 
 ## 3. Slot types (host parsers)
@@ -98,7 +127,7 @@ Slots bind values into a capture map; `arguments` maps captures to the action pa
 | `{x:time_offset}` | `time_offset` | `in 2 hours`, `after half an hour`, `30 minutes ago`, `2 hours from now` | `{"seconds": i64}` signed |
 | `{x:digits}` | `digits` | one token consisting only of ASCII digits; captured as string | string |
 
-The duration/number/date/clock parsers are host Rust code; skills cannot define new slot types or parser code.
+The duration/number/date/clock parsers are Rust host code; packs cannot define new slot types or parser code.
 
 ---
 
@@ -133,9 +162,11 @@ Compile-time validation rejects:
 - duplicate command names
 - wrong `language_version`
 
+`else` branches may declare their own `arguments` using the same syntax; they are validated against every pattern of the command just like primary `arguments`.
+
 ---
 
-## 5. Commands, actions and isolation
+## 5. Commands and actions
 
 Each `[[commands]]` entry is one intent frame: action plus one or more patterns for its phrasings.
 
@@ -146,27 +177,145 @@ action = "timers_wake"
 patterns = [
   "@alarm_phrase [at|in|after|for] {when:duration}",
   "@alarm_phrase [at|in|after|for] {when:clock}",
-  "@alarm_phrase [at|in|after|for] {when:rest}", # clarification fallback
 ]
 arguments = { when = "{when}", title = "Wake up" }
 reply = "Wake-up alarm set in {result.wake_in} (id {result.timer.id})."
+# Optional v2 guard and else branch:
+# if = 'fact("alarms_enabled")'
+# else = { action = "timers_wake_fallback" }
 ```
 
-Policy enforced by the host installer/loader:
+### Action isolation (assistant host)
 
-- **Bundled built-ins** (`timers`, `notes`, `time`) are reserved IDs, use host actions only, and each may only call its allowlisted actions:
-  - `timers`: `timers_create`, `timers_wake`, `timers_list`, `timers_get`, `timers_cancel`
-  - `notes`: `notes_create`, `notes_list`, `notes_search`, `notes_get`, `notes_append`, `notes_append_latest`, `notes_delete`, `notes_read_latest`
-  - `time`: `system_time`, `system_date`
-- **External skills** must declare `runtime = "wasm"`, provide a loadable `entry` (conventionally `extension.wasm`), declare a non-empty own `actions` list in `extension.toml`, and every command `action` must be one of those own actions. They cannot reference built-in actions, another skill's actions, or another skill's lexicons/macros.
-- Action names must be globally unique among enabled external skills.
-- No cross-skill dependency/version resolver exists; a skill is self-contained.
+In this Sailfish Assistant host, actions are executed by the runtime after rendering `arguments` from captures:
+
+- **Built-in extensions (`timers`, `notes`, `time`)** may only reference their allowed host actions, and the same allowlist applies to an optional `else.action`.
+- **External extensions** declare their own `actions` in `extension.toml`; both the primary `action` and optional `else.action` must be in that own list. Referencing built-in actions or another extension's actions is rejected.
+- `system_*` actions are reserved for built-ins (`time` uses `system_time`/`system_date`).
+- Extension policy validation runs on install/load and in `rulesc check <extension-dir>`.
 
 ---
 
-## 6. Matching semantics
+## 6. Guards (`if`), branches (`else`), and definitions (`is`) — v2
 
-1. **Exact match first.** All input tokens must be consumed by the compiled literal/alternative/optional/slot graph. Patterns with multiple `or`/optional branches can form multiple candidate parse paths; evaluate combinations through the graph/DP rather than committing greedily to one branch, so a later exact 100% combination wins over earlier partial 15%/80% combinations. When multiple patterns match exactly, the higher compiled specificity score wins:
+A command can attach a **runtime predicate guard** evaluated after its pattern captures slots. The guard selects the primary branch or an optional `else` branch. It does not change pattern matching: the pattern engine still selects the matching command/pattern first, then the guard decides which action branch runs.
+
+### 6.1 Definitions (`[is]` / `[definitions]`)
+
+```toml
+[is]
+storage_ready = true
+blocked_folder = "trash"
+retry_limit = 3
+tags = ["work", "home"]
+
+[is.settings]
+enabled = true
+```
+
+- Values are ordinary TOML values: strings, numbers, booleans, arrays, tables.
+- Reference them in guards as `$name` or `$name.field` (for nested tables).
+- Captured slots take precedence over definitions with the same name (`$name` resolves from captures first, then definitions).
+- The compiler rejects unknown `$ref` roots and statically checks nested definition paths against the TOML values (e.g. `$settings.missing` is a compile error).
+
+### 6.2 Condition syntax
+
+```text
+condition      := "all(" condition ("," condition)* ")"
+                | "any(" condition ("," condition)* ")"
+                | "not(" condition ")"
+                | predicate_call
+                | value
+predicate_call := identifier "(" [value ("," value)*] ")"
+value          := string | number | "true" | "false" | "null"
+                | "$" identifier ("." identifier)*
+                | value_call
+value_call     := identifier "(" [value ("," value)*] ")"
+```
+
+- `all(...)` / `any(...)` / `not(...)` combine boolean conditions; `all()` and `any()` require at least one condition.
+- `predicate_call` invokes a host predicate and requires a boolean result.
+- `value_call` invokes a host function returning any JSON value, usable as a predicate argument (e.g. `greater(fact("count"), 0)`).
+- Strings may be double- or single-quoted; numbers, booleans and `null` are JSON-like literals.
+- TIP: In TOML, a literal single-quoted string avoids escaping inner double quotes:
+  `if = 'all(fact("writable"), not(equals($folder, "trash")))'`.
+
+### 6.3 Built-in predicates
+
+`BuiltinProvider` provides these predicates and can be given host facts (`--fact name=value` on the `rulesc` CLI or `BuiltinProvider::with_fact`):
+
+| Predicate | Arguments | Result |
+|---|---|---|
+| `fact(name)` | string | supplied fact value (`null` if absent) |
+| `equals(a, b)` / `equal(a, b)` | any, any | JSON equality |
+| `not_equals(a, b)` | any, any | JSON inequality |
+| `greater(a, b)` / `gt(a, b)` | numeric, numeric | `a > b` |
+| `greater_or_equal(a, b)` / `gte(a, b)` | numeric, numeric | `a >= b` |
+| `less(a, b)` / `lt(a, b)` | numeric, numeric | `a < b` |
+| `less_or_equal(a, b)` / `lte(a, b)` | numeric, numeric | `a <= b` |
+| `contains(container, needle)` | string+string, array+value, object+key | containment check |
+| `exists(value)` / `is_present(value)` | any | not `null` |
+| `is_null(value)` | any | is `null` |
+| `is_empty(value)` | null/string/array/object | empty or `null` |
+
+Predicate results must be booleans when used as conditions. Missing facts are `null`; a non-boolean in a condition context is reported as a guard evaluation error (see 6.5).
+
+### 6.4 Host predicates in Sailfish Assistant
+
+`HostPredicateProvider` adds the read-only `file_exists(path)` predicate (path exists on disk), available in both the app runtime and the `rulesc` template tester. The app runtime (`RuntimePredicateProvider`) additionally exposes current device state:
+
+| Predicate | Arguments | Result |
+|---|---|---|
+| `file_exists(path)` | string | path exists (read-only filesystem check) |
+| `note_exists(id)` | note id string or number | a Jolla Notes note with that id exists |
+| `timer_active(id)` / `timer_exists(id)` | timer id string or number | an active assistant timer/alarm with that id exists |
+
+These predicates only read state; they never create/delete notes or timers. The app runtime currently supplies no dynamic `fact(...)` values, so `fact(...)` returns `null` unless a host tool/CLI supplies it (use `[is]` definitions for constants in app packs). Hosts embedding the library can implement `PredicateProvider` and call `CompiledRules::find_match_with_provider` (or the free `find_match_with_provider` function).
+
+### 6.5 Runtime branch semantics
+
+After a pattern matches and captures its slots:
+
+1. If the command has no `if`, run normally with `branch = "direct"`.
+2. Evaluate the predicate with `$ref` values resolved from captures then `[is]` definitions.
+3. **True:** run the primary `action` / `arguments` / `reply` with `branch = "then"` and `condition = Some(true)`.
+4. **False:** use the `else` branch if declared, otherwise an implicit empty branch:
+   - `else = { action = "other", arguments = {...}, reply = "..." }` → use that action/arguments/reply, `branch = "else"`, `condition = Some(false)`.
+   - `else = { reply = "..." }` (no action) or `else = {}` → no action, `branch = "empty"`, optional message reply from `else`.
+   - No `else` field at all → implicit silent no-op: empty action, no arguments, `reply = None`, `branch = "empty"`.
+   - Primary action arguments/reply are never executed on a false guard.
+5. **Error** (unknown predicate, wrong arity/type, non-boolean result, etc.): fail closed exactly like a false guard (explicit `else` or empty no-op), recording `condition = None` and `condition_error = Some("...")`. Captures remain available in `RuleMatch.captures` for diagnostics or `else` argument rendering.
+
+In the Sailfish Assistant runtime:
+
+- A non-empty selected action is executed normally; `notes_delete` from either branch still goes through explicit yes/no confirmation.
+- If the selected branch is empty/no-action, `handle_text` returns `TurnResult { reply: else_reply_or_empty, trace: None }`. The GUI does not add an empty assistant chat bubble, so an implicit empty `else` is truly silent unless the pack provides `else = { reply = "..." }`.
+- Guard evaluation errors are logged to the app log (`guard evaluation error for command ...`) and fail closed.
+- Pending clarification resolution also checks new commands through the same runtime predicate provider.
+
+`RuleMatch` exposes `condition: Option<bool>`, `condition_error: Option<String>`, and `branch: String` (`direct` | `then` | `else` | `empty`). `captures` are always from the matched pattern; `arguments` are the templates of the selected branch, to be rendered with `render_arguments(&hit.arguments, &hit.captures)`.
+
+### 6.6 Guard validation
+
+Compile-time validation rejects:
+
+- malformed condition expressions
+- `$ref` to a name that is neither captured by every pattern of the command nor defined in `[is]`
+- accessing an unknown field on a typed slot (allowed fields follow section 4)
+- accessing a missing/non-object path in an `[is]` definition
+- `else` without `if`
+- `else` action set to an empty string
+- `else` with `arguments` but no `action`
+- invalid `else` argument bindings
+- `if` / `else` / `[is]` fields in a pack declaring `language_version = 1`
+
+Host policy validation additionally rejects `else.action` values that are not allowed for the extension (built-in allowlist or external extension's own declared actions).
+
+---
+
+## 7. Matching semantics
+
+1. **Exact match first.** All input tokens must be consumed by the compiled literal/alternative/optional/slot graph. When multiple patterns match exactly, the higher compiled specificity score wins:
    ```text
    score = required_literal_count * 100
          + sum(slot_weight) * 10
@@ -182,26 +331,28 @@ Policy enforced by the host installer/loader:
    - `rest` slots absorb content at no penalty
    - confidence = `matched_literal_weight / (required_literal_weight + extra_penalty)`
    - minimum confidence **0.76**; if two different actions/arguments are within **0.04**, no match is returned instead of guessing.
+3. **Guards run after pattern selection.** A guard never causes a different command/pattern to be selected; it only chooses the branch of the selected command.
 
 Clarification prompts are emitted when actions report missing/invalid/ambiguous arguments (pending state remembers the request; cancel phrases are accepted).
 
 ---
 
-## 7. Compiler tooling and AST
+## 8. Compiler tooling and AST
 
 ### `rulesc check`
 
 ```bash
 rulesc check path/to/commands.en.toml
 rulesc check path/to/extension-dir
-rulesc check --json path/to/draft.toml
+rulesc check --json path/to/commands.en.toml
 ```
 
-- On a `.toml` file: parses/compiles syntax, version, lexicons/macros, slots and argument bindings.
-- On an extension directory: additionally validates `extension.toml`, WASM loading and action ownership/isolation policy.
+- On a `.toml` file: parses/compiles syntax, version, lexicons/macros, slots, argument bindings, definitions, guard expressions and `else` branches.
+- On an extension directory: runs the same compiler plus manifest/action/isolation policy (including `else.action` allowlist/ownership).
 - Exit code `0` = valid, `1` = invalid, `2` = usage error.
 - `--json` prints one JSON object per path:
-  - success: `{"ok":true,"kind":"rules","path":"…","check":{…}}`
+  - success: `{"ok":true,"kind":"rules","path":"…","check":{"language_version":2,"locale":"en","lexicons":0,"macros":0,"definitions":2,"commands":2,"patterns":2,"guards":2}}`
+  - extension success: `{"ok":true,"kind":"extension","path":"…","check":{"id":"…","commands":1,"patterns":1,"lexicons":0,"macros":0,"definitions":1,"guards":1,"actions":["…"],"has_wasm":true,…}}`
   - error: `{"ok":false,"path":"…","error":"…"}`
 
 ### `rulesc ast`
@@ -211,42 +362,42 @@ rulesc ast path/to/commands.en.toml
 rulesc ast --compact path/to/commands.en.toml
 ```
 
-Returns the **expanded AST** as JSON (lexicons and macros resolved). Original pattern `source` strings are preserved so tools can map back to source. Schema:
+Returns the **expanded AST** as JSON (lexicons/macros/definitions resolved). Original pattern `source` strings are preserved so tools can map back to source. Commands include their parsed `if` predicate and `else` branch when present; top-level values are under `definitions`. Schema excerpt:
 
 ```json
 {
-  "language_version": 1,
+  "language_version": 2,
   "locale": "en",
   "lexicons": { "verb": ["add", "append"] },
   "macros": { "target": "[the] last note" },
+  "definitions": { "blocked_folder": "trash" },
   "commands": [
     {
-      "name": "demo",
-      "action": "demo_action",
-      "arguments": { "body": "{body}" },
-      "reply": "{result.message}",
+      "name": "archive_note",
+      "action": "notes_archive",
+      "arguments": { "folder": "{folder}" },
+      "reply": "Archived {folder}",
+      "if": {
+        "kind": "all",
+        "conditions": [
+          { "kind": "call", "name": "fact", "arguments": [{ "kind": "literal", "value": "writable" }] },
+          { "kind": "not", "condition": { "kind": "call", "name": "equals", "arguments": [
+            { "kind": "ref", "path": ["folder"] },
+            { "kind": "ref", "path": ["blocked_folder"] }
+          ] } }
+        ]
+      },
+      "else": { "action": null, "arguments": {}, "reply": "Blocked." },
       "patterns": [
         {
-          "source": "@verb {body:rest} to @target",
-          "score": 315,
+          "source": "archive note {folder}",
+          "score": 348,
           "ast": {
             "kind": "and",
             "children": [
-              {
-                "kind": "or",
-                "choices": [
-                  { "kind": "and", "children": [{ "kind": "literal", "text": "add" }] },
-                  { "kind": "and", "children": [{ "kind": "literal", "text": "append" }] }
-                ]
-              },
-              { "kind": "slot", "name": "body", "parser": "rest" },
-              { "kind": "literal", "text": "to" },
-              {
-                "kind": "optional",
-                "children": [{ "kind": "literal", "text": "the" }]
-              },
-              { "kind": "literal", "text": "last" },
-              { "kind": "literal", "text": "note" }
+              { "kind": "literal", "text": "archive" },
+              { "kind": "literal", "text": "note" },
+              { "kind": "slot", "name": "folder", "parser": "word" }
             ]
           }
         }
@@ -256,61 +407,76 @@ Returns the **expanded AST** as JSON (lexicons and macros resolved). Original pa
 }
 ```
 
-
-### `rulesc match` — template tester
-
-Test raw sentences against a `commands.en.toml` or an extension directory (uses `commands.en.toml` inside it), like an online regex checker:
-
-```bash
-rulesc match path/to/commands.en.toml "add milk to the last note"
-rulesc match --exact-only path/to/commands.en.toml "add milk to the last note"
-rulesc match --json path/to/rules.toml "sentence one"
-printf 'add milk to the last note\nset a timer for 5 minutes\nnonsense\n' \
-  | rulesc match path/to/rules.toml
-printf 'add milk to the last note\nnonsense\n' \
-  | rulesc match --json path/to/rules.toml
-```
-
-- With sentence arguments: tests that single sentence (multiple args are joined with spaces).
-- With no sentence arguments: reads newline-separated sentences from stdin and prints one result per line.
-- `--exact-only` disables fuzzy fallback, showing only exact template matches.
-- `--json` outputs `{rules, exact_only, all_matched, results:[...]}` where each result includes `input`, `matched`, and on a hit `command`, `action`, `arguments`, `captures`, `reply`, `score`, `confidence`, `approximate`.
-- Human output: `MATCH [exact 100%] <sentence> -> command=... action=... captures=...` or `NO MATCH <sentence>`.
-- Exit code `0` if every tested sentence matched, `1` if any sentence did not match or input/compiler failed, `2` on usage error.
-
-AST node kinds (natural-language operators):
+Pattern AST node kinds (natural-language operators):
 
 | `kind` | Fields | Meaning |
 |---|---|---|
 | `literal` | `text` | one exact word |
-| `and` | `children`: ordered node array | ordered sequence inside a pattern/branch |
-| `or` | `choices`: array of `and` nodes | alternative branches `(a|b)` or lexicon class |
+| `and` | `children`: ordered node array | ordered token sequence inside a pattern/branch |
+| `or` | `choices`: array of `and` nodes | alternative branches `(a\|b)` or lexicon class |
 | `optional` | `children`: node array | optional `[ … ]` (may match or skip) |
 | `slot` | `name`, `parser` | typed capture, e.g. `parser: "rest"`, `"clock"`, `"digits"` |
 
-`rulesc language` prints the host `language_version`.
+Predicate AST node kinds:
+
+| `kind` | Fields | Meaning |
+|---|---|---|
+| `all` | `conditions`: array | boolean conjunction |
+| `any` | `conditions`: array | boolean disjunction |
+| `not` | `condition` | boolean negation |
+| `call` | `name`, `arguments`: array of value nodes | predicate/value call |
+| `value` | `value`: value node | condition evaluating a boolean value/ref |
+| `literal` (value) | `value`: JSON scalar | string/number/bool/null constant |
+| `ref` (value) | `path`: array of segments | `$name` / `$name.field` reference |
+| `call` (value) | `name`, `arguments`: array of value nodes | value function call (e.g. `fact("count")`) |
+
+`rulesc language` prints the host language version and supported range (`language_version = 2`, `supported_language_versions = 1..=2`).
+
+### Template tester: `rulesc match`
+
+```bash
+rulesc match path/to/commands.en.toml "append milk to the last note"
+rulesc match path/to/extension-dir "what date in a week"
+rulesc match path/to/commands.en.toml "guarded command" --fact enabled=true
+rulesc match --json --fact enabled=true path/to/commands.en.toml "guarded command"
+rulesc match --exact-only path/to/commands.en.toml "append milk to the last note"
+printf 'append milk to the last note\nnonsense\n' | rulesc match path/to/commands.en.toml
+```
+
+- Without sentence arguments after the TOML/extension path, reads newline-separated sentences from stdin.
+- `--json` returns per-sentence results with `input`, `matched`, `command`, `action`, `arguments`, `captures`, `reply`, `score`, `confidence`, `approximate`, `condition`, `condition_error`, `branch`.
+- `--exact-only` disables fuzzy fallback.
+- `--fact name=value` supplies runtime facts for `BuiltinProvider.fact(...)`; use `--fact name=value` or `--fact=name=value` repeatedly. The value is parsed as JSON when valid (`true`, `false`, `null`, numbers, arrays, objects), otherwise treated as a string. `file_exists` evaluates against the local filesystem in the tester.
+- Exit code `0` only if every tested sentence matched (regardless of guard branch), `1` if any failed, `2` on usage errors.
+- Plain output includes the selected branch and guard result, e.g. `... -> command=demo action=primary_action branch=then guard=true captures={...}`; guard errors show `guard_error="..."`.
 
 ---
 
-## 8. Authoring checklist (humans and LLMs)
+## 9. Authoring checklist (humans and LLMs)
 
-1. Start with `language_version = 1` and `locale = "en"`.
+1. Start with `language_version = 2` (or `1` only for legacy token templates without guards/definitions) and `locale = "en"`.
 2. Define reusable words in `[lexicons]` and reusable sequences in `[macros]`.
-3. One `[[commands]]` per intent/action; use typed slots for numbers, durations, dates, clocks, time offsets and numeric ids.
-4. Bind `arguments`; include `|default` fallbacks for optional slots.
-5. Run `rulesc check --json draft.toml`; fix all errors until `ok: true`.
-6. Run `rulesc ast draft.toml` if you need to verify macro expansion/order.
-7. External skill: add `extension.toml` with `runtime = "wasm"`, `entry = "extension.wasm"`, and `actions = [...]` matching every command action and your WASM module; run `rulesc check path/to/extension-dir`.
-8. Keep skills self-contained: never reference built-in or another skill's actions, lexicons or macros.
+3. Define only known state constants in `[is]`; use `$name` / `$name.field` in guards.
+4. One `[[commands]]` per intent/action; use typed slots for numbers, durations, dates, clocks, time offsets and numeric ids.
+5. Bind `arguments`; include `|default` fallbacks for optional slots.
+6. Add `if = '...'` only for runtime boolean checks; keep token sequence in patterns (`and` is sequence, `all` is conjunction). Add `else` if false should run another action or reply; omitted `else` is a silent no-op.
+7. Keep action isolation: external extensions may only use their own declared actions in primary and `else` branches; built-ins must stay within their allowlisted host actions.
+8. Run `rulesc check --json draft.toml` (or `rulesc check --json path/to/extension-dir`); fix all errors until `ok: true`.
+9. Run `rulesc ast draft.toml` to verify macro expansion, guard AST and `else` branches.
+10. Test sentences with `rulesc match`; for guarded commands pass `--fact name=value` or use `file_exists(...)`, and inspect `branch`/`condition_error` (or use `--json`).
+11. Keep packs self-contained: lexicons/macros/definitions are scoped to one file.
 
 ### Minimal draft example
 
 ```toml
-language_version = 1
+language_version = 2
 locale = "en"
 
 [lexicons]
 greeting = ["say hello", "hello", "greet"]
+
+[is]
+polite = true
 
 [[commands]]
 name = "hello"
@@ -322,13 +488,16 @@ patterns = [
 ]
 arguments = { name = "{name|world}" }
 reply = "{result.message}"
+if = '$polite'
+else = { reply = "Not polite right now." }
 ```
 
 ---
 
-## 9. Versioning
+## 10. Versioning
 
-- `language_version` is mandatory for new skills and defaults to `1` for legacy files.
-- Additive compatible features keep version `1`.
-- Any breaking grammar/semantics change bumps the version and the host accepts the new version explicitly; older/newer packages are rejected with a clear diagnostic.
-- Rust host changes are validated by `cargo test`/`clippy`; skill files are validated by the same compiler used at install/load and by `rulesc`.
+- `language_version` is mandatory for new packs and defaults to the host's latest version (`2`); declare it explicitly.
+- The host accepts `1..=2`. Version `1` supports only the original token-template layer; `[is]`, `if` and `else` require version `2`.
+- Any grammar or runtime-semantics change bumps the version. In particular, v2 features are gated so an older v1 compiler cannot silently ignore a guard and execute its action unconditionally. Older compilers reject newer versions with a clear diagnostic; newer compilers optionally keep accepting older versions as a checked subset.
+- Pure tooling/optimization changes that do not alter declared language semantics do not bump the version.
+- Rust library changes are validated by `cargo test`/`clippy`; packs are validated by the compiler and `rulesc check`.

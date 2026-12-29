@@ -1,10 +1,12 @@
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::ExitCode;
 
 use assistant_extensions::{
-    check_extension_dir, check_rules_source, rules_ast, CompiledRules, RULE_LANGUAGE_VERSION,
+    check_extension_dir, check_rules_source, rules_ast, CompiledRules, HostPredicateProvider,
+    MIN_RULE_LANGUAGE_VERSION, RULE_LANGUAGE_VERSION,
 };
-use serde_json::json;
+use serde_json::{json, Value};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -22,6 +24,9 @@ fn main() -> ExitCode {
     }
     if args[0] == "language" || args[0] == "version" {
         println!("language_version = {RULE_LANGUAGE_VERSION}");
+        println!(
+            "supported_language_versions = {MIN_RULE_LANGUAGE_VERSION}..={RULE_LANGUAGE_VERSION}"
+        );
         return ExitCode::SUCCESS;
     }
     if args[0] == "ast" {
@@ -87,7 +92,7 @@ fn main() -> ExitCode {
                         );
                     } else {
                         println!(
-                            "OK extension {} v{} (runtime={}, commands={}, patterns={}, lexicons={}, macros={}, actions={:?}, wasm={})",
+                            "OK extension {} v{} (runtime={}, commands={}, patterns={}, lexicons={}, macros={}, definitions={}, guards={}, actions={:?}, wasm={})",
                             check.id,
                             check.version,
                             check.runtime,
@@ -95,6 +100,8 @@ fn main() -> ExitCode {
                             check.patterns,
                             check.lexicons,
                             check.macros,
+                            check.definitions,
+                            check.guards,
                             check.actions,
                             check.has_wasm
                         );
@@ -116,13 +123,15 @@ fn main() -> ExitCode {
                             );
                         } else {
                             println!(
-                                "OK rules (language_version={}, locale={}, lexicons={}, macros={}, commands={}, patterns={})",
+                                "OK rules (language_version={}, locale={}, lexicons={}, macros={}, definitions={}, commands={}, patterns={}, guards={})",
                                 check.language_version,
                                 check.locale,
                                 check.lexicons,
                                 check.macros,
+                                check.definitions,
                                 check.commands,
-                                check.patterns
+                                check.patterns,
+                                check.guards
                             );
                         }
                     }
@@ -148,11 +157,47 @@ fn main() -> ExitCode {
 fn run_match(args: &[String]) -> ExitCode {
     let json_output = args.iter().any(|arg| arg == "--json");
     let exact_only = args.iter().any(|arg| arg == "--exact-only");
-    let positional: Vec<&String> = args[1..]
-        .iter()
-        .filter(|arg| !arg.starts_with("--"))
-        .collect();
-    let Some(source_path) = positional.first() else {
+    let mut facts: BTreeMap<String, Value> = BTreeMap::new();
+    let mut positionals: Vec<&String> = Vec::new();
+    let mut index = 1;
+    while index < args.len() {
+        let arg = &args[index];
+        if arg == "--json" || arg == "--exact-only" {
+            index += 1;
+            continue;
+        }
+        if arg == "--fact" {
+            let Some(spec) = args.get(index + 1) else {
+                eprintln!("rulesc: `--fact` expects name=value");
+                return ExitCode::from(2);
+            };
+            if let Err(error) = parse_fact(spec, &mut facts) {
+                eprintln!("rulesc: {error}");
+                return ExitCode::from(2);
+            }
+            index += 2;
+            continue;
+        }
+        if let Some(spec) = arg.strip_prefix("--fact=") {
+            if let Err(error) = parse_fact(spec, &mut facts) {
+                eprintln!("rulesc: {error}");
+                return ExitCode::from(2);
+            }
+            index += 1;
+            continue;
+        }
+        if arg == "--help" || arg == "-h" {
+            print_usage();
+            return ExitCode::SUCCESS;
+        }
+        if arg.starts_with("--") {
+            eprintln!("rulesc: unknown option `{arg}`");
+            return ExitCode::from(2);
+        }
+        positionals.push(arg);
+        index += 1;
+    }
+    let Some(source_path) = positionals.first() else {
         eprintln!("rulesc: `match` needs a rules file or extension directory");
         return ExitCode::from(2);
     };
@@ -163,9 +208,28 @@ fn run_match(args: &[String]) -> ExitCode {
             eprintln!("rulesc: {} has no commands.en.toml", path.display());
             return ExitCode::from(2);
         }
-        return run_match_with_path(&rules_file, &positional[1..], json_output, exact_only);
+        return run_match_with_path(
+            &rules_file,
+            &positionals[1..],
+            json_output,
+            exact_only,
+            &facts,
+        );
     }
-    run_match_with_path(path, &positional[1..], json_output, exact_only)
+    run_match_with_path(path, &positionals[1..], json_output, exact_only, &facts)
+}
+
+fn parse_fact(spec: &str, facts: &mut BTreeMap<String, Value>) -> Result<(), String> {
+    let Some((name, raw)) = spec.split_once('=') else {
+        return Err(format!("invalid fact `{spec}`: expected name=value"));
+    };
+    if name.is_empty() {
+        return Err(format!("invalid fact `{spec}`: empty name"));
+    }
+    let value =
+        serde_json::from_str::<Value>(raw).unwrap_or_else(|_| Value::String(raw.to_string()));
+    facts.insert(name.to_string(), value);
+    Ok(())
 }
 
 fn run_match_with_path(
@@ -173,6 +237,7 @@ fn run_match_with_path(
     sentence_args: &[&String],
     json_output: bool,
     exact_only: bool,
+    facts: &BTreeMap<String, Value>,
 ) -> ExitCode {
     let source = match std::fs::read_to_string(path) {
         Ok(source) => source,
@@ -192,6 +257,10 @@ fn run_match_with_path(
             return ExitCode::from(1);
         }
     };
+    let provider = facts.iter().fold(
+        HostPredicateProvider::default(),
+        |provider, (name, value)| provider.with_fact(name.clone(), value.clone()),
+    );
 
     let sentences: Vec<String> = if !sentence_args.is_empty() {
         vec![sentence_args
@@ -219,9 +288,9 @@ fn run_match_with_path(
     let mut all_matched = true;
     for sentence in &sentences {
         let matched = if exact_only {
-            compiled.find_exact(sentence)
+            compiled.find_exact_with_provider(sentence, &provider)
         } else {
-            compiled.find_match(sentence)
+            compiled.find_match_with_provider(sentence, &provider)
         };
         if matched.is_none() {
             all_matched = false;
@@ -239,6 +308,9 @@ fn run_match_with_path(
                     "score": hit.score,
                     "confidence": hit.confidence,
                     "approximate": hit.approximate,
+                    "condition": hit.condition,
+                    "condition_error": hit.condition_error,
+                    "branch": hit.branch,
                 }),
                 None => json!({ "input": sentence, "matched": false }),
             });
@@ -246,11 +318,19 @@ fn run_match_with_path(
             match &matched {
                 Some(hit) => {
                     let kind = if hit.approximate { "fuzzy" } else { "exact" };
+                    let guard = if let Some(error) = &hit.condition_error {
+                        format!(" guard_error={error:?}")
+                    } else if let Some(value) = hit.condition {
+                        format!(" guard={value}")
+                    } else {
+                        String::new()
+                    };
                     println!(
-                        "MATCH [{kind} {:.0}%] {sentence} -> command={} action={} captures={:?}",
+                        "MATCH [{kind} {:.0}%] {sentence} -> command={} action={} branch={}{guard} captures={:?}",
                         hit.confidence * 100.0,
                         hit.command,
                         hit.action,
+                        hit.branch,
                         hit.captures
                     );
                 }
@@ -291,10 +371,14 @@ fn print_usage() {
          USAGE:\n  \
            rulesc check [--json] <commands.en.toml | extension-dir> [...]\n  \
            rulesc ast [--compact] [--json] <commands.en.toml>\n  \
+           rulesc match [--json] [--exact-only] [--fact name=value]... <commands.en.toml | extension-dir> [sentence...]\n  \
            rulesc language\n  \
            rulesc --version\n\n\
          `check` validates a standalone rules file or a full extension directory\n\
          with the same compiler/isolation policy used by the app on install/load.\n\
-         `ast` prints the expanded JSON AST (lexicons/macros resolved)."
+         `ast` prints the expanded JSON AST (lexicons/macros/definitions resolved).\n\
+         `match` tests raw sentences/lists and reports branch/guard results;\n\
+         `--fact name=value` supplies runtime facts to guard predicates (JSON value\n\
+         when valid, otherwise a string)."
     );
 }

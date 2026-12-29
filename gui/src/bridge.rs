@@ -584,8 +584,10 @@ pub struct AppBridge {
                                 result: trace.result,
                             });
                         }
-                        self.transcript
-                            .push(ChatItem::Assistant(turn.reply.clone()));
+                        if !turn.reply.is_empty() {
+                            self.transcript
+                                .push(ChatItem::Assistant(turn.reply.clone()));
+                        }
                         if let Err(error) = self.persist_transcript() {
                             self.set_error(&error);
                         } else {

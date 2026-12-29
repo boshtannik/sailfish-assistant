@@ -67,7 +67,7 @@
 
 - [x] Sailfish Silica frontend (`harbour-sailfish-assistant`): chat, model settings, About/Cover, launcher icon + desktop entry
 - [x] Sailfish timed backend for timers (live-tested on phone)
-- [x] RPM packaging / `mbuild` script (`sailfish-assistant-0.1.0-86.aarch64.rpm`, installed on phone; GUI, Models & voice and on-device models verified)
+- [x] RPM packaging / `mbuild` script (`sailfish-assistant-0.1.0-87.aarch64.rpm`, installed on phone; GUI, Models & voice and on-device models verified)
 - [x] Test headless binary on Xperia 10 IV (timed, notes, WASM package install)
 - [ ] On-device embedded LLM packaging/cross-build (PC feature works; HTTP adapter on Sailfish works)
 - [ ] Permissions/confirmation UI for dangerous plugin tools
@@ -80,6 +80,7 @@
 - [x] Uniform extension packages + install/delete controls (D-047): built-in seeded as normal package; Extensions page delete + install from file/archive/URL; zip/tar extraction; live reload
 - [x] Release 64 PoC architecture (D-046): shared Rust rule engine + extension `commands.en.toml` rules + optional WASM actions in GUI; no LLM/MCP in app; example WASM extension; tests 92
 - [x] Explicit deterministic command fast path (legacy D-044/63): `assistant-intents`/`IntentModel` restored for recognized timers/notes/read-last-note/time-date commands; calls real MCP tools through Core; works with or without a downloaded model; free-form delegated to LLM (D-043 interface retained)
+- [x] Rules Language v2 in assistant (D-064): `[is]` definitions, `if` predicate guards, `else` branches, AST/checker/`rulesc` support (`--fact`, branch/guard output), host predicates `file_exists`/`note_exists`/`timer_active`, policy validation for else actions
 - [x] Model-facing MCP interface (D-043): resource-grouped tool catalog with schemas/help instructions in prompts; generated `<resource>_help` with arguments/examples/error guidance; actionable field-level errors + `Hint:` on every plugin/host miscall; exact prompt documented in `docs/LLM_PROMPT.md`
 - [ ] Inject current time/timezone into Core model context (documented in ARCHITECTURE; still missing)
 - [ ] Make actionable error requirements normative in contract 0.2 (keep frozen 0.1 untouched)

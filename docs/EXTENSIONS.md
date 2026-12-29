@@ -2,7 +2,7 @@
 
 The Sailfish Assistant PoC no longer uses an LLM or MCP tool-calling prompt in the app. One shared Rust rule parser lives in the app; extensions supply declarative English rules and a sandboxed WASM action binary. The bundled `timers`/`notes`/`time` built-ins are the only rules-only packages allowed to use host built-in actions; external skills must ship their own WASM module and may only reference their own declared actions.
 
-**Rule language v1:** Templates are a versioned declarative DSL (`language_version = 1`) with compiler checks, static argument validation and JSON AST output. Use `rulesc check` to validate, `rulesc ast` to inspect expanded AST, and `rulesc match` to test raw sentences/lists against templates. See [`docs/RULES_LANGUAGE.md`](RULES_LANGUAGE.md) for the full grammar, slot/capture shapes, AST schema, error behavior, and tooling.
+**Rule language v2:** Templates are a versioned declarative DSL (`language_version = 2`; legacy `1` packs remain accepted as a checked subset) with compiler checks, static argument validation, JSON AST output and runtime predicate guards. Version 2 adds `[is]` definitions, per-command `if` guards (`all`/`any`/`not`, comparisons, `fact`, host state predicates), and optional `else` branches (alternate action, message-only, or implicit silent no-op). Use `rulesc check` to validate, `rulesc ast` to inspect expanded AST, and `rulesc match [--fact name=value]` to test raw sentences/lists including guard branches. See [`docs/RULES_LANGUAGE.md`](RULES_LANGUAGE.md) for the full grammar, slot/capture shapes, guard/predicate layer, AST schema, error behavior, and tooling.
 
 ## Package layout
 
@@ -44,6 +44,25 @@ arguments = { name = "{name|world}" }
 reply = "{result.message}"
 ```
 
+Optional v2 guard/definitions/else example (same external skill, actions must be in its own `actions` list):
+
+```toml
+language_version = 2
+locale = "en"
+
+[is]
+polite = true
+
+[[commands]]
+name = "hello"
+action = "hello_greet"
+patterns = ["greet {name:rest}"]
+arguments = { name = "{name}" }
+reply = "{result.message}"
+if = 'all($polite, not(equals($name, "nobody")))'
+else = { reply = "I won't greet that name." }
+```
+
 Pattern syntax (shared Rust parser on the host):
 
 - literal words, case-insensitive
@@ -83,11 +102,13 @@ reply = "Note {result.note.id} updated."
 
 Specificity scoring prioritizes required literal words (100 each), typed/structured slots (10 × slot weight), total literal structure (5 each), and required literal characters; optional words provide small tie-breaking preference without overpowering required anchors or typed slots.
 
-**Host/skill boundary:** The parser, fuzzy fallback, typed parsers and host built-in actions live in Rust on the host and are verified by the Rust compiler. Skills/extensions provide only their own declarative templates (lexicons/macros/patterns scoped to their own file), their own WASM action binary, and manifest metadata; they do not ship parser code. An external skill may only reference actions declared in its own `actions` list and implemented by its own WASM module — referencing built-in actions (`notes_*`, `timers_*`, `system_*`) or another skill's actions is rejected, and built-in IDs (`timers`, `notes`, `time`) are reserved. There is deliberately no cross-skill dependency or shared action registry layer. When an extension is installed or loaded, the host validates it before accepting it: TOML syntax, unknown/recursive macros or lexicons, unknown slot types, duplicate commands, unknown/undeclared actions, built-in action conflicts, reserved IDs, conflicting action owners, and WASM/module errors all reject the install or show the extension in error state with the exact message in Extensions. Valid packages are plugged in immediately and reloaded live.
+**Host/skill boundary:** The parser, fuzzy fallback, typed parsers and host built-in actions live in Rust on the host and are verified by the Rust compiler. Skills/extensions provide only their own declarative templates (lexicons/macros/patterns scoped to their own file), their own WASM action binary, and manifest metadata; they do not ship parser code. An external skill may only reference actions declared in its own `actions` list and implemented by its own WASM module — referencing built-in actions (`notes_*`, `timers_*`, `system_*`) or another skill's actions is rejected, and built-in IDs (`timers`, `notes`, `time`) are reserved. There is deliberately no cross-skill dependency or shared action registry layer. When an extension is installed or loaded, the host validates it before accepting it: TOML syntax, unknown/recursive macros or lexicons, unknown slot types, duplicate commands, unknown/undeclared actions (including `else.action`), built-in action conflicts, reserved IDs, conflicting action owners, malformed guards, undefined guard references, missing definition paths, invalid `else` bindings, and WASM/module errors all reject the install or show the extension in error state with the exact message in Extensions. Valid packages are plugged in immediately and reloaded live.
 
-Built-in actions available to any rule pack:
+Built-in actions available to built-in rule packs (per-pack allowlists apply):
 
 `timers_create`, `timers_wake`, `timers_list`, `timers_get`, `timers_cancel`, `notes_create`, `notes_list`, `notes_search`, `notes_get`, `notes_append`, `notes_append_latest`, `notes_delete`, `notes_read_latest`, `system_time`, `system_date`, `system_reply`.
+
+Guard predicates available in v2 packs: built-ins from `BuiltinProvider` (`fact`, `equals`/`not_equals`, `greater`/`less` and `*_or_equal`, `contains`, `exists`/`is_present`, `is_null`, `is_empty`), read-only `file_exists(path)`, and app-state predicates `note_exists(id)` and `timer_active(id)`/`timer_exists(id)`. `rulesc match --fact name=value` supplies facts for template testing; the app runtime exposes no dynamic facts by default (use `[is]` definitions for constants). Guards are evaluated after pattern selection; false/error uses `else` or an implicit empty no-op, and `notes_delete` from any branch still requires explicit confirmation.
 
 ### Approximate (best-fit) matching
 

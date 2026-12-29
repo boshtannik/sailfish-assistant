@@ -4,8 +4,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::datetime;
+use crate::predicate::{
+    collect_refs, evaluate_condition, parse_condition, HostPredicateProvider, PredicateExpr,
+    PredicateProvider,
+};
 
-pub const RULE_LANGUAGE_VERSION: u32 = 1;
+/// Latest rules language version implemented by this compiler.
+pub const RULE_LANGUAGE_VERSION: u32 = 2;
+/// Oldest rules language version still accepted by this compiler.
+pub const MIN_RULE_LANGUAGE_VERSION: u32 = 1;
 
 fn default_language_version() -> u32 {
     RULE_LANGUAGE_VERSION
@@ -24,6 +31,9 @@ pub struct RulePack {
     /// Named reusable pattern fragments referenced as `@name` in patterns.
     #[serde(default)]
     pub macros: BTreeMap<String, String>,
+    /// `[is]` (or `[definitions]`) values referenced as `$name` in conditions.
+    #[serde(default, alias = "is")]
+    pub definitions: BTreeMap<String, Value>,
     #[serde(default)]
     pub commands: Vec<CommandRule>,
 }
@@ -35,9 +45,20 @@ impl Default for RulePack {
             locale: String::new(),
             lexicons: BTreeMap::new(),
             macros: BTreeMap::new(),
+            definitions: BTreeMap::new(),
             commands: Vec::new(),
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ElseBranchRule {
+    #[serde(default)]
+    pub action: Option<String>,
+    #[serde(default)]
+    pub arguments: BTreeMap<String, String>,
+    #[serde(default)]
+    pub reply: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -49,6 +70,12 @@ pub struct CommandRule {
     pub arguments: BTreeMap<String, String>,
     #[serde(default)]
     pub reply: Option<String>,
+    /// Optional runtime guard: `if = "file_exists($path)"`.
+    #[serde(default, rename = "if", alias = "when", alias = "condition")]
+    pub condition: Option<String>,
+    /// Optional branch when `if` is false; omitted means implicit empty/no-op.
+    #[serde(default, rename = "else")]
+    pub else_branch: Option<ElseBranchRule>,
 }
 
 #[derive(Debug, Clone)]
@@ -57,6 +84,9 @@ pub struct CompiledRule {
     pub action: String,
     pub arguments: BTreeMap<String, String>,
     pub reply: Option<String>,
+    pub condition: Option<PredicateExpr>,
+    pub else_branch: Option<ElseBranchRule>,
+    pub definitions: BTreeMap<String, Value>,
     pub patterns: Vec<CompiledPattern>,
 }
 
@@ -118,6 +148,12 @@ pub struct RuleMatch {
     pub confidence: f64,
     /// True when returned by the approximate/fuzzy fallback matcher.
     pub approximate: bool,
+    /// Result of the command `if` guard, if present.
+    pub condition: Option<bool>,
+    /// Predicate evaluation error when the guard could not be decided.
+    pub condition_error: Option<String>,
+    /// Selected execution branch: direct | then | else | empty.
+    pub branch: String,
 }
 
 #[derive(Debug, Clone)]
@@ -127,11 +163,33 @@ struct Token {
 }
 
 pub fn compile_pack(extension_id: &str, pack: &RulePack) -> Result<Vec<CompiledRule>, String> {
-    if pack.language_version != RULE_LANGUAGE_VERSION {
+    if !(MIN_RULE_LANGUAGE_VERSION..=RULE_LANGUAGE_VERSION).contains(&pack.language_version) {
         return Err(format!(
-            "extension `{extension_id}`: unsupported rules language_version {} (host supports {})",
-            pack.language_version, RULE_LANGUAGE_VERSION
+            "extension `{extension_id}`: unsupported rules language_version {} (host supports {}..={})",
+            pack.language_version, MIN_RULE_LANGUAGE_VERSION, RULE_LANGUAGE_VERSION
         ));
+    }
+    if pack.language_version < 2 {
+        if !pack.definitions.is_empty() {
+            return Err(format!(
+                "extension `{extension_id}`: `[is]` definitions require rules language_version 2 (pack declares {})",
+                pack.language_version
+            ));
+        }
+        for command in &pack.commands {
+            if command.condition.is_some() {
+                return Err(format!(
+                    "extension `{extension_id}`: command `{}` `if` guard requires rules language_version 2 (pack declares {})",
+                    command.name, pack.language_version
+                ));
+            }
+            if command.else_branch.is_some() {
+                return Err(format!(
+                    "extension `{extension_id}`: command `{}` `else` branch requires rules language_version 2 (pack declares {})",
+                    command.name, pack.language_version
+                ));
+            }
+        }
     }
     if let Some(name) = pack
         .macros
@@ -187,11 +245,70 @@ pub fn compile_pack(extension_id: &str, pack: &RulePack) -> Result<Vec<CompiledR
                 &command.arguments,
             )?;
         }
+        let condition = command
+            .condition
+            .as_ref()
+            .map(|source| {
+                parse_condition(source).map_err(|error| {
+                    format!(
+                        "extension `{extension_id}`: command `{}` if condition `{source}`: {error}",
+                        command.name
+                    )
+                })
+            })
+            .transpose()?;
+        if command.else_branch.is_some() && condition.is_none() {
+            return Err(format!(
+                "extension `{extension_id}`: command `{}` has `else` without `if`",
+                command.name
+            ));
+        }
+        if let Some(else_branch) = &command.else_branch {
+            if else_branch.action.as_deref() == Some("") {
+                return Err(format!(
+                    "extension `{extension_id}`: command `{}` else branch action must not be empty",
+                    command.name
+                ));
+            }
+            if else_branch.action.is_none() && !else_branch.arguments.is_empty() {
+                return Err(format!(
+                    "extension `{extension_id}`: command `{}` else branch without `action` cannot declare `arguments`",
+                    command.name
+                ));
+            }
+            if else_branch.action.is_some() {
+                let else_label = format!("{} (else)", command.name);
+                for pattern in &patterns {
+                    validate_argument_bindings(
+                        extension_id,
+                        &else_label,
+                        &pattern.source,
+                        &pattern.parts,
+                        &else_branch.arguments,
+                    )?;
+                }
+            }
+        }
+        if let Some(condition) = &condition {
+            for pattern in &patterns {
+                validate_condition_refs(
+                    extension_id,
+                    &command.name,
+                    &pattern.source,
+                    &pattern.parts,
+                    condition,
+                    &pack.definitions,
+                )?;
+            }
+        }
         out.push(CompiledRule {
             command: command.name.clone(),
             action: command.action.clone(),
             arguments: command.arguments.clone(),
             reply: command.reply.clone(),
+            condition,
+            else_branch: command.else_branch.clone(),
+            definitions: pack.definitions.clone(),
             patterns,
         });
     }
@@ -303,6 +420,66 @@ fn validate_argument_bindings(
     Ok(())
 }
 
+fn validate_condition_refs(
+    extension_id: &str,
+    command_name: &str,
+    pattern_source: &str,
+    parts: &[Part],
+    condition: &PredicateExpr,
+    definitions: &BTreeMap<String, Value>,
+) -> Result<(), String> {
+    let mut slots = BTreeMap::new();
+    collect_slots(parts, &mut slots).map_err(|error| {
+        format!(
+            "extension `{extension_id}`: command `{command_name}` pattern `{pattern_source}`: {error}"
+        )
+    })?;
+    let mut refs = Vec::new();
+    collect_refs(condition, &mut refs);
+    for (name, fields) in refs {
+        if let Some(kind) = slots.get(&name) {
+            let allowed = match kind {
+                SlotKind::Date => Some(&["days", "months", "years"][..]),
+                SlotKind::Clock => Some(&["hour", "minute", "second", "period"][..]),
+                SlotKind::Duration | SlotKind::TimeOffset => Some(&["seconds"][..]),
+                SlotKind::Word | SlotKind::Rest | SlotKind::Number | SlotKind::Digits => None,
+            };
+            for field in &fields {
+                if allowed.is_none_or(|allowed| !allowed.contains(&field.as_str())) {
+                    return Err(format!(
+                        "extension `{extension_id}`: command `{command_name}` pattern `{pattern_source}` if condition references `${name}.{field}`; slot `{name}` of type `{}` does not provide field `{field}`",
+                        slot_kind_name(*kind)
+                    ));
+                }
+            }
+        } else if let Some(value) = definitions.get(&name) {
+            let mut current = value;
+            for field in &fields {
+                let Some(object) = current.as_object() else {
+                    return Err(format!(
+                        "extension `{extension_id}`: command `{command_name}` pattern `{pattern_source}` if condition references `${name}.{}`; definition `{name}` is not an object before field `{field}`",
+                        fields.join(".")
+                    ));
+                };
+                match object.get(field) {
+                    Some(next) => current = next,
+                    None => {
+                        return Err(format!(
+                            "extension `{extension_id}`: command `{command_name}` pattern `{pattern_source}` if condition references `${name}.{}`; definition `{name}` has no field `{field}`",
+                            fields.join(".")
+                        ));
+                    }
+                }
+            }
+        } else {
+            return Err(format!(
+                "extension `{extension_id}`: command `{command_name}` pattern `{pattern_source}` if condition references `${name}` which is neither a captured slot nor an `[is]` definition"
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn collect_slots(parts: &[Part], slots: &mut BTreeMap<String, SlotKind>) -> Result<(), String> {
     for part in parts {
         match part {
@@ -345,27 +522,113 @@ fn slot_kind_name(kind: SlotKind) -> &'static str {
 }
 
 pub fn find_match(rules: &[CompiledRule], input: &str) -> Option<RuleMatch> {
+    find_match_with_provider(rules, input, &HostPredicateProvider::default())
+}
+
+pub fn find_match_with_provider(
+    rules: &[CompiledRule],
+    input: &str,
+    provider: &dyn PredicateProvider,
+) -> Option<RuleMatch> {
     let tokens = tokenize(input);
     if tokens.is_empty() {
         return None;
     }
-    if let Some(exact) = find_exact_match(rules, &tokens) {
+    if let Some(exact) = find_exact_match(rules, &tokens, provider) {
         return Some(exact);
     }
-    find_approximate_match(rules, &tokens)
+    find_approximate_match(rules, &tokens, provider)
 }
 
 pub fn find_exact_text(rules: &[CompiledRule], input: &str) -> Option<RuleMatch> {
+    find_exact_text_with_provider(rules, input, &HostPredicateProvider::default())
+}
+
+pub fn find_exact_text_with_provider(
+    rules: &[CompiledRule],
+    input: &str,
+    provider: &dyn PredicateProvider,
+) -> Option<RuleMatch> {
     let tokens = tokenize(input);
     if tokens.is_empty() {
         None
     } else {
-        find_exact_match(rules, &tokens)
+        find_exact_match(rules, &tokens, provider)
     }
 }
 
-fn find_exact_match(rules: &[CompiledRule], tokens: &[Token]) -> Option<RuleMatch> {
-    let mut best: Option<RuleMatch> = None;
+fn finalize_match(
+    rule: &CompiledRule,
+    captures: BTreeMap<String, Value>,
+    score: usize,
+    confidence: f64,
+    approximate: bool,
+    provider: &dyn PredicateProvider,
+) -> RuleMatch {
+    let mut condition_result = None;
+    let mut condition_error = None;
+    let mut use_else = false;
+    if let Some(condition) = &rule.condition {
+        match evaluate_condition(condition, &captures, &rule.definitions, provider) {
+            Ok(value) => {
+                condition_result = Some(value);
+                use_else = !value;
+            }
+            Err(error) => {
+                condition_error = Some(error);
+                use_else = true;
+            }
+        }
+    }
+    let (action, arguments, reply, branch) = if use_else {
+        match &rule.else_branch {
+            Some(else_branch) if else_branch.action.is_some() => (
+                else_branch.action.clone().unwrap_or_default(),
+                else_branch.arguments.clone(),
+                else_branch.reply.clone(),
+                "else".to_string(),
+            ),
+            Some(else_branch) => (
+                String::new(),
+                BTreeMap::new(),
+                else_branch.reply.clone(),
+                "empty".to_string(),
+            ),
+            None => (String::new(), BTreeMap::new(), None, "empty".to_string()),
+        }
+    } else {
+        (
+            rule.action.clone(),
+            rule.arguments.clone(),
+            rule.reply.clone(),
+            if condition_result.is_some() {
+                "then".to_string()
+            } else {
+                "direct".to_string()
+            },
+        )
+    };
+    RuleMatch {
+        command: rule.command.clone(),
+        action,
+        arguments,
+        reply,
+        captures,
+        score,
+        confidence,
+        approximate,
+        condition: condition_result,
+        condition_error,
+        branch,
+    }
+}
+
+fn find_exact_match(
+    rules: &[CompiledRule],
+    tokens: &[Token],
+    provider: &dyn PredicateProvider,
+) -> Option<RuleMatch> {
+    let mut best: Option<(&CompiledRule, BTreeMap<String, Value>, usize)> = None;
     for rule in rules {
         for pattern in &rule.patterns {
             let results = match_seq(&pattern.parts, tokens, 0, &BTreeMap::new());
@@ -373,27 +636,17 @@ fn find_exact_match(rules: &[CompiledRule], tokens: &[Token]) -> Option<RuleMatc
                 if end != tokens.len() {
                     continue;
                 }
-                let candidate = RuleMatch {
-                    command: rule.command.clone(),
-                    action: rule.action.clone(),
-                    arguments: rule.arguments.clone(),
-                    reply: rule.reply.clone(),
-                    captures,
-                    score: pattern.score,
-                    confidence: 1.0,
-                    approximate: false,
-                };
                 let replace = match &best {
                     None => true,
-                    Some(current) => candidate.score > current.score,
+                    Some((_, _, score)) => pattern.score > *score,
                 };
                 if replace {
-                    best = Some(candidate);
+                    best = Some((rule, captures, pattern.score));
                 }
             }
         }
     }
-    best
+    best.map(|(rule, captures, score)| finalize_match(rule, captures, score, 1.0, false, provider))
 }
 
 const FUZZY_MIN_CONFIDENCE: f64 = 0.76;
@@ -492,18 +745,22 @@ impl FuzzyPath {
 
 #[derive(Debug, Clone)]
 struct FuzzyCandidate {
+    rule_index: usize,
     command: String,
     action: String,
     arguments: BTreeMap<String, String>,
-    reply: Option<String>,
     captures: BTreeMap<String, Value>,
     pattern_score: usize,
     confidence: f64,
 }
 
-fn find_approximate_match(rules: &[CompiledRule], tokens: &[Token]) -> Option<RuleMatch> {
+fn find_approximate_match(
+    rules: &[CompiledRule],
+    tokens: &[Token],
+    provider: &dyn PredicateProvider,
+) -> Option<RuleMatch> {
     let mut candidates: Vec<FuzzyCandidate> = Vec::new();
-    for rule in rules {
+    for (rule_index, rule) in rules.iter().enumerate() {
         for pattern in &rule.patterns {
             let Some(path) = fuzzy_match_program(pattern, tokens) else {
                 continue;
@@ -513,10 +770,10 @@ fn find_approximate_match(rules: &[CompiledRule], tokens: &[Token]) -> Option<Ru
                 continue;
             }
             candidates.push(FuzzyCandidate {
+                rule_index,
                 command: rule.command.clone(),
                 action: rule.action.clone(),
                 arguments: rule.arguments.clone(),
-                reply: rule.reply.clone(),
                 captures: path.captures,
                 pattern_score: pattern.score,
                 confidence,
@@ -543,16 +800,14 @@ fn find_approximate_match(rules: &[CompiledRule], tokens: &[Token]) -> Option<Ru
             return None;
         }
     }
-    Some(RuleMatch {
-        command: best.command.clone(),
-        action: best.action.clone(),
-        arguments: best.arguments.clone(),
-        reply: best.reply.clone(),
-        captures: best.captures.clone(),
-        score: best.pattern_score,
-        confidence: best.confidence,
-        approximate: true,
-    })
+    Some(finalize_match(
+        &rules[best.rule_index],
+        best.captures.clone(),
+        best.pattern_score,
+        best.confidence,
+        true,
+        provider,
+    ))
 }
 
 fn fuzzy_match_program(pattern: &CompiledPattern, tokens: &[Token]) -> Option<FuzzyPath> {
@@ -1489,6 +1744,8 @@ mod tests {
             patterns: patterns.iter().map(|p| p.to_string()).collect(),
             arguments: BTreeMap::new(),
             reply: None,
+            condition: None,
+            else_branch: None,
         }
     }
 

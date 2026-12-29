@@ -6,6 +6,7 @@
 //! WASM extension action binary. No LLM or MCP tool-calling prompt is involved.
 
 mod datetime;
+mod predicate;
 mod rules;
 mod wasm;
 
@@ -25,11 +26,17 @@ use assistant_contract::{parse_tool_args, ErrorCode, ToolError, ToolResult};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-pub use crate::rules::RuleMatch;
-pub use crate::rules::RULE_LANGUAGE_VERSION;
+pub use crate::predicate::{
+    evaluate_condition, evaluate_value, parse_condition, BuiltinProvider, HostPredicateProvider,
+    PredicateExpr, PredicateProvider, ValueExpr,
+};
 use crate::rules::{
-    compile_pack, find_exact_text, find_match, normalize_phrase, parse_duration_text,
-    render_arguments, render_reply, Part, RulePack, SlotKind,
+    compile_pack, find_exact_text, find_exact_text_with_provider, find_match,
+    find_match_with_provider, normalize_phrase, parse_duration_text, render_arguments,
+    render_reply, Part, RulePack, SlotKind,
+};
+pub use crate::rules::{
+    ElseBranchRule, RuleMatch, MIN_RULE_LANGUAGE_VERSION, RULE_LANGUAGE_VERSION,
 };
 use crate::wasm::WasmExtension;
 
@@ -106,8 +113,10 @@ pub struct RulesFileCheck {
     pub locale: String,
     pub lexicons: usize,
     pub macros: usize,
+    pub definitions: usize,
     pub commands: usize,
     pub patterns: usize,
+    pub guards: usize,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -122,6 +131,8 @@ pub struct ExtensionCheck {
     pub patterns: usize,
     pub lexicons: usize,
     pub macros: usize,
+    pub definitions: usize,
+    pub guards: usize,
     pub has_wasm: bool,
 }
 
@@ -136,8 +147,13 @@ pub fn check_rules_source(source: &str) -> Result<RulesFileCheck, String> {
         locale: pack.locale,
         lexicons: pack.lexicons.len(),
         macros: pack.macros.len(),
+        definitions: pack.definitions.len(),
         commands: pack.commands.len(),
         patterns: compiled.iter().map(|rule| rule.patterns.len()).sum(),
+        guards: compiled
+            .iter()
+            .filter(|rule| rule.condition.is_some())
+            .count(),
     })
 }
 
@@ -147,14 +163,18 @@ pub fn check_extension_dir(dir: &Path) -> Result<ExtensionCheck, String> {
     let (manifest, compiled, wasm) = read_extension_dir(dir)?;
     validate_extension_policy(&manifest, &compiled, wasm.is_some(), &BTreeMap::new())?;
     let rules_path = dir.join("commands.en.toml");
-    let (lexicons, macros) = if rules_path.exists() {
+    let (lexicons, macros, definitions) = if rules_path.exists() {
         let text = fs::read_to_string(&rules_path)
             .map_err(|error| format!("read commands.en.toml: {error}"))?;
         let pack: RulePack =
             toml::from_str(&text).map_err(|error| format!("parse commands.en.toml: {error}"))?;
-        (pack.lexicons.len(), pack.macros.len())
+        (
+            pack.lexicons.len(),
+            pack.macros.len(),
+            pack.definitions.len(),
+        )
     } else {
-        (0, 0)
+        (0, 0, 0)
     };
     Ok(ExtensionCheck {
         id: manifest.id,
@@ -167,6 +187,11 @@ pub fn check_extension_dir(dir: &Path) -> Result<ExtensionCheck, String> {
         patterns: compiled.iter().map(|rule| rule.patterns.len()).sum(),
         lexicons,
         macros,
+        definitions,
+        guards: compiled
+            .iter()
+            .filter(|rule| rule.condition.is_some())
+            .count(),
         has_wasm: wasm.is_some(),
     })
 }
@@ -188,8 +213,24 @@ impl CompiledRules {
         find_match(&self.rules, input)
     }
 
+    pub fn find_match_with_provider(
+        &self,
+        input: &str,
+        provider: &dyn PredicateProvider,
+    ) -> Option<RuleMatch> {
+        find_match_with_provider(&self.rules, input, provider)
+    }
+
     pub fn find_exact(&self, input: &str) -> Option<RuleMatch> {
         find_exact_text(&self.rules, input)
+    }
+
+    pub fn find_exact_with_provider(
+        &self,
+        input: &str,
+        provider: &dyn PredicateProvider,
+    ) -> Option<RuleMatch> {
+        find_exact_text_with_provider(&self.rules, input, provider)
     }
 }
 
@@ -199,6 +240,7 @@ pub struct RulePackAst {
     pub locale: String,
     pub lexicons: BTreeMap<String, Vec<String>>,
     pub macros: BTreeMap<String, String>,
+    pub definitions: BTreeMap<String, Value>,
     pub commands: Vec<CommandAst>,
 }
 
@@ -208,6 +250,10 @@ pub struct CommandAst {
     pub action: String,
     pub arguments: BTreeMap<String, String>,
     pub reply: Option<String>,
+    #[serde(rename = "if", skip_serializing_if = "Option::is_none")]
+    pub condition: Option<PredicateExpr>,
+    #[serde(rename = "else", skip_serializing_if = "Option::is_none")]
+    pub else_branch: Option<ElseBranchRule>,
     pub patterns: Vec<PatternAst>,
 }
 
@@ -243,6 +289,8 @@ pub fn rules_ast(source: &str) -> Result<RulePackAst, String> {
             action: command.action.clone(),
             arguments: command.arguments.clone(),
             reply: command.reply.clone(),
+            condition: compiled_rule.condition.clone(),
+            else_branch: command.else_branch.clone(),
             patterns: compiled_rule
                 .patterns
                 .iter()
@@ -261,6 +309,7 @@ pub fn rules_ast(source: &str) -> Result<RulePackAst, String> {
         locale: pack.locale,
         lexicons: pack.lexicons,
         macros: pack.macros,
+        definitions: pack.definitions,
         commands,
     })
 }
@@ -365,6 +414,48 @@ enum PendingResolution {
 enum Clarification {
     Ask(PendingClarification, String),
     Reply(String),
+}
+
+/// Read-only host predicate provider used during runtime command matching.
+/// Adds `note_exists(id)`, `timer_active(id)`/`timer_exists(id)` to the
+/// built-in and filesystem predicates from `HostPredicateProvider`.
+struct RuntimePredicateProvider<'a> {
+    notes: &'a Mutex<NotesStore>,
+    timers: &'a Mutex<TimerStore>,
+}
+
+impl PredicateProvider for RuntimePredicateProvider<'_> {
+    fn call(&self, name: &str, arguments: &[Value]) -> Result<Value, String> {
+        match name {
+            "note_exists" => {
+                let id = single_id_argument(name, arguments)?;
+                let notes = lock(self.notes);
+                Ok(Value::Bool(notes.get(NotesGetArgs { id }).is_ok()))
+            }
+            "timer_active" | "timer_exists" => {
+                let id = single_id_argument(name, arguments)?;
+                let timers = lock(self.timers);
+                Ok(Value::Bool(timers.get(TimerIdArgs { id }).is_ok()))
+            }
+            other => HostPredicateProvider::default().call(other, arguments),
+        }
+    }
+}
+
+fn single_id_argument(name: &str, arguments: &[Value]) -> Result<String, String> {
+    if arguments.len() != 1 {
+        return Err(format!(
+            "predicate `{name}` expects 1 argument(s), got {}",
+            arguments.len()
+        ));
+    }
+    match &arguments[0] {
+        Value::String(text) if !text.trim().is_empty() => Ok(text.trim().to_string()),
+        Value::Number(number) => Ok(number.to_string()),
+        _ => Err(format!(
+            "predicate `{name}` argument 1 must be a non-empty id string or number"
+        )),
+    }
 }
 
 pub struct ExtensionRuntime {
@@ -640,6 +731,13 @@ impl ExtensionRuntime {
                         ext.manifest.actions.iter().cloned().collect();
                     for rule in &ext.rules {
                         actions.insert(rule.action.clone());
+                        if let Some(action) = rule
+                            .else_branch
+                            .as_ref()
+                            .and_then(|branch| branch.action.clone())
+                        {
+                            actions.insert(action);
+                        }
                     }
                     actions.into_iter().collect()
                 },
@@ -656,6 +754,14 @@ impl ExtensionRuntime {
                 error: ext.error.clone(),
             })
             .collect()
+    }
+
+    fn find_runtime_match(&self, input: &str) -> Option<RuleMatch> {
+        let provider = RuntimePredicateProvider {
+            notes: self.notes.as_ref(),
+            timers: self.timers.as_ref(),
+        };
+        find_match_with_provider(&self.rules, input, &provider)
     }
 
     pub fn handle_text(&mut self, text: &str) -> Result<TurnResult, String> {
@@ -717,13 +823,19 @@ impl ExtensionRuntime {
             }
         }
 
-        let Some(matched) = find_match(&self.rules, input) else {
+        let Some(matched) = self.find_runtime_match(input) else {
             return Ok(TurnResult {
                 reply: "I don't know that command yet. Open Extensions to see available commands."
                     .to_string(),
                 trace: None,
             });
         };
+        if let Some(error) = &matched.condition_error {
+            eprintln!(
+                "guard evaluation error for command `{}`: {error}",
+                matched.command
+            );
+        }
         if matched.approximate {
             let preview: String = input.chars().take(120).collect();
             eprintln!(
@@ -732,6 +844,12 @@ impl ExtensionRuntime {
                 preview,
                 matched.action
             );
+        }
+        if matched.action.is_empty() {
+            return Ok(TurnResult {
+                reply: matched.reply.clone().unwrap_or_default(),
+                trace: None,
+            });
         }
         let arguments = match render_arguments(&matched.arguments, &matched.captures) {
             Ok(arguments) => arguments,
@@ -1321,7 +1439,7 @@ impl ExtensionRuntime {
             ) {
                 return PendingResolution::Cancelled;
             }
-            if find_match(&self.rules, raw).is_some() {
+            if self.find_runtime_match(raw).is_some() {
                 return PendingResolution::NotAnAnswer;
             }
             return PendingResolution::Ask(pending.clone(), pending.prompt.clone());
@@ -1357,7 +1475,7 @@ impl ExtensionRuntime {
                     args.insert("duration_seconds".to_string(), json!(seconds));
                     return PendingResolution::Resolved(args);
                 }
-                if find_match(&self.rules, raw).is_some() {
+                if self.find_runtime_match(raw).is_some() {
                     return PendingResolution::NotAnAnswer;
                 }
                 let prompt =
@@ -1488,7 +1606,7 @@ impl ExtensionRuntime {
                 PendingResolution::Resolved(args)
             }
             0 => {
-                if find_match(&self.rules, raw).is_some() {
+                if self.find_runtime_match(raw).is_some() {
                     return PendingResolution::NotAnAnswer;
                 }
                 let notes = self.note_entries(3);
@@ -1556,7 +1674,7 @@ impl ExtensionRuntime {
             args.insert("id".to_string(), Value::String(id));
             return PendingResolution::Resolved(args);
         }
-        if find_match(&self.rules, raw).is_some() {
+        if self.find_runtime_match(raw).is_some() {
             return PendingResolution::NotAnAnswer;
         }
         let prompt = format!(
@@ -2095,6 +2213,18 @@ fn validate_extension_policy(
                     manifest.id, command.command, command.action
                 ));
             }
+            if let Some(action) = command
+                .else_branch
+                .as_ref()
+                .and_then(|branch| branch.action.as_deref())
+            {
+                if !builtin_allowed_action(&manifest.id, action) {
+                    return Err(format!(
+                        "built-in extension `{}` command `{}` else branch uses action `{}` outside its allowed host actions",
+                        manifest.id, command.command, action
+                    ));
+                }
+            }
         }
         return Ok(());
     }
@@ -2142,6 +2272,18 @@ fn validate_extension_policy(
                 "external extension `{}` command `{}` references action `{}` which is not declared in its own `actions` list",
                 manifest.id, command.command, command.action
             ));
+        }
+        if let Some(action) = command
+            .else_branch
+            .as_ref()
+            .and_then(|branch| branch.action.as_deref())
+        {
+            if !manifest.actions.iter().any(|item| item == action) {
+                return Err(format!(
+                    "external extension `{}` command `{}` else branch references action `{}` which is not declared in its own `actions` list",
+                    manifest.id, command.command, action
+                ));
+            }
         }
     }
     Ok(())
@@ -3369,7 +3511,8 @@ arguments = { body = "{body}" }
 reply = "{result.message}"
 "#;
         let check = check_rules_source(source).unwrap();
-        assert_eq!(check.language_version, RULE_LANGUAGE_VERSION);
+        assert_eq!(check.language_version, 1);
+        assert_eq!(RULE_LANGUAGE_VERSION, 2);
         let compiled = CompiledRules::from_source(source).unwrap();
         let hit = compiled.find_match("append milk to the last note").unwrap();
         assert_eq!(hit.command, "demo");
@@ -3397,10 +3540,24 @@ reply = "{result.message}"
         assert_eq!(nodes[2]["text"], "to");
         assert_eq!(nodes[3]["kind"], "optional");
 
-        let wrong_version = source.replace("language_version = 1", "language_version = 2");
+        let wrong_version = source.replace("language_version = 1", "language_version = 99");
         let error = check_rules_source(&wrong_version).unwrap_err();
         assert!(
-            error.contains("unsupported rules language_version 2 (host supports 1)"),
+            error.contains("unsupported rules language_version 99 (host supports 1..=2)"),
+            "{error}"
+        );
+
+        let v1_guard = r#"
+language_version = 1
+[[commands]]
+name = "demo"
+action = "demo_action"
+patterns = ["hello"]
+if = "true"
+"#;
+        let error = check_rules_source(v1_guard).unwrap_err();
+        assert!(
+            error.contains("`if` guard requires rules language_version 2"),
             "{error}"
         );
 
@@ -3445,5 +3602,316 @@ patterns = ["x {value:unknown}"]
         assert!(extension.has_wasm);
         assert_eq!(extension.actions, vec!["hello_greet".to_string()]);
         assert_eq!(extension.commands, 1);
+    }
+    fn inject_compiled_rules(runtime: &mut ExtensionRuntime, source: &str) {
+        let pack: RulePack = toml::from_str(source).unwrap();
+        let compiled = crate::rules::compile_pack("test", &pack).unwrap();
+        runtime.rules.extend(compiled);
+    }
+
+    #[test]
+    fn rules_language_v2_guards_ast_and_provider_checker() {
+        let source = r#"
+language_version = 2
+locale = "en"
+
+[is]
+allow = true
+blocked = "trash"
+
+[[commands]]
+name = "demo"
+action = "primary_action"
+patterns = ["run {folder}"]
+arguments = { folder = "{folder}" }
+reply = "ran {folder}"
+if = 'all($allow, fact("enabled"), not(equals($folder, $blocked)))'
+else = { action = "fallback_action", arguments = { folder = "{folder}" }, reply = "blocked {folder}" }
+"#;
+        let check = check_rules_source(source).unwrap();
+        assert_eq!(check.language_version, 2);
+        assert_eq!(check.definitions, 2);
+        assert_eq!(check.guards, 1);
+        assert_eq!(check.commands, 1);
+        assert_eq!(check.patterns, 1);
+
+        let compiled = CompiledRules::from_source(source).unwrap();
+        let provider = HostPredicateProvider::default().with_fact("enabled", json!(true));
+        let hit = compiled
+            .find_match_with_provider("run inbox", &provider)
+            .unwrap();
+        assert_eq!(hit.branch, "then");
+        assert_eq!(hit.condition, Some(true));
+        assert_eq!(hit.action, "primary_action");
+        assert_eq!(hit.condition_error, None);
+
+        let hit = compiled
+            .find_match_with_provider("run trash", &provider)
+            .unwrap();
+        assert_eq!(hit.branch, "else");
+        assert_eq!(hit.condition, Some(false));
+        assert_eq!(hit.action, "fallback_action");
+        let args = render_arguments(&hit.arguments, &hit.captures).unwrap();
+        assert_eq!(args["folder"], "trash");
+
+        // Missing fact -> non-boolean null -> fail closed into else, with error.
+        let hit = compiled.find_match("run inbox").unwrap();
+        assert_eq!(hit.branch, "else");
+        assert_eq!(hit.condition, None);
+        assert!(hit
+            .condition_error
+            .as_deref()
+            .unwrap()
+            .contains("returned non-boolean value `null`"));
+        assert_eq!(hit.action, "fallback_action");
+
+        let value = serde_json::to_value(rules_ast(source).unwrap()).unwrap();
+        assert_eq!(value["language_version"], 2);
+        assert_eq!(value["definitions"]["blocked"], "trash");
+        assert_eq!(value["commands"][0]["if"]["kind"], "all");
+        assert_eq!(value["commands"][0]["else"]["action"], "fallback_action");
+
+        let file_source = r#"
+language_version = 2
+[[commands]]
+name = "file_guard"
+action = "system_reply"
+patterns = ["probe file"]
+arguments = { text = "present" }
+if = 'file_exists("/etc/hosts")'
+else = { reply = "missing" }
+"#;
+        let compiled = CompiledRules::from_source(file_source).unwrap();
+        let hit = compiled.find_match("probe file").unwrap();
+        assert_eq!(hit.branch, "then");
+        assert_eq!(hit.condition, Some(true));
+        let missing_file = file_source.replace("/etc/hosts", "/definitely/not/a/real/path");
+        let compiled = CompiledRules::from_source(&missing_file).unwrap();
+        let hit = compiled.find_match("probe file").unwrap();
+        assert_eq!(hit.branch, "empty");
+        assert_eq!(hit.action, "");
+        assert_eq!(hit.reply.as_deref(), Some("missing"));
+
+        let invalid_cases = [
+            (
+                r#"
+language_version = 2
+[[commands]]
+name = "x"
+action = "a"
+patterns = ["hello"]
+else = { action = "b" }
+"#,
+                "has `else` without `if`",
+            ),
+            (
+                r#"
+language_version = 2
+[[commands]]
+name = "x"
+action = "a"
+patterns = ["hello"]
+if = "fact($missing)"
+"#,
+                "neither a captured slot nor an `[is]` definition",
+            ),
+            (
+                r#"
+language_version = 2
+[is.settings]
+enabled = true
+[[commands]]
+name = "x"
+action = "a"
+patterns = ["hello"]
+if = "$settings.missing"
+"#,
+                "definition `settings` has no field `missing`",
+            ),
+            (
+                r#"
+language_version = 2
+[[commands]]
+name = "x"
+action = "a"
+patterns = ["hello"]
+if = "true"
+else = { action = "b", arguments = { value = "{missing}" } }
+"#,
+                "references slot `{missing}`",
+            ),
+        ];
+        for (source, expected) in invalid_cases {
+            let error = check_rules_source(source).unwrap_err();
+            assert!(
+                error.contains(expected),
+                "expected `{expected}`, got: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn runtime_guard_branches_file_exists_and_silent_else() {
+        let dir = tempdir().unwrap();
+        let marker = dir.path().join("marker.flag");
+        let source = format!(
+            r#"
+language_version = 2
+
+[[commands]]
+name = "guarded_note"
+action = "notes_create"
+patterns = ["guarded note"]
+arguments = {{ body = "guarded body" }}
+if = 'file_exists("{}")'
+else = {{ reply = "File not found." }}
+
+[[commands]]
+name = "silent_note"
+action = "notes_create"
+patterns = ["silent note"]
+arguments = {{ body = "silent body" }}
+if = 'file_exists("{}")'
+"#,
+            marker.display(),
+            marker.display()
+        );
+        let mut runtime = test_runtime(dir.path());
+        inject_compiled_rules(&mut runtime, &source);
+
+        let result = runtime.handle_text("guarded note").unwrap();
+        assert_eq!(result.reply, "File not found.");
+        assert!(result.trace.is_none());
+
+        let result = runtime.handle_text("silent note").unwrap();
+        assert_eq!(result.reply, "");
+        assert!(result.trace.is_none());
+        assert!(runtime
+            .handle_text("notes")
+            .unwrap()
+            .reply
+            .contains("No notes"));
+
+        fs::write(&marker, "yes").unwrap();
+        let result = runtime.handle_text("guarded note").unwrap();
+        assert_eq!(result.reply, "Note created (id 1).");
+        assert_eq!(result.trace.unwrap().name, "notes_create");
+        let result = runtime.handle_text("silent note").unwrap();
+        assert_eq!(result.reply, "Note created (id 2).");
+        assert_eq!(result.trace.unwrap().name, "notes_create");
+    }
+
+    #[test]
+    fn runtime_guard_else_action_note_exists_and_timer_active() {
+        let dir = tempdir().unwrap();
+        let mut runtime = test_runtime(dir.path());
+        let source = r#"
+language_version = 2
+
+[[commands]]
+name = "guarded_write"
+action = "notes_create"
+patterns = ["guarded write {body:rest}"]
+arguments = { body = "{body}" }
+if = 'equals($body, "allowed")'
+else = { action = "system_reply", arguments = { text = "Blocked by guard." }, reply = "{result.text}" }
+
+[[commands]]
+name = "check_note"
+action = "system_reply"
+patterns = ["check note {id:digits}"]
+arguments = { text = "note exists" }
+if = 'note_exists($id)'
+else = { reply = "note missing" }
+
+[[commands]]
+name = "check_timer"
+action = "system_reply"
+patterns = ["check timer {id}"]
+arguments = { text = "timer active" }
+if = 'timer_active($id)'
+else = { reply = "timer missing" }
+"#;
+        inject_compiled_rules(&mut runtime, source);
+
+        let blocked = runtime.handle_text("guarded write blocked").unwrap();
+        assert_eq!(blocked.reply, "Blocked by guard.");
+        assert!(blocked.trace.is_none());
+        let missing = runtime.handle_text("check note 1").unwrap();
+        assert_eq!(missing.reply, "note missing");
+
+        let allowed = runtime.handle_text("guarded write allowed").unwrap();
+        assert_eq!(allowed.reply, "Note created (id 1).");
+        let exists = runtime.handle_text("check note 1").unwrap();
+        assert_eq!(exists.reply, "note exists");
+
+        let missing_timer = runtime.handle_text("check timer t99").unwrap();
+        assert_eq!(missing_timer.reply, "timer missing");
+        runtime.handle_text("set a timer for 5 minutes").unwrap();
+        let timers = lock(&runtime.timers).list().unwrap();
+        let timer_id = timers["timers"][0]["id"].as_str().unwrap().to_string();
+        let active = runtime
+            .handle_text(&format!("check timer {timer_id}"))
+            .unwrap();
+        assert_eq!(active.reply, "timer active");
+    }
+
+    #[test]
+    fn extension_policy_checks_else_branch_actions() {
+        let builtin_source = r#"
+language_version = 2
+[[commands]]
+name = "bad"
+action = "notes_create"
+patterns = ["hello"]
+if = "true"
+else = { action = "timers_create" }
+"#;
+        let pack: RulePack = toml::from_str(builtin_source).unwrap();
+        let compiled = crate::rules::compile_pack("notes", &pack).unwrap();
+        let manifest = ExtensionManifest {
+            id: "notes".to_string(),
+            name: "Notes".to_string(),
+            version: "1".to_string(),
+            description: String::new(),
+            runtime: "rules".to_string(),
+            entry: None,
+            actions: Vec::new(),
+            permissions: Vec::new(),
+        };
+        let error =
+            validate_extension_policy(&manifest, &compiled, false, &BTreeMap::new()).unwrap_err();
+        assert!(
+            error.contains("else branch uses action `timers_create`"),
+            "{error}"
+        );
+
+        let external_source = r#"
+language_version = 2
+[[commands]]
+name = "bad"
+action = "own_action"
+patterns = ["hello"]
+if = "true"
+else = { action = "other_action" }
+"#;
+        let pack: RulePack = toml::from_str(external_source).unwrap();
+        let compiled = crate::rules::compile_pack("ext", &pack).unwrap();
+        let manifest = ExtensionManifest {
+            id: "ext".to_string(),
+            name: "Ext".to_string(),
+            version: "1".to_string(),
+            description: String::new(),
+            runtime: "wasm".to_string(),
+            entry: Some("extension.wasm".to_string()),
+            actions: vec!["own_action".to_string()],
+            permissions: Vec::new(),
+        };
+        let error =
+            validate_extension_policy(&manifest, &compiled, true, &BTreeMap::new()).unwrap_err();
+        assert!(
+            error.contains("else branch references action `other_action`"),
+            "{error}"
+        );
     }
 }
