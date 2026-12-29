@@ -40,7 +40,7 @@ Status: 2026-12-29. Legend: `[x]` done, `[~]` in progress / partial, `[ ]` plann
 - [x] Share capability state between built-in plugins and WASM host bridge (`Arc<Mutex<TimerStore/NotesStore>>`)
 - [x] Persistent install registry / saved grants on disk (`packages.json`, `--list-packages`, `--uninstall-package`)
 - [x] Native fallback loader (per-architecture binaries, JSON stdio protocol, timeout/limits) + example native package
-- [ ] Proc-macro/derive SDK to reduce manual metadata boilerplate
+- [x] Proc-macro/derive SDK (`#[assistant_plugin]` + `#[tool]`) and example plugin rewritten to use it
 - [ ] Multi-version contract/validator registry tests
 
 ## Stage 3 — On-device / embedded LLM backend  ← planned

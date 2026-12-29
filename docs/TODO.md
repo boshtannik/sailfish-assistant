@@ -64,7 +64,7 @@
 - [x] Share `HostCapabilities` state between built-in plugins and WASM bridge (timers + notes `Arc<Mutex<...>>`)
 - [x] Persist installed packages/grants (`packages.json`, `--list-packages`, `--uninstall-package`)
 - [x] Native fallback loader (`assistant-native`, JSON stdio protocol, timeout/limits) + example package + CLI install support
-- [ ] Derive/proc-macro SDK for metadata/tool schemas (reduce manual boilerplate)
+- [x] Derive/proc-macro SDK (`assistant-wasm-sdk-macros`: `#[assistant_plugin]` + `#[tool]`) + example plugin migrated
 - [ ] Multi-version contract registry in host/linter (only 0.1 exists now)
 
 ## Stage 3 — Sailfish OS

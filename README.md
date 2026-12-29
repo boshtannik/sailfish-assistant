@@ -99,7 +99,7 @@ Current prototype layout:
 - `crates/assistant-plugins` — `timers` (in-memory PC backend) and `notes` (plain `.txt` files) metadata/tool wrappers
 - `crates/assistant-llm` — local OpenAI-compatible `/v1/chat/completions` adapter with tool-call support, loopback-only
 - `crates/assistant-wasm` — `wasmi` sandboxed WASM plugin runtime (ABI v0 + `sailfish.capability` host import)
-- `crates/assistant-wasm-sdk` — Rust SDK helpers: `export_plugin!` macro, host capability helper, contract re-exports
+- `crates/assistant-wasm-sdk` / `assistant-wasm-sdk-macros` — plugin authoring SDK: `#[assistant_plugin]`/`#[tool]` proc macros, `export_plugin!`, host capability helper, contract re-exports
 - `crates/assistant-native` — native fallback loader: per-arch executable, JSON stdin/stdout protocol, timeout/limits
 - `examples/wasm-example-plugin` — compiled Rust→WASM example package (`example_get`/`example_append` via notes capabilities)
 - `examples/native-example-plugin` — `x86_64` native fallback example package

@@ -18,33 +18,8 @@
   },
   "tools": [
     {
-      "name": "example_help",
-      "description": "Show generated usage documentation for this example plugin.",
-      "input_schema": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "additionalProperties": false,
-        "properties": {
-          "tool": {
-            "description": "Optional tool name (`example_get` or `example_append`) to filter docs.",
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "title": "HelpArgs",
-        "type": "object"
-      },
-      "risk": "read",
-      "permissions": [],
-      "read_only": true,
-      "destructive": false,
-      "idempotent": true,
-      "open_world": false
-    },
-    {
       "name": "example_get",
-      "description": "Read a note by id through the host notes.get capability.",
+      "description": "Read a note by id through the host `notes.get` capability.",
       "input_schema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -71,7 +46,7 @@
     },
     {
       "name": "example_append",
-      "description": "Append text to a note through the host notes.append capability.",
+      "description": "Append text to a note through the host `notes.append` capability.",
       "input_schema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -99,6 +74,32 @@
       "read_only": false,
       "destructive": false,
       "idempotent": false,
+      "open_world": false
+    },
+    {
+      "name": "example_help",
+      "description": "Show generated usage documentation for Example WASM Plugin tools. Optionally filter to one tool.",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "Standard argument schema for generated `<resource>_help` tools.",
+        "properties": {
+          "tool": {
+            "description": "Optional tool name to show only that tool's documentation.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "title": "HelpArgs",
+        "type": "object"
+      },
+      "risk": "read",
+      "permissions": [],
+      "read_only": true,
+      "destructive": false,
+      "idempotent": true,
       "open_world": false
     }
   ]

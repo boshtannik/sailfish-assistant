@@ -134,3 +134,14 @@ Reviewed the docs as a new project member and adjusted:
 - Added `crates/assistant-native`: per-call process loader for per-arch binaries with JSON stdin / `ToolResult` stdout protocol, 10 s timeout, 4 MiB response cap, exit-status/stderr reporting, unknown-tool short-circuit; documented in `docs/NATIVE_PLUGIN_ABI.md`.
 - Added `examples/native-example-plugin` (`x86_64` package) and native package check in `mcp-lint` tests / CLI install tests.
 - Full workspace: **57 tests passing**, clippy clean, fmt clean. Updated docs/README/decisions (D-029/D-030)/TODO/roadmap.
+
+## 2026-12-29 — Proc-macro plugin authoring SDK
+
+- Added `crates/assistant-wasm-sdk-macros` (proc-macro crate) and re-exported `assistant_plugin` from `assistant-wasm-sdk`:
+  - `#[assistant_plugin(id, name, version?, description?, license?, entry?, contract?, architectures?, permissions?)]` on an inline module
+  - `#[tool(name?, description? (or doc comment), risk, permissions?, read_only?, destructive?, idempotent?, open_world?)]` on typed handler functions `fn(args: T) -> ToolResult`
+  - generates `metadata()` with strict schemas + auto `<id>_help`, dispatcher, and WASM ABI exports via `export_plugin!`
+  - strict attribute parsing; unit tests for parser and module generation
+- Rewrote `examples/wasm-example-plugin` using the macro (no manual metadata/dispatch), rebuilt package (`example_plugin.wasm` ~367 KB) and validated with `mcp-lint`.
+- `assistant-wasm-sdk` now re-exports `HelpArgs` and `help_response`; depends on schemars/serde for generated help schema/docs.
+- Full workspace: **60 tests passing**, clippy clean, fmt clean. Updated docs (D-031/WASM_ABI/roadmap/TODO/LOG).
