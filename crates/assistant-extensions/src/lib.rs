@@ -2207,7 +2207,7 @@ impl ExtensionRuntime {
     }
 }
 
-const BUILTIN_SEED_GENERATION: &str = "builtin-rules-13";
+const BUILTIN_SEED_GENERATION: &str = "builtin-rules-14";
 
 fn seed_builtin_extensions(extensions_dir: &Path) {
     // Migrate release 65/66 monolithic core-en to the split built-ins once.
@@ -4224,6 +4224,10 @@ else = { reply = "timer missing" }
             "What did the timer are?",
             "What the timers are available.",
             "Show me the timer.",
+            "What timers do I have?",
+            "Which timers are available?",
+            "List my timers.",
+            "Show me the timers.",
         ] {
             let result = runtime.handle_text(query).unwrap();
             assert!(

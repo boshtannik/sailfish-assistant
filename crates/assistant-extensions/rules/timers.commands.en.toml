@@ -2,7 +2,14 @@ language_version = 1
 locale = "en"
 
 [lexicons]
-duration_verb = ["set", "start"]
+duration_verb = ["set", "start", "create", "make"]
+remind_phrase = ["remind me", "alert me", "notify me"]
+ask_word = ["what", "which"]
+show_verb = ["show", "list", "display", "give", "tell"]
+cancel_verb = ["cancel", "stop", "remove", "delete", "abort"]
+timer_noun = ["timer", "timers"]
+timer_owner = ["the", "my", "all", "all the", "all my"]
+timer_state = ["available", "active", "running", "there"]
 alarm_phrase = [
   "wake me up",
   "wake me",
@@ -14,12 +21,15 @@ alarm_phrase = [
   "alarm",
 ]
 
+[macros]
+timer_question = "@ask_word [did] [@timer_owner] @timer_noun are [@timer_state]"
+
 [[commands]]
 name = "timer_create"
 action = "timers_create"
 patterns = [
-  "@duration_verb [a] timer for {duration:duration} [to {title:rest}]",
-  "remind me in {duration:duration} [to {title:rest}]",
+  "@duration_verb [a|an] timer for {duration:duration} [to {title:rest}]",
+  "@remind_phrase in {duration:duration} [to {title:rest}]",
   "timer for {duration:duration} [to {title:rest}]",
 ]
 arguments = { duration_seconds = "{duration.seconds}", title = "{title|Timer}" }
@@ -50,32 +60,29 @@ name = "timer_list"
 action = "timers_list"
 patterns = [
   "timers",
-  "list timers",
-  "list [my|the] timers",
-  "show timers",
-  "show [me] [the|my] timers",
-  "show [me] [the] timer",
-  "my timers",
-  "what timers are available",
-  "what timers are there",
-  "what timers do i have",
-  "what are [the|my] timers",
-  "what did the timer are",
-  "what did the timer are [available]",
-  "what the timers are",
-  "what the timers are available",
-  "which timers are available",
-  "which timers do i have",
+  "@show_verb [me] [@timer_owner] @timer_noun",
+  "@timer_owner @timer_noun",
+  "@ask_word are [@timer_owner] @timer_noun",
+  "@ask_word @timer_noun do i have",
+  "@timer_question",
 ]
 
 [[commands]]
 name = "timer_cancel"
 action = "timers_cancel"
-patterns = ["timer cancel {id:rest}", "cancel timer {id:rest}"]
+patterns = [
+  "@cancel_verb [the|my] timer [number] {id:rest}",
+  "timer @cancel_verb [number] {id:rest}",
+]
 arguments = { id = "{id}" }
 
 [[commands]]
 name = "timer_get"
 action = "timers_get"
-patterns = ["timer get {id:rest}", "show timer {id:rest}", "timer status {id:rest}"]
+patterns = [
+  "timer get {id:rest}",
+  "timer status {id:rest}",
+  "@show_verb [me] timer [number] {id:rest}",
+  "@show_verb [me] [the|my] timer [number] {id:rest}",
+]
 arguments = { id = "{id}" }
