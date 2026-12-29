@@ -167,6 +167,7 @@ Page {
             left: parent.left
             right: parent.right
             bottom: parent.bottom
+            bottomMargin: Theme.paddingSmall
         }
         spacing: 0
 
@@ -291,7 +292,15 @@ Page {
             width: parent.width
             height: app.menuOpen ? optionsColumn.height : drawerHandle.height
             clip: true
+            z: 2
             color: Theme.rgba(Theme.primaryColor, 0.08)
+
+            Rectangle {
+                width: parent.width
+                height: 1
+                color: Theme.rgba(Theme.secondaryColor, 0.35)
+                z: 3
+            }
 
             Behavior on height {
                 NumberAnimation { duration: 160; easing.type: Easing.OutQuad }
@@ -301,43 +310,45 @@ Page {
                 id: optionsColumn
                 width: parent.width
 
-                Item {
+                Rectangle {
                     id: drawerHandle
                     width: parent.width
                     height: Theme.itemSizeExtraSmall
+                    color: "transparent"
 
-                    Label {
+                    Rectangle {
                         anchors.centerIn: parent
-                        text: app.menuOpen ? qsTr("▾ Options") : qsTr("▴ Options")
-                        color: Theme.secondaryColor
-                        font.pixelSize: Theme.fontSizeExtraSmall
+                        width: Theme.itemSizeSmall
+                        height: 5
+                        radius: 2.5
+                        color: Theme.primaryColor
                     }
 
                     MouseArea {
                         anchors.fill: parent
+                        preventStealing: true
                         property real pressY: 0
                         property bool moved: false
                         onPressed: {
-                            pressY = mapToItem(page, mouse.x, mouse.y).y
+                            pressY = mouse.y
                             moved = false
                         }
                         onPositionChanged: {
                             if (!pressed) return
-                            var y = mapToItem(page, mouse.x, mouse.y).y
-                            if (pressY - y > 30) {
+                            if (mouse.y - pressY < -24) {
                                 app.menuOpen = true
                                 moved = true
-                            } else if (y - pressY > 30) {
+                            } else if (mouse.y - pressY > 24) {
                                 app.menuOpen = false
                                 moved = true
                             }
                         }
-                        onReleased: {
+                        onCanceled: moved = true
+                        onClicked: {
                             if (!moved) app.menuOpen = !app.menuOpen
                         }
                     }
                 }
-
                 MenuItem {
                     width: parent.width
                     text: qsTr("Extensions")
