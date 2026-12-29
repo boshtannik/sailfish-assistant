@@ -166,7 +166,7 @@ Policy enforced by the host installer/loader:
 
 ## 6. Matching semantics
 
-1. **Exact match first.** All input tokens must be consumed by the compiled literal/alternative/optional/slot graph. When multiple patterns match exactly, the higher compiled specificity score wins:
+1. **Exact match first.** All input tokens must be consumed by the compiled literal/alternative/optional/slot graph. Patterns with multiple `or`/optional branches can form multiple candidate parse paths; evaluate combinations through the graph/DP rather than committing greedily to one branch, so a later exact 100% combination wins over earlier partial 15%/80% combinations. When multiple patterns match exactly, the higher compiled specificity score wins:
    ```text
    score = required_literal_count * 100
          + sum(slot_weight) * 10
