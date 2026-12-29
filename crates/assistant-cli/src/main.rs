@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{bail, Context, Result};
-use assistant_capabilities::{HostCapabilities, NotesStore, TimerStore};
+use assistant_capabilities::{HostCapabilities, NotesStore, TimedBackend, TimerStore};
 use assistant_contract::{
     host_architecture, inspect_package, InstallRegistry, InstalledPackage, Manifest,
     PackageInspection, Runtime, Severity, ToolResult,
@@ -13,6 +13,8 @@ use assistant_core::{
     AutoConfirm, ConfirmationHandler, ConfirmationRequest, Core, Model, ModelAction, ModelContext,
     ModelError, PluginRegistry, TranscriptItem,
 };
+#[cfg(feature = "embedded-llama")]
+use assistant_llm::{EmbeddedLlamaConfig, EmbeddedLlamaModel};
 use assistant_llm::{OpenAiLocalConfig, OpenAiLocalModel};
 use assistant_native::{NativePlugin, NativePluginConfig};
 use assistant_plugins::{NotesPlugin, TimersPlugin};
@@ -50,6 +52,24 @@ struct Args {
     /// Remove a persisted package record from --state-dir (repeatable)
     #[arg(long = "uninstall-package", value_name = "ID")]
     uninstall_packages: Vec<String>,
+    /// Timer backend: `memory` (PC default) or `timed` (Sailfish timedclient-qt5)
+    #[arg(long, default_value = "memory")]
+    timer_backend: String,
+    /// Application id used for Sailfish timed events (must not contain hyphens)
+    #[arg(long, default_value = "sailfish_assistant")]
+    timed_app_id: String,
+    /// Local GGUF model path for embedded llama.cpp inference (requires --features embedded-llama)
+    #[arg(long)]
+    llama_model: Option<PathBuf>,
+    /// Context size for embedded llama.cpp (default 4096)
+    #[arg(long)]
+    llama_n_ctx: Option<u32>,
+    /// Max generated tokens per model call for embedded llama.cpp (default 256)
+    #[arg(long)]
+    llama_max_tokens: Option<u32>,
+    /// Threads for embedded llama.cpp (default runtime default)
+    #[arg(long)]
+    llama_threads: Option<i32>,
 }
 
 fn main() -> Result<()> {
@@ -89,7 +109,11 @@ fn main() -> Result<()> {
         }
     }
 
-    let timers_store = Arc::new(Mutex::new(TimerStore::new()));
+    let timers_store = Arc::new(Mutex::new(match args.timer_backend.as_str() {
+        "memory" => TimerStore::new(),
+        "timed" => TimerStore::with_backend(Box::new(TimedBackend::new(args.timed_app_id.clone()))),
+        other => bail!("unknown --timer-backend `{other}` (expected `memory` or `timed`)"),
+    }));
     let notes_store = Arc::new(Mutex::new(NotesStore::open(&args.notes_dir)?));
     let capabilities = Arc::new(Mutex::new(HostCapabilities::from_parts(
         timers_store.clone(),
@@ -151,7 +175,30 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
-    let mut model: Box<dyn Model> = if let Some(model_name) = args.llm_model.clone() {
+    let mut model: Box<dyn Model> = if let Some(model_path) = args.llama_model.clone() {
+        #[cfg(feature = "embedded-llama")]
+        {
+            let mut config = EmbeddedLlamaConfig::new(model_path);
+            if let Some(n_ctx) = args.llama_n_ctx {
+                config.n_ctx = n_ctx;
+            }
+            if let Some(max_tokens) = args.llama_max_tokens {
+                config.max_tokens = max_tokens;
+            }
+            config.n_threads = args.llama_threads;
+            let llm = EmbeddedLlamaModel::new(config)?;
+            println!(
+                "Sailfish Assistant prototype (embedded llama.cpp: {})",
+                llm.config().model_path.display()
+            );
+            Box::new(llm)
+        }
+        #[cfg(not(feature = "embedded-llama"))]
+        {
+            let _ = model_path;
+            bail!("--llama-model requires building with `--features embedded-llama`");
+        }
+    } else if let Some(model_name) = args.llm_model.clone() {
         let mut config = OpenAiLocalConfig::new(model_name);
         if let Some(base_url) = args.llm_url.clone() {
             config.base_url = base_url;
@@ -165,7 +212,7 @@ fn main() -> Result<()> {
         Box::new(llm)
     } else {
         println!(
-            "Sailfish Assistant prototype (dev text model — pass --llm-model to use a local LLM)"
+            "Sailfish Assistant prototype (dev text model — pass --llm-model or --llama-model to use a local LLM)"
         );
         print_usage();
         Box::new(DevModel)

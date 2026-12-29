@@ -155,3 +155,15 @@ Reviewed the docs as a new project member and adjusted:
   - test registers a fake 0.2 alongside 0.1 and verifies both validate independently / unknown 9.9 rejected
 - Froze v0.1 spec at `docs/contracts/0.1.md` with implementation appendix (manifest fields, permissions/capabilities, tool metadata, error codes, ABI links); linked from `docs/MCP_CONTRACT.md`.
 - Updated roadmap/TODO/decisions (D-032)/README references.
+
+## 2026-12-29 — Sailfish timed backend, headless RPM, live phone test, embedded llama.cpp
+
+- Refactored timers onto a `TimerBackend` trait (`MemoryTimerBackend`, new `TimedBackend` using `timedclient-qt5` via injectable `CommandRunner`); added `--timer-backend memory|timed` and `--timed-app-id`.
+- Added Sailfish headless packaging: `rpm/sailfish-assistant.spec` + `mbuild.sh` using sailo-rs Sailfish 5.2.0.15 image; rebuilt final `sailfish-assistant-0.1.0-4.aarch64.rpm` (~1.66 MB).
+- Tested aarch64 binary live on Xperia 10 IV (Sailfish 5.2.0.23): timed create (`timed:209`) → list → cancel with 0 leftover events; plain-text note file write; WASM example package validation/install with persisted `packages.json`/hash/grants.
+- Added optional `embedded-llama` feature to `assistant-llm` using `llama-cpp-2`:
+  - `EmbeddedLlamaModel`: GGUF loading via llama.cpp, chat template (ChatML fallback), greedy decoding, strict JSON `tool_call`/`reply` protocol, tolerant parsing for common small-model variants
+  - CLI flags `--llama-model`, `--llama-n-ctx`, `--llama-max-tokens`, `--llama-threads` (feature-gated)
+  - downloaded Qwen2.5-0.5B-Instruct Q4_K_M (491 MB) and verified a real tool call (timer create) on PC; debug run measured ~25 s incl. load; follow-up turn quality of 0.5B remains weak → tuning/larger model open
+- Added timed backend fake-runner tests + embedded parser/system-prompt tests; docs `docs/SAILFISH.md`.
+- Workspace tests: **63 passing** default; embedded llm tests 7 passing with feature. Clippy clean (default + embedded).

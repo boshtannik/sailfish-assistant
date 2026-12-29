@@ -1,0 +1,164 @@
+use std::sync::{Arc, Mutex};
+
+use assistant_capabilities::{
+    CommandRunner, TimedBackend, TimerBackend, TimerCreateArgs, TimerIdArgs, TimerStore,
+};
+use assistant_contract::ErrorCode;
+use serde_json::Value;
+
+#[derive(Clone)]
+struct FakeEvent {
+    cookie: u64,
+    application: String,
+    title: String,
+    remaining: u64,
+}
+
+#[derive(Default)]
+struct FakeState {
+    events: Vec<FakeEvent>,
+    next_cookie: u64,
+    calls: Vec<Vec<String>>,
+    fail: bool,
+}
+
+struct FakeRunner {
+    state: Arc<Mutex<FakeState>>,
+}
+
+impl CommandRunner for FakeRunner {
+    fn run(&self, _program: &str, args: &[String]) -> Result<String, String> {
+        let mut state = self.state.lock().unwrap();
+        state.calls.push(args.to_vec());
+        if state.fail {
+            return Err("simulated timed failure".to_string());
+        }
+        if args == ["--info"] {
+            let mut out = String::new();
+            for event in &state.events {
+                out.push_str(&format!(
+                    "Cookie {}\n  APPLICATION = '{}'\n  TITLE = '{}'\n  Tick: 123 (T-{} @ 2026-12-29 03:00:00 CET)\n",
+                    event.cookie, event.application, event.title, event.remaining
+                ));
+            }
+            return Ok(out);
+        }
+        if let Some(event_spec) = args.iter().find_map(|arg| arg.strip_prefix("-e")) {
+            let mut app = String::new();
+            let mut title = String::new();
+            let mut ticker = 0u64;
+            for part in event_spec.split(';') {
+                if let Some(v) = part.strip_prefix("APPLICATION=") {
+                    app = v.to_string();
+                } else if let Some(v) = part.strip_prefix("TITLE=") {
+                    title = v.to_string();
+                } else if let Some(v) = part.strip_prefix("ticker=") {
+                    ticker = v.parse().unwrap_or(0);
+                }
+            }
+            let cookie = state.next_cookie;
+            state.next_cookie += 1;
+            state.events.push(FakeEvent {
+                cookie,
+                application: app,
+                title,
+                remaining: ticker,
+            });
+            return Ok(format!("event added, cookie is {cookie}\n"));
+        }
+        if let Some(cookie) = args.iter().find_map(|arg| arg.strip_prefix("-c")) {
+            let cookie: u64 = cookie.parse().unwrap_or(0);
+            let before = state.events.len();
+            state.events.retain(|event| event.cookie != cookie);
+            return Ok(format!(
+                "cookie {cookie} deleted = {}\n",
+                state.events.len() != before
+            ));
+        }
+        Ok(String::new())
+    }
+}
+
+fn fake_backend(state: Arc<Mutex<FakeState>>) -> TimedBackend {
+    TimedBackend::with_runner(
+        "sailfish_assistant",
+        "timedclient-qt5",
+        Box::new(FakeRunner { state }),
+    )
+}
+
+fn data(result: Result<Value, assistant_contract::ToolError>) -> Value {
+    match result {
+        Ok(value) => value,
+        Err(error) => panic!("expected success, got {error:?}"),
+    }
+}
+
+#[test]
+fn timed_backend_create_list_get_cancel() {
+    let state = Arc::new(Mutex::new(FakeState {
+        next_cookie: 42,
+        ..FakeState::default()
+    }));
+    let mut store = TimerStore::with_backend(Box::new(fake_backend(state.clone())));
+
+    let created = data(store.create(TimerCreateArgs {
+        title: "Tea".into(),
+        duration_seconds: 300,
+    }));
+    assert_eq!(created["timer"]["id"], "timed:42");
+    assert_eq!(created["timer"]["title"], "Tea");
+    assert_eq!(created["timer"]["duration_seconds"], 300);
+
+    let listed = data(store.list());
+    assert_eq!(listed["timers"].as_array().unwrap().len(), 1);
+    assert_eq!(listed["timers"][0]["id"], "timed:42");
+    assert_eq!(listed["timers"][0]["duration_seconds"], 300);
+
+    let got = data(store.get(TimerIdArgs {
+        id: "timed:42".into(),
+    }));
+    assert_eq!(got["timer"]["title"], "Tea");
+
+    let cancelled = data(store.cancel(TimerIdArgs {
+        id: "timed:42".into(),
+    }));
+    assert_eq!(cancelled["cancelled"], true);
+
+    assert_eq!(
+        store
+            .get(TimerIdArgs {
+                id: "timed:42".into()
+            })
+            .unwrap_err()
+            .code,
+        ErrorCode::NotFound
+    );
+    assert!(data(store.list())["timers"].as_array().unwrap().is_empty());
+
+    let calls = &state.lock().unwrap().calls;
+    assert!(calls.iter().any(|args| args == &["--info".to_string()]));
+    assert!(calls
+        .iter()
+        .any(|args| args[0].starts_with("-bTITLE=Dismiss")));
+    assert!(calls.iter().any(|args| args
+        .iter()
+        .any(|arg| arg == "-eAPPLICATION=sailfish_assistant;TITLE=Tea;ticker=300")));
+    assert!(calls.iter().any(|args| args == &["-c42".to_string()]));
+}
+
+#[test]
+fn timed_backend_rejects_unsafe_titles_and_maps_errors() {
+    let state = Arc::new(Mutex::new(FakeState::default()));
+    let mut backend = fake_backend(state.clone());
+    let error = backend.create("Bad;Title", 10).unwrap_err();
+    assert_eq!(error.code, ErrorCode::InvalidArgument);
+    assert!(state.lock().unwrap().calls.is_empty());
+
+    let error = backend.get("not-a-timed-id").unwrap_err();
+    assert_eq!(error.code, ErrorCode::NotFound);
+
+    state.lock().unwrap().fail = true;
+    let error = backend.list().unwrap_err();
+    assert_eq!(error.code, ErrorCode::Unavailable);
+}

@@ -33,18 +33,83 @@ pub struct Timer {
     pub state: String,
 }
 
+/// Backend for timer operations. Implementations can be in-memory (PC) or timed-backed (Sailfish).
+pub trait TimerBackend: Send {
+    fn create(&mut self, title: &str, duration_seconds: u64) -> Result<Timer, ToolError>;
+    fn list(&self) -> Result<Vec<Timer>, ToolError>;
+    fn get(&self, id: &str) -> Result<Timer, ToolError>;
+    fn cancel(&mut self, id: &str) -> Result<(), ToolError>;
+}
+
 #[derive(Debug, Default)]
-pub struct TimerStore {
+pub struct MemoryTimerBackend {
     timers: BTreeMap<String, Timer>,
     next_id: u64,
 }
 
-impl TimerStore {
+impl MemoryTimerBackend {
     pub fn new() -> Self {
         Self {
             timers: BTreeMap::new(),
             next_id: 1,
         }
+    }
+}
+
+impl TimerBackend for MemoryTimerBackend {
+    fn create(&mut self, title: &str, duration_seconds: u64) -> Result<Timer, ToolError> {
+        let id = format!("t{}", self.next_id);
+        self.next_id += 1;
+        let timer = Timer {
+            id: id.clone(),
+            title: title.to_string(),
+            duration_seconds,
+            state: "active".to_string(),
+        };
+        self.timers.insert(id, timer.clone());
+        Ok(timer)
+    }
+
+    fn list(&self) -> Result<Vec<Timer>, ToolError> {
+        Ok(self.timers.values().cloned().collect())
+    }
+
+    fn get(&self, id: &str) -> Result<Timer, ToolError> {
+        self.timers.get(id).cloned().ok_or_else(|| {
+            ToolError::new(ErrorCode::NotFound, format!("timer `{id}` was not found"))
+                .with_field("id")
+        })
+    }
+
+    fn cancel(&mut self, id: &str) -> Result<(), ToolError> {
+        if self.timers.remove(id).is_some() {
+            Ok(())
+        } else {
+            Err(
+                ToolError::new(ErrorCode::NotFound, format!("timer `{id}` was not found"))
+                    .with_field("id"),
+            )
+        }
+    }
+}
+
+pub struct TimerStore {
+    backend: Box<dyn TimerBackend>,
+}
+
+impl Default for TimerStore {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl TimerStore {
+    pub fn new() -> Self {
+        Self::with_backend(Box::new(MemoryTimerBackend::new()))
+    }
+
+    pub fn with_backend(backend: Box<dyn TimerBackend>) -> Self {
+        Self { backend }
     }
 
     pub fn create(&mut self, args: TimerCreateArgs) -> Result<Value, ToolError> {
@@ -65,43 +130,22 @@ impl TimerStore {
             .with_field("duration_seconds")
             .retryable(true));
         }
-
-        let id = format!("t{}", self.next_id);
-        self.next_id += 1;
-        let timer = Timer {
-            id: id.clone(),
-            title: title.to_string(),
-            duration_seconds: args.duration_seconds,
-            state: "active".to_string(),
-        };
-        self.timers.insert(id, timer.clone());
+        let timer = self.backend.create(title, args.duration_seconds)?;
         Ok(json!({ "timer": timer }))
     }
 
-    pub fn list(&self) -> Value {
-        let timers: Vec<&Timer> = self.timers.values().collect();
-        json!({ "timers": timers })
+    pub fn list(&self) -> Result<Value, ToolError> {
+        let timers = self.backend.list()?;
+        Ok(json!({ "timers": timers }))
     }
 
     pub fn get(&self, args: TimerIdArgs) -> Result<Value, ToolError> {
-        match self.timers.get(&args.id) {
-            Some(timer) => Ok(json!({ "timer": timer })),
-            None => Err(ToolError::new(
-                ErrorCode::NotFound,
-                format!("timer `{}` was not found", args.id),
-            )
-            .with_field("id")),
-        }
+        let timer = self.backend.get(&args.id)?;
+        Ok(json!({ "timer": timer }))
     }
 
     pub fn cancel(&mut self, args: TimerIdArgs) -> Result<Value, ToolError> {
-        match self.timers.remove(&args.id) {
-            Some(_) => Ok(json!({ "id": args.id, "cancelled": true })),
-            None => Err(ToolError::new(
-                ErrorCode::NotFound,
-                format!("timer `{}` was not found", args.id),
-            )
-            .with_field("id")),
-        }
+        self.backend.cancel(&args.id)?;
+        Ok(json!({ "id": args.id, "cancelled": true }))
     }
 }

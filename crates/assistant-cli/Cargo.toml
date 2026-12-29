@@ -5,6 +5,10 @@ edition.workspace = true
 rust-version.workspace = true
 description = "Text-first PC prototype CLI for Sailfish Assistant"
 
+[features]
+default = []
+embedded-llama = ["assistant-llm/embedded-llama"]
+
 [dependencies]
 anyhow.workspace = true
 assistant-capabilities.workspace = true

@@ -5,8 +5,13 @@ edition.workspace = true
 rust-version.workspace = true
 description = "Local OpenAI-compatible chat/tool-calling model adapter for Sailfish Assistant"
 
+[features]
+default = []
+embedded-llama = ["dep:llama-cpp-2"]
+
 [dependencies]
 assistant-core.workspace = true
+llama-cpp-2 = { version = "0.1.161", default-features = false, optional = true }
 serde_json.workspace = true
 thiserror.workspace = true
 ureq.workspace = true

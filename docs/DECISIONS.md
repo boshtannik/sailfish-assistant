@@ -165,3 +165,18 @@ Chronological decision log for the new Sailfish Assistant project. Status values
 - **Status:** Accepted
 - **Decision:** Validation is dispatched through `ContractRegistry` (`BTreeMap<&'static str, ContractValidator>`). `default_contract_registry()` registers `0.1`; future versions are added as separate validators and old versions stay registered. Unknown package versions fail with `unsupported_contract`; unsupported requested target versions add `unsupported_target_contract` while still reporting package-level mismatches. `inspect_package_with_registry` allows host/linter/tests to pass an explicit registry. The v0.1 specification is frozen at `docs/contracts/0.1.md` (with implementation appendix: permissions, manifest fields, error codes, capability names).
 - **Why:** Makes incremental contract versioning real in code rather than only policy text; future 0.2/0.3 plugins can coexist with 0.1 packages without breaking old ones.
+
+## D-033 — Timer backend abstraction and Sailfish `timed` backend
+- **Status:** Accepted
+- **Decision:** `TimerStore` delegates to a `TimerBackend` trait. `MemoryTimerBackend` remains the PC default; `TimedBackend` uses `timedclient-qt5` via an injectable `CommandRunner`. Create uses `-b'TITLE=Dismiss' -e'APPLICATION=<app>;TITLE=<title>;ticker=<sec>'` and parses `cookie is <N>`; ids are `timed:<cookie>`; list/get parse `--info` blocks filtered by `APPLICATION`; cancel uses `-c<cookie>` and checks `deleted = true`. Titles containing `;`, `'`, or control characters are rejected. CLI flags: `--timer-backend memory|timed`, `--timed-app-id <id>` (default `sailfish_assistant`). Verified live on Xperia 10 IV (create/list/cancel, no leftover timed events).
+- **Why:** Sailfish needs real OS alarms/timers while PC tests stay deterministic; injectable runner gives fast unit tests and the live phone check confirms command/protocol compatibility.
+
+## D-034 — Embedded llama.cpp backend behind optional feature
+- **Status:** Accepted (PC prototype)
+- **Decision:** Add `assistant_llm::embedded::EmbeddedLlamaModel` behind the optional `embedded-llama` feature using `llama-cpp-2` (bindings to llama.cpp). Default workspace builds stay light; `assistant-cli` exposes it via `--llama-model <gguf> --llama-n-ctx --llama-max-tokens --llama-threads` when built with `--features embedded-llama`. It uses the GGUF model's chat template (ChatML fallback), a strict JSON action protocol (`tool_call`/`reply`), greedy sampling, and per-call contexts. Tested on PC with `Qwen2.5-0.5B-Instruct Q4_K_M` (491 MB); debug build created a timer through the tool loop. Small-model quality/tuning remains open; the Sailfish RPM does not yet include the embedded feature.
+- **Why:** Provides the Rust-library inference path alongside the external local HTTP server adapter, without forcing a C++/CMake dependency on all builds or breaking the `Model` abstraction.
+
+## D-035 — Sailfish headless RPM packaging
+- **Status:** Accepted
+- **Decision:** `mbuild.sh` + `rpm/sailfish-assistant.spec` build an aarch64 RPM with the sailo-rs Sailfish 5.2.0.15 Docker image, installing `/usr/bin/sailfish-assistant` and docs. Release grows per build. Verified by installing/extracting the binary on Xperia 10 IV and exercising timed backend, notes, and WASM package install; full instructions in `docs/SAILFISH.md`.
+- **Why:** Makes the non-GUI assistant runnable and testable on real Sailfish hardware without waiting for a GUI app shell.

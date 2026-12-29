@@ -23,7 +23,7 @@
   - [x] manifest + contract metadata
   - [x] tools: `timers_help`, `timers_create`, `timers_list`, `timers_get`, `timers_cancel`
   - [x] PC timer backend (in-memory)
-  - [ ] Sailfish timed backend later
+  - [x] Sailfish `timed` backend (`TimedBackend` + `--timer-backend timed`, live-tested on phone)
 - [x] Implement `notes` MCP plugin over plain `.txt` files:
   - [x] configured notes root, safe paths, atomic writes
   - [x] tools: `notes_help`, `notes_list`, `notes_search`, `notes_get`, `notes_create`, `notes_append`
@@ -37,7 +37,9 @@
 - [x] End-to-end scripted demo on PC: timers + notes flow
 - [x] Local OpenAI-compatible HTTP adapter (`assistant-llm`) with loopback-only endpoint, tool-call parsing and transcript/tool-result mapping
 - [ ] Run/benchmark a real local model server (llama.cpp/Ollama-compatible) with `timers`/`notes` and tune system prompt/model choice
-- [ ] Consider streaming responses and/or embedded runtime later (not needed for first tests)
+- [x] Embedded llama.cpp adapter (`embedded-llama` feature) + real Qwen2.5-0.5B smoke test
+- [ ] Tune/benchmark larger/non-thinking model for reliable multi-turn tool calls; consider HTTP server benchmark too
+- [ ] Consider streaming responses
 - [x] Persist transcript/session history and audit log to disk (`Core::with_persistence`, CLI `--state-dir`)
 - [ ] Wire `mcp-lint` validation into `PluginRegistry`/host install path (currently registry validates metadata internally; CLI needs install/load validation)
 
@@ -60,13 +62,14 @@
 - [x] Derive/proc-macro SDK (`assistant-wasm-sdk-macros`: `#[assistant_plugin]` + `#[tool]`) + example plugin migrated
 - [x] Multi-version contract registry in host/linter (`ContractRegistry`; 0.1 builtin, 0.2 coexistence test; unknown versions rejected)
 
-## Stage 3 — Sailfish OS
+## Stage 3/4 — Sailfish OS
 
-- [ ] Sailfish frontend (QML/Silica or chosen UI)
-- [ ] Sailfish timed backend for timers
-- [ ] RPM packaging / `mbuild` script
-- [ ] Test on Xperia 10 IV (aarch64) and PC
-- [ ] Permissions/confirmation UI and settings
+- [ ] Sailfish frontend (QML/Silica or chosen UI) — GUI, out of current non-GUI scope
+- [x] Sailfish timed backend for timers (live-tested on phone)
+- [x] RPM packaging / `mbuild` script (`sailfish-assistant-0.1.0-4.aarch64.rpm`)
+- [x] Test headless binary on Xperia 10 IV (timed, notes, WASM package install)
+- [ ] On-device embedded LLM packaging/cross-build (PC feature works; HTTP adapter on Sailfish works)
+- [ ] Permissions/confirmation UI and settings — GUI, out of current scope
 - [ ] Voice later: local STT (whisper.cpp or similar) + TTS (piper or similar)
 - [ ] More MCP plugins: alarms, calendar, email, system notifications, etc.
 

@@ -2,7 +2,7 @@
 
 Status: 2026-12-29. Legend: `[x]` done, `[~]` in progress / partial, `[ ]` planned.
 
-**Current position:** Stage 2 nearly complete — WASM + native fallback plugins, host capability bridge, shared state, SDK, compiled example packages, package inspection/badge/hash, persistent install registry/grants and CLI package management work. Remaining non-GUI work: derive/proc-macro SDK, multi-version contract registry/snapshot, real local model benchmarking / embedded backend, Sailfish timed backend + packaging. The local LLM is currently reached through a **local OpenAI-compatible HTTP server**, not an embedded inference library.
+**Current position:** Stages 0–2 complete; Stage 3 PC embedded prototype done (`llama-cpp-2`, feature-gated); Stage 4 non-GUI Sailfish integration done for timed backend, notes, WASM install, and headless RPM (tested on Xperia 10 IV). Remaining: wider real-model tuning/on-device embedded packaging, voice, and GUI (explicitly out of scope). Local models can run via a **local OpenAI-compatible HTTP server** or the optional **embedded llama.cpp** backend.
 
 ## Stage 0 — Foundation and contracts
 
@@ -23,12 +23,12 @@ Status: 2026-12-29. Legend: `[x]` done, `[~]` in progress / partial, `[ ]` plann
 - [x] Built-in `notes` plugin (plain `.txt`, list/search/get/create/append, path confinement, atomic write)
 - [x] Dev text model + scripted end-to-end demo
 - [x] Local OpenAI-compatible HTTP LLM adapter (loopback-only, function tools, tool-result transcript mapping)
-- [ ] Benchmark/tune a real local model server with timers + notes
+- [~] Benchmark/tune real local models: PC embedded Qwen2.5-0.5B debug run works (tool call → timer; ~25 s/turn incl. load); tuning/larger model + HTTP server benchmark still open
 - [x] Persist transcript/audit to disk (`transcript.json`/`audit.json`, CLI `--state-dir`)
 - [x] Explicit prompt-injection regression test (tool output cannot bypass policy)
 - [x] CLI/package install flow validating a downloaded package, showing badge/hash, prompting permissions and registering the WASM plugin
 
-## Stage 2 — WASM plugin runtime and tooling  ← in progress
+## Stage 2 — WASM plugin runtime and tooling  ← done
 
 - [x] `wasmi` runtime prototype (`crates/assistant-wasm`): load module, call tool, parse `ToolResult`, fuel metering, trap isolation
 - [x] WASM ABI v0 prototype (`docs/WASM_ABI.md`): exported `memory`, `alloc`, `dealloc`, `call_tool`
@@ -45,24 +45,21 @@ Status: 2026-12-29. Legend: `[x]` done, `[~]` in progress / partial, `[ ]` plann
 
 ## Stage 3 — On-device / embedded LLM backend  ← planned
 
-Current state: models run in an **external local server** (llama.cpp server / Ollama-compatible) reached over loopback HTTP. The Rust code only implements the adapter/client.
+Current state: local models run either in an **external local OpenAI-compatible server** over loopback HTTP (default builds) or via the optional **embedded `llama-cpp-2` backend** (`--features embedded-llama`, PC-verified). Embedded Sailfish aarch64 packaging is still open.
 
-- [ ] Decide inference backend for PC + Sailfish aarch64:
-  - `llama-cpp-2` (Rust bindings to llama.cpp; broad GGUF support, native build)
-  - pure-Rust `candle` backend (model-specific code; previously ran on Xperia 10 IV in an old project)
-  - external local server process (current adapter; simplest, already works)
-- [ ] Implement embedded `Model` adapter or sidecar runner behind the existing `Model` trait
-- [ ] Benchmark on PC and Xperia 10 IV (latency, RAM, tokens/s, tool-call reliability)
-- [ ] Model selection + prompt/tool-format tuning for small non-thinking instruct models
+- [x] Decide inference backend: external local HTTP server (default) + optional `llama-cpp-2` embedded backend (`embedded-llama` feature); candle kept as future pure-Rust option
+- [x] Implement embedded `Model` adapter behind the existing `Model` trait (`EmbeddedLlamaModel`, JSON action protocol, chat template fallback)
+- [~] Benchmark on PC and Xperia 10 IV: PC debug prototype measured; embedded on-device/aarch64 packaging + systematic benchmark still open
+- [ ] Model selection + prompt/tool-format tuning for small non-thinking instruct models (0.5B works for simple timer create; follow-up turns need tuning/larger model)
 
-## Stage 4 — Sailfish OS integration  ← planned
+## Stage 4 — Sailfish OS integration  ← non-GUI done, GUI out of scope
 
-- [ ] Sailfish UI (QML/Silica or chosen frontend) + permission/confirmation sheet
-- [ ] Sailfish `timed` D-Bus backend for timers
-- [ ] Notes directory mapping/configuration on Sailfish
-- [ ] On-device local LLM runtime integration / packaging
-- [ ] RPM packaging and `mbuild` integration
-- [ ] Voice later: local STT (whisper.cpp etc.) and TTS (piper etc.)
+- [x] Sailfish `timed` backend for timers (`timedclient-qt5`, live-tested on Xperia 10 IV)
+- [x] Notes directory configuration (`--notes-dir`; live phone test passed)
+- [x] Headless RPM packaging and `mbuild.sh` (`sailfish-assistant-0.1.0-4.aarch64.rpm`, tested on Xperia 10 IV)
+- [ ] On-device embedded LLM runtime packaging (PC feature works; aarch64 cross-build/packaging open; HTTP adapter works on Sailfish)
+- [ ] Sailfish GUI (QML/Silica) + permission/confirmation sheet (explicitly GUI, later)
+- [ ] Voice: local STT (whisper.cpp etc.) and TTS (piper etc.) (later feature)
 
 ## Stage 5 — Community ecosystem  ← planned
 

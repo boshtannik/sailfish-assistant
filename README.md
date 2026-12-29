@@ -2,8 +2,8 @@
 
 A fully local assistant for Sailfish OS: a local LLM core with a text-first interface, extensible through community MCP plugins that safely control the phone through host capabilities.
 
-**Status:** text-only PC prototype + WASM runtime with host capability bridge. Core, contract, shared `timers`/`notes` capabilities, built-in plugins, `mcp-lint`, local OpenAI-compatible HTTP LLM adapter, and a `wasmi`-based WASM plugin loader/dispatcher with `sailfish.capability` host imports (effective-grant checks) are implemented. A compiled Rust SDK/example plugin is next.
-> **LLM note:** inference currently runs in an **external local server** (e.g. llama.cpp server / Ollama-compatible) over loopback HTTP; the Rust code is the adapter/client. Embedded/on-device inference is Stage 3 of the roadmap.
+**Status:** core/non-GUI stack implemented: text-first core, contract + multi-version registry, shared `timers`/`notes` capabilities, built-in plugins, `mcp-lint`, local OpenAI-compatible HTTP adapter, optional embedded `llama-cpp-2` backend, WASM SDK + proc macros + compiled example plugin, native fallback, persistent install registry/grants, Sailfish `timed` backend, headless aarch64 RPM (live-tested on Xperia 10 IV).
+> **LLM note:** inference can run via an **external local OpenAI-compatible server** over loopback HTTP, or via the optional **embedded llama.cpp** backend (`--features embedded-llama`, PC-verified). Embedded Sailfish aarch64 packaging is not yet included in the RPM.
 
 This is a clean start. The earlier `glas` design is not carried forward as an architectural constraint.
 
@@ -28,6 +28,7 @@ This is a clean start. The earlier `glas` design is not carried forward as an ar
 ## Documentation
 
 - [`docs/ROADMAP.md`](docs/ROADMAP.md) — staged roadmap with current position
+- [`docs/SAILFISH.md`](docs/SAILFISH.md) — Sailfish RPM build, runtime flags and live phone notes
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — components, data flow, plugin model, permissions, trust boundaries
 - [`docs/MCP_CONTRACT.md`](docs/MCP_CONTRACT.md) — current contract v0.1 for MCP plugins and `mcp-lint`
 - [`docs/contracts/0.1.md`](docs/contracts/0.1.md) — frozen v0.1 spec snapshot with implementation appendix
@@ -71,6 +72,14 @@ cargo run -p assistant-cli -- --notes-dir /tmp/sa-notes \
 # (without --yes it prompts per requested permission)
 cargo run -p assistant-cli -- --notes-dir /tmp/sa-notes \
   --install-package examples/wasm-example-plugin/package --yes --demo
+
+# Embedded llama.cpp inference (optional feature; needs cmake/clang/g++ and a GGUF model)
+cargo run -p assistant-cli --features embedded-llama -- --notes-dir /tmp/sa-notes \
+  --llama-model /path/to/model.gguf --llama-max-tokens 96
+
+# Sailfish timed backend on device / Sailfish build
+./mbuild.sh
+# on phone: sailfish-assistant --timer-backend timed --timed-app-id sailfish_assistant --notes-dir ~/Documents/AssistantNotes
 
 # Persist transcript + audit log + installed packages/grants across runs
 cargo run -p assistant-cli -- --notes-dir /tmp/sa-notes --state-dir /tmp/sa-state

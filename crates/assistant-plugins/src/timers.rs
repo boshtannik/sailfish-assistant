@@ -60,7 +60,7 @@ impl Plugin for TimersPlugin {
                     to_result(lock(&self.store).create(args))
                 }),
             "timers_list" => parse_args(arguments).map_or_else(failure, |_args: EmptyArgs| {
-                ToolResult::success(lock(&self.store).list())
+                to_result(lock(&self.store).list())
             }),
             "timers_get" => parse_args(arguments).map_or_else(failure, |args: TimerIdArgs| {
                 to_result(lock(&self.store).get(args))

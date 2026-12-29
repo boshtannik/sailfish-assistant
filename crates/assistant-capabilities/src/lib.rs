@@ -1,10 +1,14 @@
 pub mod notes;
+pub mod timed;
 pub mod timers;
 
 pub use notes::{
     NotesAppendArgs, NotesCreateArgs, NotesGetArgs, NotesListArgs, NotesSearchArgs, NotesStore,
 };
-pub use timers::{EmptyArgs, Timer, TimerCreateArgs, TimerIdArgs, TimerStore};
+pub use timed::{CommandRunner, SystemCommandRunner, TimedBackend};
+pub use timers::{
+    EmptyArgs, MemoryTimerBackend, Timer, TimerBackend, TimerCreateArgs, TimerIdArgs, TimerStore,
+};
 
 use std::io;
 use std::path::PathBuf;
@@ -56,7 +60,7 @@ impl HostCapabilities {
                 parse_args(arguments).and_then(|args| lock(&self.timers).create(args))
             }
             "timers.list" => {
-                parse_args(arguments).map(|_args: EmptyArgs| lock(&self.timers).list())
+                parse_args(arguments).and_then(|_args: EmptyArgs| lock(&self.timers).list())
             }
             "timers.get" => parse_args(arguments).and_then(|args| lock(&self.timers).get(args)),
             "timers.cancel" => {

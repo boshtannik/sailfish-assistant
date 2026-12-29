@@ -4,6 +4,11 @@ use assistant_core::{Model, ModelAction, ModelContext, ModelError, TranscriptIte
 use serde_json::{json, Value};
 use thiserror::Error;
 
+#[cfg(feature = "embedded-llama")]
+pub mod embedded;
+#[cfg(feature = "embedded-llama")]
+pub use embedded::{EmbeddedLlamaConfig, EmbeddedLlamaModel, EmbeddedLlamaSetupError};
+
 pub const DEFAULT_SYSTEM_PROMPT: &str = "\
 You are a local assistant on Sailfish OS. Use the provided tools for actions; \
 do not pretend an action happened without calling a tool. Never invent ids: use ids \
