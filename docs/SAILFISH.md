@@ -111,6 +111,8 @@ It uses timed timers, the Jolla Notes database, and persisted state automaticall
 
 - Release 76 adds Listen on app open (default on; Models & voice switch and chat menu toggle; starts microphone in `bridge.init` when STT model is available), relative date/time questions (tomorrow/yesterday, in/after a week, in a few months, months/years, ago/from now, relative times), and wake-up/alarm phrasing (in 40 minutes, after an hour, 6 am/pm, 6 in morning/evening, 6:30 pm). `TimedBackend` now writes Sailfish Clock-compatible `nemoalarms` events tagged `creator=sailfish_assistant` — countdown timers appear in Clock → Timers, one-shot wake alarms in Clock → Alarms. Verified installed/running on Xperia 10 IV: `builtin-rules-5` upgraded `time`/`timers` to v0.2.0, log shows auto-listen recording started, notes preserved (29), no test timed events left behind; workspace 108 tests passing, clippy/fmt clean.
 
+- Release 77 removes listen-on-open completely (user rejected it): push-to-talk microphone only, no auto-record hook/config/UI toggle. Verified installed/running on Xperia 10 IV: log shows no recording start, no `parec` process, no QML errors; notes preserved (29), no test timed events.
+
 ## Timed event details
 
 `TimedBackend` calls:

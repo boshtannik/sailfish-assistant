@@ -26,10 +26,6 @@ fn default_auto_speak() -> bool {
     true
 }
 
-fn default_listen_on_open() -> bool {
-    true
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Config {
     #[serde(default)]
@@ -40,8 +36,6 @@ struct Config {
     tts_model: String,
     #[serde(default = "default_auto_speak")]
     auto_speak: bool,
-    #[serde(default = "default_listen_on_open")]
-    listen_on_open: bool,
     #[serde(default = "default_stt_lang")]
     stt_lang: String,
 }
@@ -57,7 +51,6 @@ impl Default for Config {
             stt_model: String::new(),
             tts_model: String::new(),
             auto_speak: default_auto_speak(),
-            listen_on_open: default_listen_on_open(),
             stt_lang: default_stt_lang(),
         }
     }
@@ -122,9 +115,6 @@ pub struct AppBridge {
     auto_speak: qt_property!(bool; NOTIFY auto_speak_changed),
     auto_speak_changed: qt_signal!(),
 
-    listen_on_open: qt_property!(bool; NOTIFY listen_on_open_changed),
-    listen_on_open_changed: qt_signal!(),
-
     stt_lang: qt_property!(QString; NOTIFY stt_lang_changed),
     stt_lang_changed: qt_signal!(),
 
@@ -183,8 +173,6 @@ pub struct AppBridge {
             );
             self.auto_speak = self.config.auto_speak;
             self.auto_speak_changed();
-            self.listen_on_open = self.config.listen_on_open;
-            self.listen_on_open_changed();
             self.stt_lang = QString::from(if self.config.stt_lang.is_empty() {
                 "en"
             } else {
@@ -206,17 +194,6 @@ pub struct AppBridge {
             self.refresh_extensions();
             self.set_extensions_notice("");
             log::info!("bridge.init: done");
-            if self.config.listen_on_open {
-                if self.has_stt_model() {
-                    log::info!("listen_on_open: starting microphone");
-                    self.start_recording();
-                } else {
-                    log::warn!("listen_on_open: no speech recognition model available");
-                    self.set_error(
-                        "Listen on open needs a speech recognition model in Models & voice.",
-                    );
-                }
-            }
         }
     ),
 
@@ -429,18 +406,6 @@ pub struct AppBridge {
             self.config.auto_speak = enabled;
             self.auto_speak = enabled;
             self.auto_speak_changed();
-            self.save_config_now();
-        }
-    ),
-
-    set_listen_on_open: qt_method!(
-        pub fn set_listen_on_open(&mut self, enabled: bool) {
-            if self.config.listen_on_open == enabled {
-                return;
-            }
-            self.config.listen_on_open = enabled;
-            self.listen_on_open = enabled;
-            self.listen_on_open_changed();
             self.save_config_now();
         }
     ),
@@ -706,13 +671,6 @@ pub struct AppBridge {
 }
 
 impl AppBridge {
-    fn has_stt_model(&self) -> bool {
-        let Some(spec) = models::by_id(&self.config.stt_model) else {
-            return false;
-        };
-        models::locate(spec, &self.models_root, &self.shared_models_roots).is_some()
-    }
-
     fn save_config_now(&self) {
         if let Err(error) = save_config(&self.state_dir.join(CONFIG_FILE), &self.config) {
             log::warn!("bridge: could not save config: {error}");
