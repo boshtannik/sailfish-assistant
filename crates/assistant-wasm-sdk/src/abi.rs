@@ -31,7 +31,7 @@ pub fn call_handler(req_ptr: i32, req_len: i32, handler: fn(&str, Value) -> Tool
     let result = if req_ptr < 0 || req_len < 0 {
         failure(
             ErrorCode::InvalidArgument,
-            "invalid request pointer or length",
+            "invalid request pointer or length.",
         )
     } else {
         // Safety: the host passes a valid buffer of req_len bytes from alloc_buffer.
@@ -47,12 +47,12 @@ pub fn call_handler(req_ptr: i32, req_len: i32, handler: fn(&str, Value) -> Tool
                 }
                 None => failure(
                     ErrorCode::InvalidArgument,
-                    "request JSON must include string field `tool`",
+                    "request JSON must include string field `tool`.",
                 ),
             },
             Err(error) => failure(
                 ErrorCode::InvalidArgument,
-                format!("request JSON is invalid: {error}"),
+                format!("request JSON is invalid: {error}."),
             ),
         }
     };
@@ -69,5 +69,9 @@ pub fn call_handler(req_ptr: i32, req_len: i32, handler: fn(&str, Value) -> Tool
 }
 
 fn failure(code: ErrorCode, message: impl Into<String>) -> ToolResult {
-    ToolResult::failure(ToolError::new(code, message).retryable(false))
+    ToolResult::failure(
+        ToolError::new(code, message)
+            .with_hint("fix the plugin host request; do not retry the same malformed call.")
+            .retryable(false),
+    )
 }

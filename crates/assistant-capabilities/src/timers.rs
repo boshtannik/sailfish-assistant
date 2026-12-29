@@ -76,8 +76,11 @@ impl TimerBackend for MemoryTimerBackend {
 
     fn get(&self, id: &str) -> Result<Timer, ToolError> {
         self.timers.get(id).cloned().ok_or_else(|| {
-            ToolError::new(ErrorCode::NotFound, format!("timer `{id}` was not found"))
+            ToolError::new(ErrorCode::NotFound, format!("timer `{id}` was not found."))
                 .with_field("id")
+                .with_hint(
+                    "call `timers_list` to get currently active timer ids; do not guess ids.",
+                )
         })
     }
 
@@ -86,8 +89,11 @@ impl TimerBackend for MemoryTimerBackend {
             Ok(())
         } else {
             Err(
-                ToolError::new(ErrorCode::NotFound, format!("timer `{id}` was not found"))
-                    .with_field("id"),
+                ToolError::new(ErrorCode::NotFound, format!("timer `{id}` was not found."))
+                    .with_field("id")
+                    .with_hint(
+                        "call `timers_list` to get currently active timer ids; do not guess ids.",
+                    ),
             )
         }
     }
@@ -117,18 +123,25 @@ impl TimerStore {
         if title.is_empty() || title.chars().count() > 120 {
             return Err(ToolError::new(
                 ErrorCode::InvalidArgument,
-                "title must be 1..=120 characters",
+                "`timers_create` argument `title` must be 1..=120 characters.",
             )
             .with_field("title")
+            .with_hint("provide a short non-empty title (at most 120 characters) and retry.")
             .retryable(true));
         }
         if args.duration_seconds == 0 {
-            return Err(ToolError::new(
-                ErrorCode::InvalidArgument,
-                "duration_seconds must be a positive integer",
-            )
-            .with_field("duration_seconds")
-            .retryable(true));
+            return Err(
+                ToolError::new(
+                    ErrorCode::InvalidArgument,
+                    format!(
+                        "`timers_create` argument `duration_seconds` must be a positive integer (got {}).",
+                        args.duration_seconds
+                    ),
+                )
+                .with_field("duration_seconds")
+                .with_hint("provide duration_seconds > 0 (for example 60 for one minute) and retry.")
+                .retryable(true),
+            );
         }
         let timer = self.backend.create(title, args.duration_seconds)?;
         Ok(json!({ "timer": timer }))

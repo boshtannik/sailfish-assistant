@@ -2,7 +2,7 @@
 
 Status: 2026-12-29. Legend: `[x]` done, `[~]` in progress / partial, `[ ]` planned.
 
-**Current position:** Stages 0–2 complete; Stage 3 PC embedded prototype done (`llama-cpp-2`, feature-gated); Stage 4 Sailfish integration done: timed backend, Jolla Notes backend, WASM install, Sailfish Silica GUI with chat/settings/about and launcher icon, and RPM with GUI + CLI (tested on Xperia 10 IV). Remaining app work: packing/benchmarking larger downloadable models, real-model tuning, language/voice picker polish. Extra MCP plugins (calendar, alarms, notifications, email, etc.) are explicitly out of scope until the assistant app itself is ready. Local models run on-device in the GUI via pure-Rust **candle** (downloaded Qwen2.5 GGUF) or via a **local OpenAI-compatible HTTP server** in the CLI; optional embedded llama.cpp remains for PC.
+**Current position:** Stages 0–2 complete; Stage 3 PC embedded prototype done (`llama-cpp-2`, feature-gated); Stage 4 Sailfish integration done: timed backend, Jolla Notes backend, WASM install, Sailfish Silica GUI with chat/settings/about and launcher icon, and RPM with GUI + CLI (tested on Xperia 10 IV). Remaining app work: packing/benchmarking larger downloadable models, real-model tuning (including on-device latency/tool-call reliability), language/voice picker polish. Extra MCP plugins (calendar, alarms, notifications, email, etc.) are explicitly out of scope until the assistant app itself is ready. Natural-language handling is model-first (D-043): the LLM receives a resource-grouped tool catalog plus schemas and generated `<resource>_help`, and tool errors are actionable; there is no hidden keyword router. Local models run on-device in the GUI via pure-Rust **candle** (downloaded Qwen2.5 GGUF) or via a **local OpenAI-compatible HTTP server** in the CLI; optional embedded llama.cpp remains for PC.
 
 ## Stage 0 — Foundation and contracts
 
@@ -21,7 +21,7 @@ Status: 2026-12-29. Legend: `[x]` done, `[~]` in progress / partial, `[ ]` plann
 - [x] Risk-based confirmations and host-side permission checks
 - [x] Built-in `timers` plugin (in-memory PC backend)
 - [x] Built-in `notes` plugin backed by the Sailfish Jolla Notes SQLite database (`notes` table; list/search/get/create/append with `pagenr`/`color` preservation)
-- [x] Dev text model + scripted end-to-end demo
+- [x] Scripted test/demo fixture only (`assistant-cli --demo`, not natural-language routing)
 - [x] Local OpenAI-compatible HTTP LLM adapter (loopback-only, function tools, tool-result transcript mapping)
 - [~] Benchmark/tune real local models: PC embedded Qwen2.5-0.5B debug run works (tool call → timer; ~25 s/turn incl. load); tuning/larger model + HTTP server benchmark still open
 - [x] Persist transcript/audit to disk (`transcript.json`/`audit.json`, CLI `--state-dir`)
@@ -34,7 +34,7 @@ Status: 2026-12-29. Legend: `[x]` done, `[~]` in progress / partial, `[ ]` plann
 - [x] WASM ABI v0 prototype (`docs/WASM_ABI.md`): exported `memory`, `alloc`, `dealloc`, `call_tool`
 - [x] Host capability imports/bridge for WASM plugins (`sailfish.capability`), shared `assistant-capabilities` backends for timers/notes, effective-grant permission checks
 - [x] WASM SDK helper crate: `export_plugin!` macro, host capability helper, contract re-exports (`assistant-wasm-sdk`)
-- [x] Real compiled Rust→WASM example plugin package (`examples/wasm-example-plugin`, 353 KB wasm + metadata + `mcp.toml`)
+- [x] Real compiled Rust→WASM example plugin package (`examples/wasm-example-plugin`, 468 KB wasm + metadata + `mcp.toml`)
 - [x] `mcp-lint check/docs/badge` supports package directories (`mcp.toml` + `metadata.json` + artifact; mismatch/missing artifact rejected)
 - [x] Host/CLI package install flow: load package dir, validate with same checks, show badge/hash, grant permissions, register plugin
 - [x] Share capability state between built-in plugins and WASM host bridge (`Arc<Mutex<TimerStore/NotesStore>>`)
@@ -43,9 +43,9 @@ Status: 2026-12-29. Legend: `[x]` done, `[~]` in progress / partial, `[ ]` plann
 - [x] Proc-macro/derive SDK (`#[assistant_plugin]` + `#[tool]`) and example plugin rewritten to use it
 - [x] Multi-version contract/validator registry (`ContractRegistry`, default 0.1; test registry with 0.2 coexisting)
 
-## Stage 3 — On-device / embedded LLM backend  ← planned
+## Stage 3 — On-device / embedded LLM backend  ← in progress
 
-Current state: local models run either in an **external local OpenAI-compatible server** over loopback HTTP (default builds) or via the optional **embedded `llama-cpp-2` backend** (`--features embedded-llama`, PC-verified). Embedded Sailfish aarch64 packaging is still open.
+Current state: local models run via an **external local OpenAI-compatible server** over loopback HTTP (CLI), via the optional **embedded `llama-cpp-2` backend** (`--features embedded-llama`, PC-verified), or on-device in the GUI via **candle** (`qwen2.5-0.5b-instruct` downloaded/shared). Model-first tool routing is restored (D-043), but reliable tool-calling/latency on the Xperia 10 IV still needs benchmarking/tuning (Qwen2.5 0.5B candle turn measured ~80 s with the ~755-token compacted prompt); embedded Sailfish aarch64 packaging is still open.
 
 - [x] Decide inference backend: external local HTTP server (default) + optional `llama-cpp-2` embedded backend (`embedded-llama` feature); candle kept as future pure-Rust option
 - [x] Implement embedded `Model` adapter behind the existing `Model` trait (`EmbeddedLlamaModel`, JSON action protocol, chat template fallback)
@@ -56,9 +56,9 @@ Current state: local models run either in an **external local OpenAI-compatible 
 
 - [x] Sailfish `timed` backend for timers (`timedclient-qt5`, live-tested on Xperia 10 IV)
 - [x] Jolla Notes SQLite backend (`--notes-db`; default path on Sailfish; tested against Jolla Notes database)
-- [x] Headless + GUI RPM packaging and `mbuild.sh` (`sailfish-assistant-0.1.0-46.aarch64.rpm`, installed on Xperia 10 IV; Sailfish defaults auto-detected)
+- [x] Headless + GUI RPM packaging and `mbuild.sh` (`sailfish-assistant-0.1.0-61.aarch64.rpm`, installed on Xperia 10 IV; Sailfish defaults auto-detected)
 - [ ] On-device embedded LLM runtime packaging (PC feature works; aarch64 cross-build/packaging open; HTTP adapter works on Sailfish)
-- [x] Sailfish Silica GUI (`harbour-sailfish-assistant`): chat UI, model settings, About/Cover, launcher icon + desktop entry (installed and visually verified on Xperia 10 IV via generic booster)
+- [x] Sailfish Silica GUI (`harbour-sailfish-assistant`): chat UI, model-first tool loop with on-device candle model (explicit no-model notice, no keyword fallback), Models & voice, About/Cover, launcher icon + desktop entry (installed and visually verified on Xperia 10 IV via generic booster)
 - [ ] Sailfish permission/confirmation UI for dangerous tools (current built-in tools need no per-call sheet)
 - [x] Voice: local STT (`whisper-cli`) and TTS (`piper`) with downloadable models, hold-to-talk and spoken replies
 

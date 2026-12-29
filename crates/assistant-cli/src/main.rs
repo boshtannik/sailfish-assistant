@@ -226,7 +226,7 @@ fn main() -> Result<()> {
     }
 
     if args.demo {
-        let mut model = DevModel;
+        let mut model = DemoModel;
         let mut confirmation = AutoConfirm::new(true);
         for input in DEMO_INPUTS {
             println!("> {input}");
@@ -272,11 +272,9 @@ fn main() -> Result<()> {
         );
         Box::new(llm)
     } else {
-        println!(
-            "Sailfish Assistant prototype (dev text model — pass --llm-model or --llama-model to use a local LLM)"
+        bail!(
+            "no model configured: pass --llm-model <name> for a local OpenAI-compatible server, or build with --features embedded-llama and pass --llama-model <gguf>; use --demo only for the scripted fixture"
         );
-        print_usage();
-        Box::new(DevModel)
     };
     println!("Notes database: {}", notes_db.display());
     println!(
@@ -518,22 +516,6 @@ const DEMO_INPUTS: &[&str] = &[
     "timer cancel t1",
 ];
 
-fn print_usage() {
-    println!("Dev model commands (pass --llm-model for a local OpenAI-compatible LLM):");
-    println!("  timer <seconds> <title>");
-    println!("  timers");
-    println!("  timer get <id>");
-    println!("  timer cancel <id>");
-    println!("  note new <text>");
-    println!("  note append <id> | <text>");
-    println!("  note get <id>");
-    println!("  notes");
-    println!("  notes search <query>");
-    println!("  help timers | help notes");
-    println!("  audit | exit");
-    println!();
-}
-
 struct StdinConfirmation;
 
 impl ConfirmationHandler for StdinConfirmation {
@@ -555,10 +537,13 @@ impl ConfirmationHandler for StdinConfirmation {
     }
 }
 
-/// Deterministic stand-in model for playing with the core before a real local LLM is wired in.
-struct DevModel;
+/// Explicit scripted fixture used only by `--demo` to exercise the tool loop.
+///
+/// It is not part of the assistant runtime: natural-language requests are handled
+/// by the model/tool loop, not by keyword rules.
+struct DemoModel;
 
-impl Model for DevModel {
+impl Model for DemoModel {
     fn next_action(&mut self, context: &ModelContext<'_>) -> Result<ModelAction, ModelError> {
         match context.transcript.last() {
             Some(TranscriptItem::ToolResult { name, result }) => {

@@ -2,7 +2,7 @@
 
 A fully local assistant for Sailfish OS: a local LLM core with a text-first interface, extensible through community MCP plugins that safely control the phone through host capabilities.
 
-**Status:** Sailfish Assistant app implemented and installed: Sailfish Silica GUI with chat, Russian/English timer & note commands, downloadable on-device assistant models (pure-Rust candle GGUF inference), on-device speech recognition (whisper.cpp) and speech synthesis (piper), Models & voice manager, shared `timers`/Jolla Notes capabilities, text-first core, contract + multi-version registry, built-in plugins, `mcp-lint`, local OpenAI-compatible HTTP adapter for CLI, optional embedded `llama-cpp-2` backend, WASM SDK + proc macros + compiled example plugin, native fallback, persistent install registry/grants, Sailfish `timed` backend, launcher icon generator, aarch64 RPM with GUI + CLI (live-tested on Xperia 10 IV).
+**Status:** Sailfish Assistant app implemented and installed: Sailfish Silica GUI with chat, downloadable on-device assistant models (pure-Rust candle GGUF inference), on-device speech recognition (whisper.cpp) and speech synthesis (piper), Models & voice manager, shared `timers`/Jolla Notes capabilities, text-first core, contract + multi-version registry, built-in plugins, `mcp-lint`, local OpenAI-compatible HTTP adapter for CLI, optional embedded `llama-cpp-2` backend, WASM SDK + proc macros + compiled example plugin, native fallback, persistent install registry/grants, Sailfish `timed` backend, launcher icon generator, aarch64 RPM with GUI + CLI (live-tested on Xperia 10 IV). Natural-language requests are handled by the selected model through the model-first tool loop (Core → model → validated MCP tool → result back to model), with resource-grouped tool schemas, generated `<resource>_help` documentation, and actionable tool errors. There is no hardcoded phrase-routing layer (D-043).
 > **LLM note:** inference can run via an **external local OpenAI-compatible server** over loopback HTTP, or via the optional **embedded llama.cpp** backend (`--features embedded-llama`, PC-verified). Embedded Sailfish aarch64 packaging is not yet included in the RPM.
 
 This is a clean start. The earlier `glas` design is not carried forward as an architectural constraint.
@@ -18,7 +18,7 @@ This is a clean start. The earlier `glas` design is not carried forward as an ar
 ## MVP scope
 
 1. Text-first core running on PC and inside the Sailfish Silica GUI.
-2. Local LLM tool-calling loop (dev commands, local HTTP server, or optional embedded llama.cpp).
+2. Local LLM tool-calling loop (local HTTP server, optional embedded llama.cpp, or on-device candle in the GUI; scripted demo fixture only via `--demo`).
 3. Two built-in/first-party MCP plugins:
    - `timers` — create, list, get, cancel timers (Sailfish `timed` backend on phone)
    - `notes` — operate on Sailfish OS Jolla Notes SQLite notes: list, search, get, create, append (no delete in v1)
@@ -60,11 +60,10 @@ The MCP contract is versioned incrementally (`0.1`, `0.2`, `0.3`, …). The host
 # Run all tests
 cargo test --workspace
 
-# Play with the text-only prototype using the deterministic dev model
-cargo run -p assistant-cli -- --notes-db /tmp/sa-notes.sqlite
-
-# Or run the scripted demo end-to-end
+# Run the scripted fixture end-to-end (explicitly a test demo, not natural-language NLU)
 cargo run -p assistant-cli -- --notes-db /tmp/sa-notes.sqlite --demo
+
+# Interactive CLI requires a real model (local OpenAI-compatible server or embedded llama.cpp)
 
 # Use a local OpenAI-compatible model server (loopback HTTP only),
 # e.g. llama.cpp server or an Ollama-compatible /v1/chat/completions endpoint
@@ -111,14 +110,14 @@ Current prototype layout:
 - `crates/assistant-core` — model trait, transcript/audit, plugin registry, risk-based confirmation policy, bounded tool loop
 - `crates/assistant-capabilities` — shared `TimerStore`/`NotesStore`/`HostCapabilities` used by built-in and WASM plugins
 - `crates/assistant-plugins` — `timers` (Sailfish timed backend default on phone) and `notes` (Jolla Notes SQLite backend) metadata/tool wrappers
-- `crates/assistant-llm` — local OpenAI-compatible `/v1/chat/completions` adapter with tool-call support, loopback-only
+- `crates/assistant-llm` — local model adapters: loopback-only OpenAI-compatible `/v1/chat/completions`, optional embedded llama.cpp, and on-device candle GGUF; resource-grouped tool catalog + `<resource>_help` prompts
 - `crates/assistant-wasm` — `wasmi` sandboxed WASM plugin runtime (ABI v0 + `sailfish.capability` host import)
 - `crates/assistant-wasm-sdk` / `assistant-wasm-sdk-macros` — plugin authoring SDK: `#[assistant_plugin]`/`#[tool]` proc macros, `export_plugin!`, host capability helper, contract re-exports
 - `crates/assistant-native` — native fallback loader: per-arch executable, JSON stdin/stdout protocol, timeout/limits
 - `examples/wasm-example-plugin` — compiled Rust→WASM example package (`example_get`/`example_append` via notes capabilities)
 - `examples/native-example-plugin` — `x86_64` native fallback example package
 - `crates/mcp-lint` — strict contract checker, badge printer, docs generator, package-directory validation
-- `crates/assistant-cli` — interactive text CLI + scripted demo; deterministic dev model or `--llm-model` for a local server
+- `crates/assistant-cli` — interactive text CLI (`--llm-model`/`--llama-model` required) + explicit `--demo` scripted fixture
 - `gui/` — standalone Sailfish Qt/QML GUI workspace (`harbour-sailfish-assistant`) with Rust `AppBridge`
 - `qml/` — Sailfish Silica chat/settings/about pages
 - `tools/gen-icon.py` — launcher icon generator (standard Sailfish leaf + random gradient + AI spark glyph)
@@ -138,7 +137,7 @@ The app uses Sailfish OS data paths transparently: timers go to Sailfish `timed`
 - Speech recognition: Whisper Small (multilingual), Small Q5 or Tiny Q5 (`whisper-cli`);
 - Speech synthesis: Russian Ruslan/Irina or English Lessac voices (`piper`).
 
-Models already downloaded by `harbour-opencode` are reused read-only, so nothing is downloaded twice. Simple commands such as «поставь таймер на 5 минут», «поставь таймер на 5 секунд», «создай заметку …», «запомни купить хлеб», «прочитай/прочитаем последнюю заметку», `read my last note`, `Note to buy bread`, `Note buy chips`, `timer 300 Tea`, `notes` are routed deterministically in Russian/English even before any model is downloaded or when a small model is weak. Holding the microphone button records and transcribes speech into the chat; the speaker icon on an answer (or the “Speak replies aloud” switch) plays synthesized speech. App logs are in `~/.cache/harbour-sailfish-assistant/app.log`. For icon generation, `tools/gen-icon.py --final` is called on every build with a random gradient and the AI spark glyph; pass `--no-icon` to `./mbuild.sh` to keep the current icon files.
+Models already downloaded by `harbour-opencode` are reused read-only, so nothing is downloaded twice. Natural-language input (typed or transcribed) is interpreted by the selected assistant model. The prompt lists every registered tool grouped by resource (flat MCP names `<resource>_<verb>`), includes concise schemas, and instructs the model to call `<resource>_help` when unsure; tool help returns generated arguments/examples/error guidance. Tool errors include `code`, `field`, `retryable` and a concrete `Hint:`. There is no hardcoded keyword/phrase router: if no assistant model is loaded, the app says so and points to Models & voice instead of approximating commands. Holding the microphone button records and transcribes speech into the chat; the speaker icon on an answer (or the “Speak replies aloud” switch) plays synthesized speech. App logs are in `~/.cache/harbour-sailfish-assistant/app.log`. For icon generation, `tools/gen-icon.py --final` is called on every build with a random gradient and the AI spark glyph; pass `--no-icon` to `./mbuild.sh` to keep the current icon files.
 
 ## Inspirations
 
@@ -146,9 +145,9 @@ Models already downloaded by `harbour-opencode` are reused read-only, so nothing
 - **Rhasspy / Wyoming** — local voice components separated behind clean interfaces.
 - **OpenVoiceOS / Mycroft** — community plugin/skill packaging lessons; not the message-bus complexity.
 
-## Non-goals for v0.1
+## Non-goals for the current vertical slice
 
-- Voice input/output
+- Hardcoded natural-language command/keyword routing (removed per D-043; the model and MCP tools do the work)
 - Arbitrary plugin code execution outside the host capability model
 - Sharing/importing skills
 - Email, calendar, alarms, or system notifications in the first vertical slice

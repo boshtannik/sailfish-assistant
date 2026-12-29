@@ -18,35 +18,15 @@
 //! ```
 
 pub use assistant_contract::{
-    parse_args, render_help, strict_schema, tool_metadata, Capability, ErrorCode, Manifest,
-    PackageMetadata, Permission, RiskClass, Runtime, ToolError, ToolResult, Verb,
+    help_response, parse_args, parse_tool_args, render_help, strict_schema, tool_metadata,
+    Capability, ErrorCode, HelpArgs, Manifest, PackageMetadata, Permission, RiskClass, Runtime,
+    ToolError, ToolResult, Verb,
 };
 pub use assistant_wasm_sdk_macros::assistant_plugin;
 pub use serde_json::{json, Value};
 
 pub mod abi;
 pub mod host;
-
-use schemars::JsonSchema;
-use serde::Deserialize;
-
-/// Standard argument schema for generated `<resource>_help` tools.
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct HelpArgs {
-    /// Optional tool name to show only that tool's documentation.
-    pub tool: Option<String>,
-}
-
-/// Shared implementation for generated `<resource>_help` tools.
-pub fn help_response(metadata: &PackageMetadata, arguments: Value) -> ToolResult {
-    match parse_args::<HelpArgs>(arguments) {
-        Ok(args) => ToolResult::success(json!({
-            "markdown": render_help(metadata, args.tool.as_deref())
-        })),
-        Err(error) => ToolResult::failure(error),
-    }
-}
 
 /// Generate the WASM ABI exports (`alloc`, `dealloc`, `call_tool`) for a handler.
 ///

@@ -32,7 +32,7 @@ pub fn call_with_capacity(target: Capability, arguments: Value, capacity: usize)
         Err(error) => {
             return failure(
                 ErrorCode::Failed,
-                format!("failed to encode host capability request: {error}"),
+                format!("failed to encode host capability request: {error}."),
             )
         }
     };
@@ -52,11 +52,11 @@ pub fn call_with_capacity(target: Capability, arguments: Value, capacity: usize)
         };
         if written < 0 {
             let message = match written {
-                -1 => "host rejected capability request (invalid pointer or encoding)",
+                -1 => "host rejected capability request (invalid pointer or encoding).",
                 -2 => {
-                    "host capability output buffer is too small (write capabilities need >= 64 KiB)"
+                    "host capability output buffer is too small (write capabilities need >= 64 KiB)."
                 }
-                _ => "host capability call failed",
+                _ => "host capability call failed.",
             };
             return failure(ErrorCode::Unavailable, message);
         }
@@ -64,14 +64,14 @@ pub fn call_with_capacity(target: Capability, arguments: Value, capacity: usize)
         if written > out.len() {
             return failure(
                 ErrorCode::Failed,
-                "host capability returned a length beyond its output buffer",
+                "host capability returned a length beyond its output buffer.",
             );
         }
         match serde_json::from_slice::<ToolResult>(&out[..written]) {
             Ok(result) => result,
             Err(error) => failure(
                 ErrorCode::Failed,
-                format!("invalid ToolResult JSON from host capability: {error}"),
+                format!("invalid ToolResult JSON from host capability: {error}."),
             ),
         }
     }
@@ -81,11 +81,15 @@ pub fn call_with_capacity(target: Capability, arguments: Value, capacity: usize)
         let _ = (capacity, request_bytes);
         failure(
             ErrorCode::Unavailable,
-            "host capability imports are only available in wasm32 plugins",
+            "host capability imports are only available in wasm32 plugins.",
         )
     }
 }
 
 fn failure(code: ErrorCode, message: impl Into<String>) -> ToolResult {
-    ToolResult::failure(ToolError::new(code, message).retryable(false))
+    ToolResult::failure(
+        ToolError::new(code, message)
+            .with_hint("tell the user the capability call failed; do not retry the same host call in a loop.")
+            .retryable(false),
+    )
 }

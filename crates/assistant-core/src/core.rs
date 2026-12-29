@@ -216,26 +216,7 @@ impl Core {
         confirmation: &mut dyn ConfirmationHandler,
     ) -> ToolResult {
         let Some(tool) = self.registry.tool(name).cloned() else {
-            let available: Vec<String> = self
-                .registry
-                .tool_specs()
-                .into_iter()
-                .map(|spec| spec.name)
-                .collect();
-            let available = if available.is_empty() {
-                "(none)".to_string()
-            } else {
-                available.join(", ")
-            };
-            return ToolResult::failure(
-                ToolError::new(
-                    ErrorCode::NotFound,
-                    format!(
-                        "unknown tool `{name}`. Available tools: {available}. Use a listed tool, or tell the user that this action is not supported instead of inventing a tool name."
-                    ),
-                )
-                .retryable(false),
-            );
+            return self.registry.unknown_tool_result(name);
         };
 
         // 1. Capability/permission check.
@@ -244,8 +225,13 @@ impl Core {
                 return ToolResult::failure(
                     ToolError::new(
                         ErrorCode::PermissionDenied,
-                        format!("missing capability permission `{permission}` for `{name}`"),
+                        format!(
+                            "missing capability permission `{permission}` for `{name}`; the call was not executed."
+                        ),
                     )
+                    .with_hint(format!(
+                        "ask the user to grant `{permission}` in the plugin permission settings; do not retry this call until the user grants it."
+                    ))
                     .retryable(false),
                 );
             }
@@ -271,8 +257,12 @@ impl Core {
             });
             if !approved {
                 return ToolResult::failure(
-                    ToolError::new(ErrorCode::PermissionDenied, "user declined confirmation")
-                        .retryable(false),
+                    ToolError::new(
+                        ErrorCode::PermissionDenied,
+                        format!("user declined confirmation for `{name}`; the action was not performed."),
+                    )
+                    .with_hint("do not retry this action; tell the user it was cancelled.")
+                    .retryable(false),
                 );
             }
         }

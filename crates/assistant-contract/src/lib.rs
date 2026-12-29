@@ -6,7 +6,7 @@ pub mod protocol;
 pub mod tool;
 pub mod validate;
 
-pub use docs::{render_help, render_markdown_docs};
+pub use docs::{help_response, render_help, render_markdown_docs};
 pub use manifest::{Manifest, Runtime};
 pub use names::{Capability, Permission, Verb};
 pub use package::{
@@ -14,8 +14,8 @@ pub use package::{
     InstallRegistry, InstalledPackage, PackageError, PackageInspection,
 };
 pub use tool::{
-    parse_args, strict_schema, tool_metadata, ErrorCode, PackageMetadata, RiskClass, ToolError,
-    ToolMetadata, ToolResult,
+    parse_args, parse_tool_args, strict_schema, tool_metadata, ErrorCode, HelpArgs,
+    PackageMetadata, RiskClass, ToolError, ToolMetadata, ToolResult,
 };
 pub use validate::{
     default_contract_registry, has_errors, validate_package, ContractRegistry, ContractValidator,

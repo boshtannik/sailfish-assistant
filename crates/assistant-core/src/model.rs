@@ -8,6 +8,8 @@ use thiserror::Error;
 /// Tool description passed to the model. Risk/policy metadata stays in the host.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ToolSpec {
+    /// Plugin/resource id that owns this tool (for grouping and `<resource>_help`).
+    pub resource: String,
     pub name: String,
     pub description: String,
     pub input_schema: Value,

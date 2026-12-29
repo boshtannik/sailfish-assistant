@@ -16,6 +16,7 @@ candle = [
 ]
 
 [dependencies]
+assistant-contract.workspace = true
 assistant-core.workspace = true
 candle-core = { version = "0.11", default-features = false, optional = true }
 candle-nn = { version = "0.11", default-features = false, optional = true }
@@ -27,4 +28,3 @@ tokenizers = { version = "0.23", default-features = false, features = ["fancy-re
 ureq.workspace = true
 
 [dev-dependencies]
-assistant-contract.workspace = true

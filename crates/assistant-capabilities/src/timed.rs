@@ -84,7 +84,10 @@ impl TimedBackend {
             .map_err(|error| {
                 ToolError::new(
                     ErrorCode::Unavailable,
-                    format!("timed backend unavailable: {error}"),
+                    format!("timed backend unavailable: {error}."),
+                )
+                .with_hint(
+                    "tell the user the timer service is unavailable; do not retry in a loop.",
                 )
             })
     }
@@ -100,9 +103,10 @@ impl TimerBackend for TimedBackend {
         if title.contains(';') || title.chars().any(|c| c.is_control()) || title.contains('\'') {
             return Err(ToolError::new(
                 ErrorCode::InvalidArgument,
-                "title must not contain `;`, `'` or control characters for timed events",
+                "`timers_create` argument `title` must not contain `;`, `'` or control characters for timed events.",
             )
             .with_field("title")
+            .with_hint("remove those characters from `title` and retry.")
             .retryable(true));
         }
         let dismiss = DISMISS_BUTTON.to_string();
@@ -117,14 +121,16 @@ impl TimerBackend for TimedBackend {
         let output = self.runner.run(&self.program, &args).map_err(|error| {
             ToolError::new(
                 ErrorCode::Unavailable,
-                format!("timed create failed: {error}"),
+                format!("timed create failed: {error}."),
             )
+            .with_hint("tell the user the timer could not be created; do not retry in a loop.")
         })?;
         let cookie = parse_cookie(&output).ok_or_else(|| {
             ToolError::new(
                 ErrorCode::Unavailable,
-                format!("timed did not return a cookie: {}", output.trim()),
+                format!("timed did not return a cookie: {}.", output.trim()),
             )
+            .with_hint("tell the user the timer service returned an unexpected response; do not claim the timer was created.")
         })?;
         Ok(Timer {
             id: format!("{TIMED_ID_PREFIX}{cookie}"),
@@ -144,8 +150,11 @@ impl TimerBackend for TimedBackend {
             .into_iter()
             .find(|timer| timer.id == format!("{TIMED_ID_PREFIX}{cookie}"))
             .ok_or_else(|| {
-                ToolError::new(ErrorCode::NotFound, format!("timer `{id}` was not found"))
+                ToolError::new(ErrorCode::NotFound, format!("timer `{id}` was not found."))
                     .with_field("id")
+                    .with_hint(
+                        "call `timers_list` to get currently active timer ids; do not guess ids.",
+                    )
             })
     }
 
@@ -157,15 +166,21 @@ impl TimerBackend for TimedBackend {
             .map_err(|error| {
                 ToolError::new(
                     ErrorCode::Unavailable,
-                    format!("timed cancel failed: {error}"),
+                    format!("timed cancel failed: {error}."),
+                )
+                .with_hint(
+                    "tell the user the timer could not be cancelled; do not retry in a loop.",
                 )
             })?;
         if output.contains(DELETED_MARKER) {
             Ok(())
         } else {
             Err(
-                ToolError::new(ErrorCode::NotFound, format!("timer `{id}` was not found"))
-                    .with_field("id"),
+                ToolError::new(ErrorCode::NotFound, format!("timer `{id}` was not found."))
+                    .with_field("id")
+                    .with_hint(
+                        "call `timers_list` to get currently active timer ids; do not guess ids.",
+                    ),
             )
         }
     }
@@ -174,14 +189,16 @@ impl TimerBackend for TimedBackend {
 fn parse_timed_id(id: &str) -> Result<&str, ToolError> {
     let Some(cookie) = id.strip_prefix(TIMED_ID_PREFIX) else {
         return Err(
-            ToolError::new(ErrorCode::NotFound, format!("timer `{id}` was not found"))
-                .with_field("id"),
+            ToolError::new(ErrorCode::NotFound, format!("timer `{id}` was not found."))
+                .with_field("id")
+                .with_hint("call `timers_list` to get currently active timer ids (ids look like `timed:<number>`); do not guess ids."),
         );
     };
     if cookie.is_empty() || !cookie.chars().all(|c| c.is_ascii_digit()) {
         return Err(
-            ToolError::new(ErrorCode::NotFound, format!("timer `{id}` was not found"))
-                .with_field("id"),
+            ToolError::new(ErrorCode::NotFound, format!("timer `{id}` was not found."))
+                .with_field("id")
+                .with_hint("call `timers_list` to get currently active timer ids (ids look like `timed:<number>`); do not guess ids."),
         );
     }
     Ok(cookie)

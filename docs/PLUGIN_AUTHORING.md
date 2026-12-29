@@ -100,6 +100,12 @@ cargo run -p assistant-cli -- --notes-db /tmp/sa-notes.sqlite \
 
 With `--state-dir`, the install (canonical path, package hash, granted permissions) is persisted to `packages.json`; later runs re-validate the hash and register the plugin with the stored grants. Use `--list-packages` / `--uninstall-package <id>` to manage.
 
+## Help and actionability (D-043)
+
+- The macro generates `<id>_help` backed by `assistant_contract::help_response`. Its payload is generated from tool metadata + schemas: descriptions, argument summaries (required/optional, types, constraints, doc comments), an example argument object, full JSON schema, and error-recovery guidance. An unknown `tool` filter returns a structured `not_found` error listing available tools + a hint.
+- Typed handler arguments go through `parse_tool_args` (schema-aware) before deserialization: non-object arguments, unknown fields (with allowed list), missing required fields (with description), wrong types and range/enum violations all return `ToolError` with `field`, `retryable: true`, and a `Hint:` naming the tool's help tool. Add semantic validation in the handler/backend with `with_field(...)`, `with_hint(...)`, and accurate `retryable`.
+- Unknown tool names list the plugin's available tools and point to `<id>_help`. Keep descriptions and doc comments specific (what the tool does, where ids come from, constraints) because a limited local model relies on them and on `<id>_help`.
+
 ## 5. Host capabilities available in 0.1
 
 - `timers.create`, `timers.list`, `timers.get`, `timers.cancel`

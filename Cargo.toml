@@ -5,7 +5,6 @@ members = [
     "crates/assistant-contract",
     "crates/assistant-core",
     "crates/assistant-capabilities",
-    "crates/assistant-intents",
     "crates/assistant-models",
     "crates/assistant-voice",
     "crates/assistant-plugins",

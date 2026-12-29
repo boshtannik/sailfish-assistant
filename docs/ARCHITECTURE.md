@@ -47,7 +47,7 @@ Owns the conversation loop and is the only component allowed to authorize action
 Responsibilities:
 
 - maintain conversation/session state
-- construct the model prompt (current time/timezone, user text, tool descriptions)
+- construct the model prompt (resource-grouped tool catalog with schemas/help instructions, user text, conversation transcript; current time/timezone injection is still planned)
 - call the local LLM runtime
 - parse proposed tool calls and dispatch them through the MCP host
 - apply policy/permission checks and confirmation gates
@@ -71,7 +71,7 @@ Requirements:
 ### 3. Frontends
 
 - **CLI:** `assistant-cli` / `sailfish-assistant` text frontend for PC and headless phone use.
-- **Sailfish app:** `harbour-sailfish-assistant` QML/Silica GUI (`gui/`, `qml/`) with chat, Models & voice, About and cover pages, launcher icon + desktop entry (launched via Sailfish generic booster `X-Nemo-Application-Type=generic`). Models & voice exposes curated downloadable assistant/STT/TTS models; chat runs deterministic `assistant-intents` first, then the on-device candle GGUF model in a background worker; voice uses `parec` → `whisper-cli` → text and `piper` → WAV → QtMultimedia playback (`assistant-voice`).
+- **Sailfish app:** `harbour-sailfish-assistant` QML/Silica GUI (`gui/`, `qml/`) with chat, Models & voice, About and cover pages, launcher icon + desktop entry (launched via Sailfish generic booster `X-Nemo-Application-Type=generic`). Models & voice exposes curated downloadable assistant/STT/TTS models; chat runs through the model-first tool loop with the on-device candle GGUF model in a background worker (if no model is loaded the app says so rather than approximating with keyword rules; see D-043); voice uses `parec` → `whisper-cli` → text and `piper` → WAV → QtMultimedia playback (`assistant-voice`).
 - **later:** push-to-talk, local STT/TTS.
 - Voice is only an input/output channel; permissions and policy remain in the host.
 
@@ -91,6 +91,10 @@ The MCP host:
 **Native binaries are the fallback.** For integrations that cannot work through the capability bridge, a plugin package may ship one binary per architecture. The manifest lists supported architectures; the host refuses incompatible packages with a clear message.
 
 **MCP role and transport.** The assistant is the MCP host, and tools follow MCP concepts (`tools/list`, `tools/call`, strict JSON Schema inputs, annotations, structured content). WASM plugins do not need to be separate stdio servers: they are loaded through the SDK/host ABI, which exposes the same MCP-compatible tool interface to the core. Native fallback plugins may be standard MCP servers over stdio. The core sees a uniform plugin interface either way.
+
+**Tool interface visible to the LLM (D-043).** MCP tool names are flat `<resource>_<verb>` values (e.g. `notes_get`, `timers_create`), grouped by resource in the model prompt and help output (`resource → tools → arguments` is the visible tree; there are no ad-hoc nested subcommand names in v0.1). Every resource exposes `<resource>_help`; the model is told to call it with `{}` or `{"tool":"<tool_name>"}` whenever unsure. Core receives metadata from the plugin registry and passes `ToolSpec`s (resource, name, description, strict input schema) to the model adapter. Each adapter either sends native tool schemas or renders a readable resource-grouped catalog. Help payloads/errors are generated from Rust metadata/schema so they cannot drift.
+
+**Actionable tool errors.** Every failed call/miscall returns the contract envelope `{ok:false,error:{code,message,field?,retryable,details?}}`. The message explains what went wrong and includes a `Hint:` for recovery; validation sets `field` and lists allowed/required arguments when possible. Unknown tools (host or plugin) list available tools and the relevant help tool and forbid inventing names. Permission/confirmation failures say not to retry and what to tell the user. Semantic/capability failures give field-specific recovery hints. This is host implementation policy in contract 0.1 (frozen snapshot untouched; candidate for 0.2).
 
 **Multiple contract versions.** Each plugin manifest declares the exact contract version it targets. The host keeps a registry of validators/adapters, so a plugin built for contract `0.1` continues to work while newer plugins target `0.2` or later. Adding a contract version never silently removes support for an older one.
 
@@ -159,16 +163,16 @@ From this, `mcp-lint` / the plugin SDK generates:
 
 ## Tool-call flow
 
-1. User enters text: “Set a timer for 5 minutes.”
-2. Core injects current time/timezone and sends prompt + tool schemas to the local LLM.
-3. LLM proposes `timers_create` with structured arguments.
+1. User enters text or voice-transcribed text: “Set a timer for 5 minutes.”
+2. Core sends the prompt with the complete resource-grouped tool catalog, descriptions, strict schemas, and help/error instructions to the local LLM (current time/timezone injection is planned).
+3. LLM either proposes a tool call (e.g. `timers_create`), asks `<resource>_help` first when unsure, or replies directly. No keyword router runs before the model.
 4. Core checks tool existence, plugin permission, and policy/risk.
    - If a confirmation is required: ask via trusted confirmation path; abort on no/ambiguous.
    - If no confirmation is needed: continue.
-5. Plugin validates arguments and semantics. Invalid calls return a structured error; the core may give the model a limited retry.
+5. Plugin validates arguments and semantics. Invalid calls return a structured error with `field` and a recovery `Hint:`; the core may give the model a limited retry.
 6. Plugin executes via host capability (e.g. timed).
-7. Result/error is logged and returned to the LLM.
-8. LLM gives the user-facing reply. A hard step/time limit prevents loops.
+7. Result/error is logged and returned to the LLM (Markdown help payloads are unwrapped for readability).
+8. LLM gives the user-facing reply. A hard step limit prevents loops (wall-clock timeout/cancel remains open).
 
 ## MVP development plan
 

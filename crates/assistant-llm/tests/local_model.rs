@@ -70,6 +70,7 @@ fn spawn_mock(response_json: Value) -> (String, JoinHandle<Value>) {
 
 fn tools() -> Vec<ToolSpec> {
     vec![ToolSpec {
+        resource: "timers".to_string(),
         name: "timers_create".to_string(),
         description: "Create a timer".to_string(),
         input_schema: json!({
@@ -248,4 +249,11 @@ fn only_loopback_http_endpoints_are_allowed() {
         config.base_url = rejected.to_string();
         assert!(OpenAiLocalModel::new(config).is_err(), "{rejected}");
     }
+}
+#[test]
+fn default_system_prompt_describes_help_and_error_recovery() {
+    let config = OpenAiLocalConfig::new("test-model");
+    assert!(config.system_prompt.contains("<resource>_help"));
+    assert!(config.system_prompt.contains("retryable"));
+    assert!(config.system_prompt.contains("never invent tool names"));
 }

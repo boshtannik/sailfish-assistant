@@ -23,7 +23,6 @@ anyhow = "1"
 assistant-capabilities = { path = "../crates/assistant-capabilities" }
 assistant-contract = { path = "../crates/assistant-contract" }
 assistant-core = { path = "../crates/assistant-core" }
-assistant-intents = { path = "../crates/assistant-intents" }
 assistant-llm = { path = "../crates/assistant-llm", features = ["candle"] }
 assistant-models = { path = "../crates/assistant-models" }
 assistant-native = { path = "../crates/assistant-native" }

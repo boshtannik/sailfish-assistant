@@ -225,6 +225,8 @@ fn missing_permission_blocks_before_confirmation() {
     let errors = tool_errors(&core);
     assert_eq!(errors[0].code, ErrorCode::PermissionDenied);
     assert!(errors[0].message.contains("missing capability permission"));
+    assert!(errors[0].message.contains("Hint:"));
+    assert!(!errors[0].retryable);
 }
 
 #[test]
@@ -248,7 +250,11 @@ fn unknown_tool_returns_not_found() {
     assert_eq!(errors[0].code, ErrorCode::NotFound);
     assert!(errors[0].message.contains("Available tools:"));
     assert!(errors[0].message.contains("demo_get"));
+    assert!(errors[0].message.contains("demo_help"));
+    assert!(errors[0].message.contains("Hint:"));
     assert!(errors[0].message.contains("not supported"));
+    assert!(errors[0].message.contains("Do not invent tool names"));
+    assert!(!errors[0].retryable);
 }
 
 #[test]
@@ -278,6 +284,9 @@ fn invalid_arguments_return_structured_error_and_model_can_retry() {
     let errors = tool_errors(&core);
     assert_eq!(errors.len(), 1);
     assert_eq!(errors[0].code, ErrorCode::InvalidArgument);
+    assert_eq!(errors[0].field.as_deref(), Some("duration_seconds"));
+    assert!(errors[0].message.contains("Hint:"));
+    assert!(errors[0].retryable);
     assert!(confirm.requests.is_empty());
 
     let tool_results = core
@@ -291,6 +300,50 @@ fn invalid_arguments_return_structured_error_and_model_can_retry() {
     assert_eq!(tool_results.len(), 2);
     assert!(!tool_results[0].ok);
     assert!(tool_results[1].ok);
+}
+
+#[test]
+fn tool_specs_include_resource_grouping_and_help_tools() {
+    let registry = registry_with_test_plugin(Arc::new(Mutex::new(Vec::new())));
+    let specs = registry.tool_specs();
+    assert!(specs.len() >= 4);
+    assert!(specs
+        .iter()
+        .all(|spec| spec.resource == "demo" && spec.name.starts_with("demo_")));
+    let help = specs.iter().find(|spec| spec.name == "demo_help").unwrap();
+    assert_eq!(help.resource, "demo");
+    assert_eq!(help.name, "demo_help");
+    assert!(help.input_schema["additionalProperties"] == false);
+}
+
+#[test]
+fn model_context_receives_all_tools_and_each_tool_exposes_its_schema() {
+    struct CaptureModel {
+        captured: Arc<Mutex<Vec<String>>>,
+    }
+    impl Model for CaptureModel {
+        fn next_action(&mut self, context: &ModelContext<'_>) -> Result<ModelAction, ModelError> {
+            let mut names = self.captured.lock().unwrap();
+            for tool in context.tools {
+                names.push(format!("{}:{}", tool.resource, tool.name));
+                assert!(tool.input_schema["type"] == "object");
+            }
+            Ok(ModelAction::Reply("ok".into()))
+        }
+    }
+
+    let registry = registry_with_test_plugin(Arc::new(Mutex::new(Vec::new())));
+    let mut core = Core::new(registry);
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let mut model = CaptureModel {
+        captured: captured.clone(),
+    };
+    let mut confirm = AutoConfirm::new(true);
+    core.handle_user_message(&mut model, "hello", &mut confirm)
+        .unwrap();
+    let names = captured.lock().unwrap();
+    assert!(names.iter().any(|item| item == "demo:demo_help"));
+    assert!(names.iter().any(|item| item == "demo:demo_create"));
 }
 
 #[test]

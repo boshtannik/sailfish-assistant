@@ -316,7 +316,7 @@ fn build_plugin(
             )
         });
         dispatch_arms.push(quote! {
-            #tool_name => ::assistant_wasm_sdk::parse_args::<#arg_type>(arguments)
+            #tool_name => ::assistant_wasm_sdk::parse_tool_args::<#arg_type>(#tool_name, arguments)
                 .map_or_else(::assistant_wasm_sdk::ToolResult::failure, #fn_ident),
         });
     }
@@ -330,9 +330,15 @@ fn build_plugin(
 
     let help_name = format!("{id}_help");
     let help_description = format!(
-        "Show generated usage documentation for {name} tools. Optionally filter to one tool."
+        "Show usage docs (arguments, examples, errors) for {name} tools. Call when unsure how to call a tool; optional `tool` filter."
     );
-    let unknown_message = format!("unknown {id} tool `{{tool}}`");
+    let mut available_names: Vec<String> = seen_tool_names.iter().cloned().collect();
+    available_names.push(help_name.clone());
+    available_names.sort();
+    let available = available_names.join(", ");
+    let unknown_message = format!(
+        "unknown {id} tool `{{tool}}`. Available {id} tools: {available}. Hint: use one of the listed tools or call `{help_name}` for usage; do not invent tool names."
+    );
 
     let contract_override = contract.map(|contract| {
         quote! { manifest.contract = #contract.to_string(); }

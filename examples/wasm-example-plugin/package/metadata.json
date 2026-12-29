@@ -78,14 +78,14 @@
     },
     {
       "name": "example_help",
-      "description": "Show generated usage documentation for Example WASM Plugin tools. Optionally filter to one tool.",
+      "description": "Show usage docs (arguments, examples, errors) for Example WASM Plugin tools. Call when unsure how to call a tool; optional `tool` filter.",
       "input_schema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "description": "Standard argument schema for generated `<resource>_help` tools.",
         "properties": {
           "tool": {
-            "description": "Optional tool name to show only that tool's documentation.",
+            "description": "Optional tool name (e.g. `notes_list`) to show only that tool's docs.",
             "type": [
               "string",
               "null"

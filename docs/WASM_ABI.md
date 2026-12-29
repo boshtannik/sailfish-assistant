@@ -104,7 +104,7 @@ The host checks permissions against the **effective granted** permission set of 
   - tool attributes: `name`, `description` (or doc comment), `risk`, `permissions`, `read_only`, `destructive`, `idempotent`, `open_world`
 - lower-level `export_plugin!(handler)` macro generating `alloc` / `dealloc` / `call_tool` exports
 - `host::call(capability, arguments)` / `host::call_with_capacity(...)` for the `sailfish.capability` import
-- re-exports of contract helpers/types (`parse_args`, `strict_schema`, `ToolResult`, `ToolError`, etc.)
+- re-exports of contract helpers/types (`help_response`, `parse_tool_args`, `HelpArgs`, `strict_schema`, `ToolResult`, `ToolError`, etc.); generated help includes arguments/examples/error guidance, and argument errors include field + hint
 
 `examples/wasm-example-plugin` is a real Rust-compiled WASM package (`example` plugin) written with the proc macro: `example_get` (`notes.get`), `example_append` (`notes.append`) and auto-generated `example_help`. It builds to `package/example_plugin.wasm` + `package/metadata.json` + `mcp.toml`; `mcp-lint check <package-dir>` validates manifest/metadata match and artifact presence.
 

@@ -4,7 +4,6 @@
 //! core, plugins, Jolla Notes DB, timers backend and selected model.
 
 mod bridge;
-mod dev_model;
 
 use std::cell::RefCell;
 use std::fs::OpenOptions;

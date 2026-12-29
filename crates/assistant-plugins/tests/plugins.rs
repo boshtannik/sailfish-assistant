@@ -179,6 +179,65 @@ fn notes_help_is_generated_markdown_and_filterable() {
     let markdown = filtered["markdown"].as_str().unwrap();
     assert!(markdown.contains("### `notes_search`"));
     assert!(!markdown.contains("### `notes_create`"));
+    assert!(markdown.contains("Example arguments:"));
+    assert!(markdown.contains("## Errors and recovery"));
+
+    let unknown_filter = plugin.call("notes_help", json!({"tool": "notes_delete"}));
+    assert!(!unknown_filter.ok);
+    let error = unknown_filter.error.unwrap();
+    assert_eq!(error.code, ErrorCode::NotFound);
+    assert_eq!(error.field.as_deref(), Some("tool"));
+    assert!(error.message.contains("Available `notes` tools:"));
+    assert!(error.message.contains("notes_create"));
+    assert!(error.message.contains("Hint:"));
+    assert!(error.message.contains("`notes_help`"));
+}
+
+#[test]
+fn plugin_errors_include_field_hints_and_available_tools() {
+    let dir = tempdir().unwrap();
+    let mut notes = NotesPlugin::open(dir.path().join("jolla-notes.sqlite")).unwrap();
+
+    let missing = notes.call("notes_create", json!({}));
+    let error = missing.error.unwrap();
+    assert_eq!(error.code, ErrorCode::MissingField);
+    assert_eq!(error.field.as_deref(), Some("body"));
+    assert!(error.message.contains("`notes_create`"));
+    assert!(error.message.contains("Hint:"));
+    assert!(error.message.contains("`notes_help`"));
+    assert!(error.retryable);
+
+    let extra = notes.call("notes_create", json!({"body": "x", "title": "y"}));
+    let error = extra.error.unwrap();
+    assert_eq!(error.code, ErrorCode::InvalidArgument);
+    assert_eq!(error.field.as_deref(), Some("title"));
+    assert!(error.message.contains("Allowed arguments: body"));
+    assert!(error.message.contains("Hint:"));
+
+    let bad_help = notes.call("notes_help", json!({"tool": "notes_nope"}));
+    let error = bad_help.error.unwrap();
+    assert_eq!(error.code, ErrorCode::NotFound);
+    assert_eq!(error.field.as_deref(), Some("tool"));
+    assert!(error.message.contains("notes_list"));
+
+    let unknown = notes.call("notes_delete", json!({"id": "1"}));
+    let error = unknown.error.unwrap();
+    assert_eq!(error.code, ErrorCode::NotFound);
+    assert!(error.message.contains("Available notes tools:"));
+    assert!(error.message.contains("notes_list"));
+    assert!(error.message.contains("Hint:"));
+    assert!(error.message.contains("`notes_help`"));
+
+    let mut timers = TimersPlugin::new();
+    let semantic = timers.call(
+        "timers_create",
+        json!({"title": "Tea", "duration_seconds": 0}),
+    );
+    let error = semantic.error.unwrap();
+    assert_eq!(error.code, ErrorCode::InvalidArgument);
+    assert_eq!(error.field.as_deref(), Some("duration_seconds"));
+    assert!(error.message.contains("Hint:"));
+    assert!(error.retryable);
 }
 
 #[test]

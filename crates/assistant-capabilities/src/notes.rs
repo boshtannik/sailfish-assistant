@@ -164,11 +164,13 @@ impl NotesStore {
     pub fn search(&self, args: NotesSearchArgs) -> Result<Value, ToolError> {
         let query = args.query.trim();
         if query.is_empty() {
-            return Err(
-                ToolError::new(ErrorCode::InvalidArgument, "query must not be empty")
-                    .with_field("query")
-                    .retryable(true),
-            );
+            return Err(ToolError::new(
+                ErrorCode::InvalidArgument,
+                "`notes_search` argument `query` must not be empty.",
+            )
+            .with_field("query")
+            .with_hint("provide non-empty search text and retry; call `notes_help` for usage.")
+            .retryable(true));
         }
         let limit = parse_limit(args.limit)?;
         let conn = self.connect()?;
@@ -239,11 +241,13 @@ impl NotesStore {
     pub fn append(&self, args: NotesAppendArgs) -> Result<Value, ToolError> {
         let id = validate_id(&args.id)?;
         if args.body.is_empty() {
-            return Err(
-                ToolError::new(ErrorCode::InvalidArgument, "body must not be empty")
-                    .with_field("body")
-                    .retryable(true),
-            );
+            return Err(ToolError::new(
+                ErrorCode::InvalidArgument,
+                "`notes_append` argument `body` must not be empty.",
+            )
+            .with_field("body")
+            .with_hint("provide non-empty text to append and retry; call `notes_help` for usage.")
+            .retryable(true));
         }
         if args.body.len() > MAX_BODY_BYTES {
             return Err(body_too_large());
@@ -317,11 +321,13 @@ fn get_row(conn: &Connection, id: i64) -> Result<Option<NoteRow>, ToolError> {
 fn parse_limit(limit: Option<u32>) -> Result<usize, ToolError> {
     let limit = limit.unwrap_or(DEFAULT_LIMIT as u32);
     if limit == 0 || limit > MAX_LIMIT {
-        return Err(
-            ToolError::new(ErrorCode::InvalidArgument, "limit must be between 1 and 50")
-                .with_field("limit")
-                .retryable(true),
-        );
+        return Err(ToolError::new(
+            ErrorCode::InvalidArgument,
+            format!("argument `limit` must be between 1 and 50 (got {limit})."),
+        )
+        .with_field("limit")
+        .with_hint("use a limit of 1..=50, or omit `limit` for the default 10, then retry.")
+        .retryable(true));
     }
     Ok(limit as usize)
 }
@@ -340,25 +346,31 @@ fn validate_id(id: &str) -> Result<i64, ToolError> {
 fn invalid_id() -> ToolError {
     ToolError::new(
         ErrorCode::InvalidArgument,
-        "id must be a positive numeric Jolla Notes note id",
+        "argument `id` must be a positive numeric Jolla Notes note id.",
     )
     .with_field("id")
+    .with_hint("call `notes_list` or `notes_search` to get a valid id; do not guess ids.")
     .retryable(true)
 }
 
 fn note_not_found(id: i64) -> ToolError {
-    ToolError::new(ErrorCode::NotFound, format!("note `{id}` was not found"))
+    ToolError::new(ErrorCode::NotFound, format!("note `{id}` was not found."))
         .with_field("id")
+        .with_hint(
+            "call `notes_list` or `notes_search` to get a currently valid id; do not guess ids.",
+        )
         .retryable(false)
 }
 
 fn validate_new_body(body: &str) -> Result<(), ToolError> {
     if body.trim().is_empty() {
-        return Err(
-            ToolError::new(ErrorCode::InvalidArgument, "body must not be empty")
-                .with_field("body")
-                .retryable(true),
-        );
+        return Err(ToolError::new(
+            ErrorCode::InvalidArgument,
+            "`notes_create` argument `body` must not be empty.",
+        )
+        .with_field("body")
+        .with_hint("provide non-empty note text and retry; call `notes_help` for usage.")
+        .retryable(true));
     }
     if body.len() > MAX_BODY_BYTES {
         return Err(body_too_large());
@@ -369,9 +381,10 @@ fn validate_new_body(body: &str) -> Result<(), ToolError> {
 fn body_too_large() -> ToolError {
     ToolError::new(
         ErrorCode::InvalidArgument,
-        format!("note body must be at most {MAX_BODY_BYTES} bytes"),
+        format!("note body must be at most {MAX_BODY_BYTES} bytes."),
     )
     .with_field("body")
+    .with_hint("shorten the note text and retry; do not send the same oversized body again.")
     .retryable(false)
 }
 
@@ -398,8 +411,9 @@ fn snippet(body: &str) -> String {
 fn sqlite_to_tool(error: rusqlite::Error) -> ToolError {
     ToolError::new(
         ErrorCode::Unavailable,
-        format!("Jolla Notes database error: {error}"),
+        format!("Jolla Notes database error: {error}."),
     )
+    .with_hint("tell the user the notes database could not be accessed; do not retry in a loop.")
 }
 
 fn sqlite_io_error(error: rusqlite::Error) -> io::Error {

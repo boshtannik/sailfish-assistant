@@ -214,10 +214,22 @@ impl WasmPlugin {
 
     fn call_impl(&mut self, tool: &str, arguments: Value) -> Result<ToolResult, ToolError> {
         if !self.metadata.tools.iter().any(|item| item.name == tool) {
-            return Err(
-                ToolError::new(ErrorCode::NotFound, format!("unknown tool `{tool}`"))
-                    .retryable(false),
-            );
+            let id = &self.metadata.manifest.id;
+            let available = self
+                .metadata
+                .tools
+                .iter()
+                .map(|item| item.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            return Err(ToolError::new(
+                ErrorCode::NotFound,
+                format!("unknown tool `{tool}`. Available `{id}` tools: {available}."),
+            )
+            .with_hint(format!(
+                "use one of the listed tools or call `{id}_help` for usage; do not invent tool names."
+            ))
+            .retryable(false));
         }
 
         let request = json!({
@@ -381,7 +393,11 @@ fn host_capability(
     };
 
     let result = if let Some(message) = request_error {
-        ToolResult::failure(ToolError::new(ErrorCode::InvalidArgument, message).retryable(false))
+        ToolResult::failure(
+            ToolError::new(ErrorCode::InvalidArgument, message)
+                .with_hint("send a JSON object with string `capability` and object `arguments`; fix the plugin host call.")
+                .retryable(false),
+        )
     } else {
         let Some(capability) = Capability::parse(&capability_name) else {
             return write_capability_response(
@@ -389,13 +405,7 @@ fn host_capability(
                 caller,
                 out_ptr,
                 out_cap,
-                &ToolResult::failure(
-                    ToolError::new(
-                        ErrorCode::NotFound,
-                        format!("unknown capability `{capability_name}`"),
-                    )
-                    .retryable(false),
-                ),
+                &ToolResult::failure(associate_unknown_capability(&capability_name)),
             );
         };
         let permission = capability.required_permission();
@@ -408,8 +418,13 @@ fn host_capability(
                 &ToolResult::failure(
                     ToolError::new(
                         ErrorCode::PermissionDenied,
-                        format!("missing permission `{permission}` for capability `{capability}`"),
+                        format!(
+                            "missing permission `{permission}` for capability `{capability}`; the call was not executed."
+                        ),
                     )
+                    .with_hint(format!(
+                        "ask the user to grant `{permission}` in the plugin permission settings; do not retry this call."
+                    ))
                     .retryable(false),
                 ),
             );
@@ -428,8 +443,9 @@ fn host_capability(
                 &ToolResult::failure(
                     ToolError::new(
                         ErrorCode::Unavailable,
-                        "host capabilities are not configured for this plugin",
+                        "host capabilities are not configured for this plugin.",
                     )
+                    .with_hint("tell the user the plugin host is not configured; do not retry.")
                     .retryable(false),
                 ),
             );
@@ -437,7 +453,8 @@ fn host_capability(
         let dispatch_result = match capabilities.lock() {
             Ok(mut guard) => guard.dispatch(capability, arguments),
             Err(_) => ToolResult::failure(
-                ToolError::new(ErrorCode::Unavailable, "host capability lock poisoned")
+                ToolError::new(ErrorCode::Unavailable, "host capability lock poisoned.")
+                    .with_hint("tell the user the assistant capability service failed; do not retry in a loop.")
                     .retryable(false),
             ),
         };
@@ -493,7 +510,35 @@ fn validate_metadata(metadata: &PackageMetadata) -> Result<(), WasmPluginError> 
 }
 
 fn failed_error(message: impl Into<String>) -> ToolError {
-    ToolError::new(ErrorCode::Failed, message).retryable(false)
+    ToolError::new(ErrorCode::Failed, message)
+        .with_hint("tell the user the plugin call failed; do not retry the same call unless the message says so.")
+        .retryable(false)
+}
+
+fn associate_unknown_capability(capability: &str) -> ToolError {
+    let known = [
+        Capability::TimersCreate,
+        Capability::TimersList,
+        Capability::TimersGet,
+        Capability::TimersCancel,
+        Capability::NotesList,
+        Capability::NotesSearch,
+        Capability::NotesGet,
+        Capability::NotesCreate,
+        Capability::NotesAppend,
+    ]
+    .into_iter()
+    .map(|item| item.as_str())
+    .collect::<Vec<_>>()
+    .join(", ");
+    ToolError::new(
+        ErrorCode::NotFound,
+        format!("unknown capability `{capability}`. Known capabilities: {known}."),
+    )
+    .with_hint(
+        "use a known capability or fix the plugin SDK call; do not retry the same capability.",
+    )
+    .retryable(false)
 }
 
 fn validate_tool_result(result: &ToolResult) -> Result<(), String> {

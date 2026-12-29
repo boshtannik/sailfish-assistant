@@ -167,7 +167,7 @@ Page {
         ViewPlaceholder {
             enabled: app.messages.length === 0
             text: qsTr("Your local assistant")
-            hintText: qsTr("Try: «поставь таймер на 5 минут» or download an assistant model in Models")
+            hintText: qsTr("Ask in your language or hold the microphone · choose models in Models & voice")
         }
 
         VerticalScrollDecorator {}

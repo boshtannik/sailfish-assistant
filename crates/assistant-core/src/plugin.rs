@@ -152,47 +152,86 @@ impl PluginRegistry {
         let mut specs = self
             .plugins
             .iter()
-            .flat_map(|plugin| plugin.metadata.tools.iter())
-            .map(|tool| ToolSpec {
-                name: tool.name.clone(),
-                description: tool.description.clone(),
-                input_schema: tool.input_schema.clone(),
+            .flat_map(|plugin| {
+                let resource = plugin.metadata.manifest.id.clone();
+                plugin.metadata.tools.iter().map(move |tool| ToolSpec {
+                    resource: resource.clone(),
+                    name: tool.name.clone(),
+                    description: tool.description.clone(),
+                    input_schema: tool.input_schema.clone(),
+                })
             })
             .collect::<Vec<_>>();
         specs.sort_by(|a, b| a.name.cmp(&b.name));
         specs
     }
 
+    /// Compact, resource-grouped list of available tools for model-readable errors.
+    pub fn available_tool_summary(&self) -> String {
+        let mut groups: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        for plugin in &self.plugins {
+            let resource = plugin.metadata.manifest.id.as_str();
+            groups
+                .entry(resource)
+                .or_default()
+                .extend(plugin.metadata.tools.iter().map(|tool| tool.name.as_str()));
+        }
+        if groups.is_empty() {
+            return "(none)".to_string();
+        }
+        groups
+            .into_iter()
+            .map(|(resource, mut names)| {
+                names.sort_unstable();
+                format!("{resource}: {}", names.join(", "))
+            })
+            .collect::<Vec<_>>()
+            .join("; ")
+    }
+
+    /// Standard actionable error for a tool name that is not registered.
+    pub fn unknown_tool_result(&self, tool_name: &str) -> ToolResult {
+        ToolResult::failure(
+            ToolError::new(
+                ErrorCode::NotFound,
+                format!(
+                    "unknown tool `{tool_name}`. Available tools: {}.",
+                    self.available_tool_summary()
+                ),
+            )
+            .with_hint(
+                "use a listed tool; call the relevant `<resource>_help` tool for usage and examples; or tell the user the requested action is not supported. Do not invent tool names.",
+            )
+            .retryable(false),
+        )
+    }
+
     pub fn call(&mut self, tool_name: &str, arguments: Value) -> ToolResult {
         let Some(location) = self.tools.get(tool_name).copied() else {
-            let available = self.tools.keys().cloned().collect::<Vec<_>>().join(", ");
-            let available = if available.is_empty() {
-                "(none)".to_string()
-            } else {
-                available
-            };
-            return ToolResult::failure(
-                ToolError::new(
-                    ErrorCode::NotFound,
-                    format!(
-                        "unknown tool `{tool_name}`. Available tools: {available}. Use a listed tool, or tell the user that this action is not supported instead of inventing a tool name."
-                    ),
-                )
-                .retryable(false),
-            );
+            return self.unknown_tool_result(tool_name);
         };
         let Some(plugin) = self.plugins.get_mut(location.plugin_index) else {
-            return ToolResult::failure(ToolError::new(
-                ErrorCode::Unavailable,
-                format!("plugin for tool `{tool_name}` is not loaded"),
-            ));
+            return ToolResult::failure(
+                ToolError::new(
+                    ErrorCode::Unavailable,
+                    format!("plugin for tool `{tool_name}` is not loaded."),
+                )
+                .with_hint(
+                    "tell the user the plugin is unavailable and should be reinstalled or re-enabled; do not retry the same call.",
+                ),
+            );
         };
         // Keep the tool location index check meaningful if a plugin's tool list is malformed.
         if plugin.metadata.tools.get(location.tool_index).is_none() {
-            return ToolResult::failure(ToolError::new(
-                ErrorCode::Unavailable,
-                format!("tool `{tool_name}` metadata is missing"),
-            ));
+            return ToolResult::failure(
+                ToolError::new(
+                    ErrorCode::Unavailable,
+                    format!("tool `{tool_name}` metadata is missing."),
+                )
+                .with_hint(
+                    "tell the user the plugin is misconfigured and should be reinstalled; do not retry the same call.",
+                ),
+            );
         }
         plugin.plugin.call(tool_name, arguments)
     }

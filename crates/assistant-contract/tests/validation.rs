@@ -1,7 +1,7 @@
 use assistant_contract::{
-    default_contract_registry, has_errors, parse_args, render_help, strict_schema, tool_metadata,
-    validate_package, ContractRegistry, Diagnostic, ErrorCode, Manifest, PackageMetadata,
-    Permission, RiskClass, Runtime, ToolError, ToolResult,
+    default_contract_registry, has_errors, help_response, parse_args, parse_tool_args, render_help,
+    strict_schema, tool_metadata, validate_package, ContractRegistry, Diagnostic, ErrorCode,
+    Manifest, PackageMetadata, Permission, RiskClass, Runtime, ToolError, ToolResult,
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -161,14 +161,75 @@ fn parse_args_maps_errors_to_contract_error_codes() {
 }
 
 #[test]
-fn help_rendering_contains_tools_and_filter() {
+fn parse_tool_args_errors_name_field_and_recovery_hint() {
+    let missing: ToolError =
+        parse_tool_args::<EchoArgs>("demo_create", serde_json::json!({})).unwrap_err();
+    assert_eq!(missing.code, ErrorCode::MissingField);
+    assert_eq!(missing.field.as_deref(), Some("text"));
+    assert!(missing.message.contains("`demo_create`"));
+    assert!(missing.message.contains("`text`"));
+    assert!(missing.message.contains("Hint:"));
+    assert!(missing.message.contains("`demo_help`"));
+    assert!(missing.retryable);
+
+    let extra: ToolError = parse_tool_args::<EchoArgs>(
+        "demo_create",
+        serde_json::json!({"text": "hi", "extra": true}),
+    )
+    .unwrap_err();
+    assert_eq!(extra.code, ErrorCode::InvalidArgument);
+    assert_eq!(extra.field.as_deref(), Some("extra"));
+    assert!(extra.message.contains("Allowed arguments: text"));
+    assert!(extra.message.contains("Hint:"));
+    assert!(extra.retryable);
+
+    let wrong_type: ToolError =
+        parse_tool_args::<EchoArgs>("demo_create", serde_json::json!({"text": 42})).unwrap_err();
+    assert_eq!(wrong_type.code, ErrorCode::InvalidArgument);
+    assert_eq!(wrong_type.field.as_deref(), Some("text"));
+    assert!(wrong_type.message.contains("must be string"));
+    assert!(wrong_type.message.contains("Hint:"));
+
+    let not_object: ToolError =
+        parse_tool_args::<EchoArgs>("demo_create", serde_json::json!("raw")).unwrap_err();
+    assert_eq!(not_object.code, ErrorCode::InvalidArgument);
+    assert!(not_object.message.contains("expects a JSON object"));
+    assert!(not_object.message.contains("Hint:"));
+}
+
+#[test]
+fn help_rendering_contains_tools_filter_and_recovery_guidance() {
     let package = valid_package();
     let full = render_help(&package, None);
     assert!(full.contains("`demo_create`"));
     assert!(full.contains("`demo_get`"));
+    assert!(full.contains("## Errors and recovery"));
+    assert!(full.contains("`missing_field` / `invalid_argument`"));
+    assert!(full.contains("Example arguments:"));
+    assert!(full.contains("Arguments:"));
+    assert!(full.contains("`text` (string, required)"));
     let filtered = render_help(&package, Some("demo_create"));
     assert!(filtered.contains("`demo_create`"));
     assert!(!filtered.contains("### `demo_get`"));
+}
+
+#[test]
+fn help_response_rejects_unknown_filter_with_available_tools_and_hint() {
+    let package = valid_package();
+    let ok = help_response(&package, serde_json::json!({}));
+    assert!(ok.ok);
+    let markdown = ok.data.unwrap()["markdown"].as_str().unwrap().to_string();
+    assert!(markdown.contains("`demo_help`"));
+
+    let error = help_response(&package, serde_json::json!({"tool": "nope"}));
+    assert!(!error.ok);
+    let error = error.error.unwrap();
+    assert_eq!(error.code, ErrorCode::NotFound);
+    assert_eq!(error.field.as_deref(), Some("tool"));
+    assert!(error.message.contains("Available `demo` tools:"));
+    assert!(error.message.contains("demo_create"));
+    assert!(error.message.contains("Hint:"));
+    assert!(error.retryable);
 }
 
 #[test]

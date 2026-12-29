@@ -110,10 +110,22 @@ impl NativePlugin {
 
     fn call_impl(&mut self, tool: &str, arguments: Value) -> Result<ToolResult, ToolError> {
         if !self.metadata.tools.iter().any(|item| item.name == tool) {
-            return Err(
-                ToolError::new(ErrorCode::NotFound, format!("unknown tool `{tool}`"))
-                    .retryable(false),
-            );
+            let id = &self.metadata.manifest.id;
+            let available = self
+                .metadata
+                .tools
+                .iter()
+                .map(|item| item.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            return Err(ToolError::new(
+                ErrorCode::NotFound,
+                format!("unknown tool `{tool}`. Available `{id}` tools: {available}."),
+            )
+            .with_hint(format!(
+                "use one of the listed tools or call `{id}_help` for usage; do not invent tool names."
+            ))
+            .retryable(false));
         }
         let request = serde_json::to_vec(&json!({
             (FIELD_TOOL): tool,
@@ -217,7 +229,9 @@ impl Plugin for NativePlugin {
 }
 
 fn failed_error(message: impl Into<String>) -> ToolError {
-    ToolError::new(ErrorCode::Failed, message).retryable(false)
+    ToolError::new(ErrorCode::Failed, message)
+        .with_hint("tell the user the native plugin failed; do not retry the same call unless the message says so.")
+        .retryable(false)
 }
 
 fn validate_tool_result(result: &ToolResult) -> Result<(), String> {

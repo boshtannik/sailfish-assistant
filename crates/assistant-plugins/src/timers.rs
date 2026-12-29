@@ -2,21 +2,12 @@ use std::sync::{Arc, Mutex};
 
 use assistant_capabilities::{EmptyArgs, TimerCreateArgs, TimerIdArgs, TimerStore};
 use assistant_contract::{
-    parse_args, render_help, strict_schema, tool_metadata, ErrorCode, Manifest, PackageMetadata,
-    Permission, Plugin, RiskClass, Runtime, ToolError, ToolResult,
+    help_response, parse_tool_args, strict_schema, tool_metadata, ErrorCode, HelpArgs, Manifest,
+    PackageMetadata, Permission, Plugin, RiskClass, Runtime, ToolError, ToolResult,
 };
-use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use crate::BuiltinTool;
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct HelpArgs {
-    /// Optional tool name (e.g. `timers_create`) to show only that tool's docs.
-    tool: Option<String>,
-}
 
 pub struct TimersPlugin {
     metadata: PackageMetadata,
@@ -41,12 +32,6 @@ impl TimersPlugin {
             store,
         }
     }
-
-    fn help(&self, args: HelpArgs) -> ToolResult {
-        ToolResult::success(json!({
-            "markdown": render_help(&self.metadata, args.tool.as_deref())
-        }))
-    }
 }
 
 impl Plugin for TimersPlugin {
@@ -56,29 +41,31 @@ impl Plugin for TimersPlugin {
 
     fn call(&mut self, tool: &str, arguments: Value) -> ToolResult {
         let Some(parsed) = BuiltinTool::parse(tool) else {
-            return unknown_tool(tool);
+            return unknown_tool(&self.metadata, tool);
         };
         match parsed {
-            BuiltinTool::TimersHelp => {
-                parse_args(arguments).map_or_else(failure, |args| self.help(args))
+            BuiltinTool::TimersHelp => help_response(&self.metadata, arguments),
+            BuiltinTool::TimersCreate => {
+                parse_tool_args(BuiltinTool::TimersCreate.as_str(), arguments)
+                    .map_or_else(failure, |args: TimerCreateArgs| {
+                        to_result(lock(&self.store).create(args))
+                    })
             }
-            BuiltinTool::TimersCreate => parse_args(arguments)
-                .map_or_else(failure, |args: TimerCreateArgs| {
-                    to_result(lock(&self.store).create(args))
-                }),
-            BuiltinTool::TimersList => parse_args(arguments)
-                .map_or_else(failure, |_args: EmptyArgs| {
-                    to_result(lock(&self.store).list())
-                }),
-            BuiltinTool::TimersGet => parse_args(arguments)
+            BuiltinTool::TimersList => {
+                parse_tool_args::<EmptyArgs>(BuiltinTool::TimersList.as_str(), arguments)
+                    .map_or_else(failure, |_args| to_result(lock(&self.store).list()))
+            }
+            BuiltinTool::TimersGet => parse_tool_args(BuiltinTool::TimersGet.as_str(), arguments)
                 .map_or_else(failure, |args: TimerIdArgs| {
                     to_result(lock(&self.store).get(args))
                 }),
-            BuiltinTool::TimersCancel => parse_args(arguments)
-                .map_or_else(failure, |args: TimerIdArgs| {
-                    to_result(lock(&self.store).cancel(args))
-                }),
-            other => unknown_tool(other.as_str()),
+            BuiltinTool::TimersCancel => {
+                parse_tool_args(BuiltinTool::TimersCancel.as_str(), arguments)
+                    .map_or_else(failure, |args: TimerIdArgs| {
+                        to_result(lock(&self.store).cancel(args))
+                    })
+            }
+            other => unknown_tool(&self.metadata, other.as_str()),
         }
     }
 }
@@ -100,10 +87,23 @@ fn failure(error: ToolError) -> ToolResult {
     ToolResult::failure(error)
 }
 
-fn unknown_tool(tool: &str) -> ToolResult {
+fn unknown_tool(metadata: &PackageMetadata, tool: &str) -> ToolResult {
+    let id = &metadata.manifest.id;
+    let available = metadata
+        .tools
+        .iter()
+        .map(|item| item.name.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
     failure(
-        ToolError::new(ErrorCode::NotFound, format!("unknown timers tool `{tool}`"))
-            .retryable(false),
+        ToolError::new(
+            ErrorCode::NotFound,
+            format!("unknown {id} tool `{tool}`. Available {id} tools: {available}."),
+        )
+        .with_hint(format!(
+            "use one of the listed tools or call `{id}_help` for usage and examples; do not invent tool names."
+        ))
+        .retryable(false),
     )
 }
 
@@ -116,14 +116,14 @@ pub fn timers_metadata() -> PackageMetadata {
         [Permission::TimersRead, Permission::TimersWrite],
     );
     manifest.description =
-        "Create, list, inspect and cancel timers. PC prototype backend is in-memory; Sailfish backend will use timed."
+        "Create, list, inspect and cancel timers. Call timers_help for detailed usage, examples and error guidance."
             .to_string();
     manifest.entry = Some("timers.wasm".to_string());
 
     let tools = vec![
         tool_metadata(
             BuiltinTool::TimersHelp.as_str(),
-            "Show detailed usage documentation for timers tools. Optionally filter to one tool.",
+            "Show usage docs (arguments, examples, errors) for timers tools. Call when unsure how to call a timers tool; optional `tool` filter.",
             strict_schema::<HelpArgs>(),
             RiskClass::Read,
             &[],
@@ -134,7 +134,7 @@ pub fn timers_metadata() -> PackageMetadata {
         ),
         tool_metadata(
             BuiltinTool::TimersCreate.as_str(),
-            "Create a timer with a title and positive duration in seconds.",
+            "Create a timer with a title (1..=120 chars) and positive duration_seconds. Returns a timer id.",
             strict_schema::<TimerCreateArgs>(),
             RiskClass::Write,
             &[Permission::TimersWrite],
@@ -145,7 +145,7 @@ pub fn timers_metadata() -> PackageMetadata {
         ),
         tool_metadata(
             BuiltinTool::TimersList.as_str(),
-            "List all active timers.",
+            "List all active timers with their ids.",
             strict_schema::<EmptyArgs>(),
             RiskClass::Read,
             &[Permission::TimersRead],
@@ -156,7 +156,7 @@ pub fn timers_metadata() -> PackageMetadata {
         ),
         tool_metadata(
             BuiltinTool::TimersGet.as_str(),
-            "Get one active timer by id.",
+            "Get one active timer by id from timers_create or timers_list.",
             strict_schema::<TimerIdArgs>(),
             RiskClass::Read,
             &[Permission::TimersRead],
@@ -167,7 +167,7 @@ pub fn timers_metadata() -> PackageMetadata {
         ),
         tool_metadata(
             BuiltinTool::TimersCancel.as_str(),
-            "Cancel an active timer by id.",
+            "Cancel an active timer by id from timers_create or timers_list.",
             strict_schema::<TimerIdArgs>(),
             RiskClass::Write,
             &[Permission::TimersWrite],

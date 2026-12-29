@@ -142,15 +142,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "assistant-intents"
-version = "0.1.0"
-dependencies = [
- "assistant-core",
- "assistant-plugins",
- "serde_json",
-]
-
-[[package]]
 name = "assistant-llm"
 version = "0.1.0"
 dependencies = [

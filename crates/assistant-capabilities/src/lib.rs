@@ -15,7 +15,7 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use assistant_contract::{parse_args, Capability, ErrorCode, ToolError, ToolResult};
+use assistant_contract::{parse_tool_args, Capability, ErrorCode, ToolError, ToolResult};
 use serde_json::Value;
 
 /// Shared capability implementations used by built-in plugins and the WASM host bridge.
@@ -38,35 +38,28 @@ impl HostCapabilities {
     }
 
     pub fn dispatch(&mut self, capability: Capability, arguments: Value) -> ToolResult {
-        let result: Result<Value, ToolError> = match capability {
-            Capability::TimersCreate => {
-                parse_args(arguments).and_then(|args| lock(&self.timers).create(args))
-            }
-            Capability::TimersList => {
-                parse_args(arguments).and_then(|_args: EmptyArgs| lock(&self.timers).list())
-            }
-            Capability::TimersGet => {
-                parse_args(arguments).and_then(|args| lock(&self.timers).get(args))
-            }
-            Capability::TimersCancel => {
-                parse_args(arguments).and_then(|args| lock(&self.timers).cancel(args))
-            }
-            Capability::NotesList => {
-                parse_args(arguments).and_then(|args| lock(&self.notes).list(args))
-            }
-            Capability::NotesSearch => {
-                parse_args(arguments).and_then(|args| lock(&self.notes).search(args))
-            }
-            Capability::NotesGet => {
-                parse_args(arguments).and_then(|args| lock(&self.notes).get(args))
-            }
-            Capability::NotesCreate => {
-                parse_args(arguments).and_then(|args| lock(&self.notes).create(args))
-            }
-            Capability::NotesAppend => {
-                parse_args(arguments).and_then(|args| lock(&self.notes).append(args))
-            }
-        };
+        let tool_name = capability_tool_name(capability);
+        let result: Result<Value, ToolError> =
+            match capability {
+                Capability::TimersCreate => parse_tool_args(tool_name, arguments)
+                    .and_then(|args| lock(&self.timers).create(args)),
+                Capability::TimersList => parse_tool_args::<EmptyArgs>(tool_name, arguments)
+                    .and_then(|_args| lock(&self.timers).list()),
+                Capability::TimersGet => parse_tool_args(tool_name, arguments)
+                    .and_then(|args| lock(&self.timers).get(args)),
+                Capability::TimersCancel => parse_tool_args(tool_name, arguments)
+                    .and_then(|args| lock(&self.timers).cancel(args)),
+                Capability::NotesList => parse_tool_args(tool_name, arguments)
+                    .and_then(|args| lock(&self.notes).list(args)),
+                Capability::NotesSearch => parse_tool_args(tool_name, arguments)
+                    .and_then(|args| lock(&self.notes).search(args)),
+                Capability::NotesGet => parse_tool_args(tool_name, arguments)
+                    .and_then(|args| lock(&self.notes).get(args)),
+                Capability::NotesCreate => parse_tool_args(tool_name, arguments)
+                    .and_then(|args| lock(&self.notes).create(args)),
+                Capability::NotesAppend => parse_tool_args(tool_name, arguments)
+                    .and_then(|args| lock(&self.notes).append(args)),
+            };
         match result {
             Ok(data) => ToolResult::success(data),
             Err(error) => ToolResult::failure(error),
@@ -80,11 +73,41 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+fn capability_tool_name(capability: Capability) -> &'static str {
+    match capability {
+        Capability::TimersCreate => "timers_create",
+        Capability::TimersList => "timers_list",
+        Capability::TimersGet => "timers_get",
+        Capability::TimersCancel => "timers_cancel",
+        Capability::NotesList => "notes_list",
+        Capability::NotesSearch => "notes_search",
+        Capability::NotesGet => "notes_get",
+        Capability::NotesCreate => "notes_create",
+        Capability::NotesAppend => "notes_append",
+    }
+}
+
 /// Error helper used by capability backends.
 pub fn unknown_capability_error(capability: &str) -> ToolError {
+    let known = [
+        Capability::TimersCreate,
+        Capability::TimersList,
+        Capability::TimersGet,
+        Capability::TimersCancel,
+        Capability::NotesList,
+        Capability::NotesSearch,
+        Capability::NotesGet,
+        Capability::NotesCreate,
+        Capability::NotesAppend,
+    ]
+    .into_iter()
+    .map(|cap| cap.as_str())
+    .collect::<Vec<_>>()
+    .join(", ");
     ToolError::new(
         ErrorCode::NotFound,
-        format!("unknown capability `{capability}`"),
+        format!("unknown capability `{capability}`. Known capabilities: {known}."),
     )
+    .with_hint("use one of the known capabilities or fix the plugin manifest/SDK call; do not retry the same capability.")
     .retryable(false)
 }
