@@ -1,5 +1,6 @@
 [workspace]
 resolver = "2"
+exclude = ["gui", "vendor"]
 members = [
     "crates/assistant-contract",
     "crates/assistant-core",

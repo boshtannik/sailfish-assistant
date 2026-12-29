@@ -2,7 +2,7 @@
 
 Status: 2026-12-29. Legend: `[x]` done, `[~]` in progress / partial, `[ ]` planned.
 
-**Current position:** Stages 0–2 complete; Stage 3 PC embedded prototype done (`llama-cpp-2`, feature-gated); Stage 4 non-GUI Sailfish integration done for timed backend, Jolla Notes backend, WASM install, and headless RPM (tested on Xperia 10 IV). Remaining app work: on-device embedded LLM packaging, real-model tuning, GUI and voice. Extra MCP plugins (calendar, alarms, notifications, email, etc.) are explicitly out of scope until the assistant app itself is ready. Local models can run via a **local OpenAI-compatible HTTP server** or the optional **embedded llama.cpp** backend.
+**Current position:** Stages 0–2 complete; Stage 3 PC embedded prototype done (`llama-cpp-2`, feature-gated); Stage 4 Sailfish integration done: timed backend, Jolla Notes backend, WASM install, Sailfish Silica GUI with chat/settings/about and launcher icon, and RPM with GUI + CLI (tested on Xperia 10 IV). Remaining app work: on-device embedded LLM packaging, real-model tuning and voice. Extra MCP plugins (calendar, alarms, notifications, email, etc.) are explicitly out of scope until the assistant app itself is ready. Local models can run via a **local OpenAI-compatible HTTP server** or the optional **embedded llama.cpp** backend.
 
 ## Stage 0 — Foundation and contracts
 
@@ -52,13 +52,14 @@ Current state: local models run either in an **external local OpenAI-compatible 
 - [~] Benchmark on PC and Xperia 10 IV: PC debug prototype measured; embedded on-device/aarch64 packaging + systematic benchmark still open
 - [ ] Model selection + prompt/tool-format tuning for small non-thinking instruct models (0.5B works for simple timer create; follow-up turns need tuning/larger model)
 
-## Stage 4 — Sailfish OS integration  ← non-GUI done, GUI out of scope
+## Stage 4 — Sailfish OS integration  ← app + GUI done; remaining app tasks open
 
 - [x] Sailfish `timed` backend for timers (`timedclient-qt5`, live-tested on Xperia 10 IV)
 - [x] Jolla Notes SQLite backend (`--notes-db`; default path on Sailfish; tested against Jolla Notes database)
-- [x] Headless RPM packaging and `mbuild.sh` (`sailfish-assistant-0.1.0-7.aarch64.rpm`, installed on Xperia 10 IV; Sailfish defaults auto-detected)
+- [x] Headless + GUI RPM packaging and `mbuild.sh` (`sailfish-assistant-0.1.0-46.aarch64.rpm`, installed on Xperia 10 IV; Sailfish defaults auto-detected)
 - [ ] On-device embedded LLM runtime packaging (PC feature works; aarch64 cross-build/packaging open; HTTP adapter works on Sailfish)
-- [ ] Sailfish GUI (QML/Silica) + permission/confirmation sheet (explicitly GUI, later)
+- [x] Sailfish Silica GUI (`harbour-sailfish-assistant`): chat UI, model settings, About/Cover, launcher icon + desktop entry (installed and visually verified on Xperia 10 IV via generic booster)
+- [ ] Sailfish permission/confirmation UI for dangerous tools (current built-in tools need no per-call sheet)
 - [ ] Voice: local STT (whisper.cpp etc.) and TTS (piper etc.) (later feature)
 
 ## Stage 5 — Community ecosystem  ← core tooling done, distribution/future features open

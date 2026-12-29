@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Sailfish Assistant
+Comment=Local AI assistant for Sailfish OS
+Icon=harbour-sailfish-assistant
+Exec=harbour-sailfish-assistant
+X-Nemo-Application-Type=generic
+X-Nemo-Single-Instance=yes
+
+[X-Sailjail]
+Sandboxing=Disabled

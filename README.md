@@ -2,7 +2,7 @@
 
 A fully local assistant for Sailfish OS: a local LLM core with a text-first interface, extensible through community MCP plugins that safely control the phone through host capabilities.
 
-**Status:** core/non-GUI stack implemented: text-first core, contract + multi-version registry, shared `timers`/Jolla Notes capabilities, built-in plugins, `mcp-lint`, local OpenAI-compatible HTTP adapter, optional embedded `llama-cpp-2` backend, WASM SDK + proc macros + compiled example plugin, native fallback, persistent install registry/grants, Sailfish `timed` backend, headless aarch64 RPM (live-tested on Xperia 10 IV).
+**Status:** Sailfish Assistant app implemented: Sailfish Silica GUI with chat UI, model settings and about page, shared `timers`/Jolla Notes capabilities, text-first core, contract + multi-version registry, built-in plugins, `mcp-lint`, local OpenAI-compatible HTTP adapter, optional embedded `llama-cpp-2` backend, WASM SDK + proc macros + compiled example plugin, native fallback, persistent install registry/grants, Sailfish `timed` backend, launcher icon generator, aarch64 RPM with GUI + CLI (live-tested on Xperia 10 IV).
 > **LLM note:** inference can run via an **external local OpenAI-compatible server** over loopback HTTP, or via the optional **embedded llama.cpp** backend (`--features embedded-llama`, PC-verified). Embedded Sailfish aarch64 packaging is not yet included in the RPM.
 
 This is a clean start. The earlier `glas` design is not carried forward as an architectural constraint.
@@ -17,13 +17,13 @@ This is a clean start. The earlier `glas` design is not carried forward as an ar
 
 ## MVP scope
 
-1. Text-only core running on PC for development.
-2. Local LLM tool-calling loop.
+1. Text-first core running on PC and inside the Sailfish Silica GUI.
+2. Local LLM tool-calling loop (dev commands, local HTTP server, or optional embedded llama.cpp).
 3. Two built-in/first-party MCP plugins:
-   - `timers` — create, list, get, cancel timers
+   - `timers` — create, list, get, cancel timers (Sailfish `timed` backend on phone)
    - `notes` — operate on Sailfish OS Jolla Notes SQLite notes: list, search, get, create, append (no delete in v1)
 4. `mcp-lint` — strict contract validator / documentation generator for MCP packages.
-5. Same plugin contract works later on Sailfish aarch64 and other targets.
+5. Sailfish launcher icon generated per build from the standard leaf shape + random gradient + AI spark glyph.
 
 ## Documentation
 
@@ -79,9 +79,10 @@ cargo run -p assistant-cli -- --notes-db /tmp/sa-notes.sqlite \
 cargo run -p assistant-cli --features embedded-llama -- --notes-db /tmp/sa-notes.sqlite \
   --llama-model /path/to/model.gguf --llama-max-tokens 96
 
-# Sailfish timed backend on device / Sailfish build
+# Sailfish build (GUI app + CLI)
 ./mbuild.sh
-# on phone: sailfish-assistant   (uses Sailfish timed + the Jolla Notes database automatically)
+# on phone: launch the Sailfish Assistant icon, or use the CLI:
+# sailfish-assistant   (uses Sailfish timed + the Jolla Notes database automatically)
 
 # Persist transcript + audit log + installed packages/grants across runs
 cargo run -p assistant-cli -- --notes-db /tmp/sa-notes.sqlite --state-dir /tmp/sa-state
@@ -117,8 +118,19 @@ Current prototype layout:
 - `examples/native-example-plugin` — `x86_64` native fallback example package
 - `crates/mcp-lint` — strict contract checker, badge printer, docs generator, package-directory validation
 - `crates/assistant-cli` — interactive text CLI + scripted demo; deterministic dev model or `--llm-model` for a local server
+- `gui/` — standalone Sailfish Qt/QML GUI workspace (`harbour-sailfish-assistant`) with Rust `AppBridge`
+- `qml/` — Sailfish Silica chat/settings/about pages
+- `tools/gen-icon.py` — launcher icon generator (standard Sailfish leaf + random gradient + AI spark glyph)
 
-**Note:** The built-in `timers` and `notes` plugins currently run in-process and are described with `runtime = "wasm"` metadata as the target packaging model. The WASM loader/ABI and a real local LLM adapter are the next Stage 1/2 pieces.
+**Note:** The built-in `timers` and `notes` plugins currently run in-process and are described with `runtime = "wasm"` metadata as the target packaging model. Community WASM/native packages are supported through `--install-package` / `packages.json`.
+
+## Sailfish app
+
+`./mbuild.sh` builds the `sailfish-assistant` aarch64 RPM containing both:
+- `harbour-sailfish-assistant` — Sailfish Silica GUI app with launcher icon and desktop entry;
+- `sailfish-assistant` — headless CLI.
+
+The app uses Sailfish OS data paths transparently: timers go to Sailfish `timed`, notes read/write the Jolla Notes SQLite DB, and conversation/package state lives in `~/.local/share/sailfish-assistant`. The launcher entry declares `X-Nemo-Application-Type=generic` so Sailfish launches the Rust/QML binary through the generic booster (verified with the icon and full UI on Xperia 10 IV). Model settings in the app accept a local OpenAI-compatible loopback server; without one the built-in dev commands (`timer`, `notes`, `note new`, etc.) work out of the box. For icon generation, `tools/gen-icon.py --final` is called on every build with a random gradient and the AI spark glyph; pass `--no-icon` to `./mbuild.sh` to keep the current icon files.
 
 ## Inspirations
 

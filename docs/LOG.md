@@ -190,3 +190,22 @@ Reviewed the docs as a new project member and adjusted:
 - Verified against a copy of the phone's real Jolla Notes DB (29 notes, rowid max 43): list/get worked, create inserted rowid 44 at pagenr 1 shifting all existing pages, append preserved page/color, and all existing rows/colors/text were unchanged; live phone DB default read verified 10-note list with unchanged DB hash.
 - Rebuilt example package? No source change; rebuilt RPM `sailfish-assistant-0.1.0-7.aarch64.rpm` (~2.3 MB, bundled SQLite) and installed on Xperia 10 IV.
 - Tests: **69 passing** default (3 new Jolla Notes backend tests); embedded-llm tests pass; clippy clean default/wasm32/embedded.
+
+## 2026-12-29 — Sailfish GUI app, launcher icon and RPM with app
+
+- Added standalone `gui/` workspace (`harbour-sailfish-assistant`) using vendored `qmetaobject-sfos-rs` + `sailors`, with QML/Silica pages (`qml/`):
+  - chat page with persisted conversation, send/Enter handling, busy/error states, pull-down New chat / Model settings / About;
+  - Model settings (loopback OpenAI-compatible server URL/model, built-in dev model);
+  - cover page using the app icon, About page with version and dev commands.
+- `AppBridge` initializes `Core` with Sailfish `TimedBackend`, Jolla Notes `NotesStore`, shared `HostCapabilities`, persisted state in `~/.local/share/sailfish-assistant`, and installed packages from `packages.json`. Added `Core::clear_history` for New chat.
+- Added deterministic dev model in GUI with friendly tool-result formatting (`timer 300 Tea`, `note new ...`, `notes`, `notes search ...`, etc.).
+- Added `tools/gen-icon.py`: standard Sailfish leaf silhouette + random gradient palette per build + white AI spark glyph (large four-point sparkle + small companion); outputs 86/108/128/172 PNGs and SVG. `mbuild.sh` regenerates icon on every build (`--no-icon` skips), prints seed/gradient, and bumps RPM Release.
+- Extended `sailfish-assistant` RPM to ship both `sailfish-assistant` CLI and `harbour-sailfish-assistant` GUI, QML, icon at datadir, hicolor icons, and `harbour-sailfish-assistant.desktop` (Name "Sailfish Assistant", Icon `harbour-sailfish-assistant`). Added Qt/Sailfish BuildRequires/Requires and `%check` for GUI main symbol.
+- Updated README/docs/DECISIONS D-038/D-039.
+## 2026-12-29 — GUI launch fix, on-device UI verification and final package
+
+- Replaced the temporary debug QML with the full Silica pages and restored the clean `AppBridge`/main entry (custom file logger, app version, model status, dev model, full core/plugins init).
+- Debugged `booster-silica-qt5` crash: isolated bridge init, plugin registration, core persistence and QML completion; the full Rust/Qt binary crashed in silica booster even with minimal QML, while direct execution and `invoker --type=generic` ran reliably. Added `X-Nemo-Application-Type=generic` and `X-Nemo-Single-Instance=yes` to the desktop entry (D-040) and kept the standard launcher icon/name.
+- Updated chat input layout for a compact Send button, cleaned debug logs and restored full QML on device. Rebuilt final `sailfish-assistant-0.1.0-46.aarch64.rpm` with a freshly generated random-gradient AI-spark icon; spec changelog release now tracks `mbuild.sh` bumps.
+- Installed on Xperia 10 IV via `devel-su rpm -Uvh`; verified RPM files (CLI + GUI, QML pages, desktop entry, 86/108/128/172 hicolor icons), topmost window PID, and captured a real device screenshot showing the Sailfish Silica chat UI with dev model status and input controls. Existing 29 Jolla Notes rows and `packages.json` example record preserved; test transcripts and `/tmp` artifacts cleaned.
+- Final checks: root workspace tests 70 passing, embedded-llama tests 7 passing, fmt/clippy clean; GUI standalone crate builds in Sailfish image.

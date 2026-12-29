@@ -411,3 +411,26 @@ fn core_transcript_snapshot(dir: &std::path::Path) -> Vec<TranscriptItem> {
     let text = std::fs::read_to_string(dir.join("transcript.json")).unwrap();
     serde_json::from_str(&text).unwrap()
 }
+
+#[test]
+fn clear_history_empties_transcript_audit_and_persisted_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let registry = PluginRegistry::new();
+    let mut core = Core::new(registry).with_persistence(dir.path()).unwrap();
+    let mut model = ScriptedModel::new([ModelAction::Reply("hi".into())]);
+    let mut confirm = AutoConfirm::new(true);
+    assert_eq!(
+        core.handle_user_message(&mut model, "hello", &mut confirm)
+            .unwrap(),
+        "hi"
+    );
+    assert!(!core.transcript().is_empty());
+
+    core.clear_history().unwrap();
+    assert!(core.transcript().is_empty());
+    assert!(core.audit().is_empty());
+    assert_eq!(
+        core_transcript_snapshot(dir.path()),
+        Vec::<TranscriptItem>::new()
+    );
+}

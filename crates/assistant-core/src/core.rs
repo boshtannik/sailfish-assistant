@@ -125,6 +125,13 @@ impl Core {
         Ok(())
     }
 
+    /// Clear the in-memory conversation/audit history and persist the empty state.
+    pub fn clear_history(&mut self) -> Result<(), CoreError> {
+        self.transcript.clear();
+        self.audit.clear();
+        self.persist()
+    }
+
     pub fn registry(&self) -> &PluginRegistry {
         &self.registry
     }

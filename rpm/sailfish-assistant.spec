@@ -1,22 +1,27 @@
 Name:       sailfish-assistant
-Summary:    Local assistant core, plugin runtime and CLI for Sailfish OS
+Summary:    Local assistant app and CLI for Sailfish OS
 Version:    0.1.0
-Release:    7
+Release:    46
 Group:      Applications/System
 License:    MIT
 URL:        https://github.com/boshtannik/sailfish-assistant
 Source0:    %{name}-%{version}.tar.bz2
+Requires:   sailfishsilica-qt5 >= 0.10.9
 BuildRequires: rust
 BuildRequires: cargo
+BuildRequires: pkgconfig(Qt5Core)
+BuildRequires: pkgconfig(Qt5Qml)
+BuildRequires: pkgconfig(Qt5Quick)
+BuildRequires: pkgconfig(sailfishapp)
 
 %global debug_package %{nil}
 %global __strip /bin/true
 
 %description
-Headless local assistant core for Sailfish OS: text-first conversation
-core, local/OpenAI-compatible model adapters, timers (Sailfish timed
-backend), Jolla Notes SQLite database, WASM/native MCP plugin runtime, package
-validation and management CLI. No graphical user interface is included.
+Fully local assistant for Sailfish OS: Sailfish Silica chat app plus the
+headless CLI/core, local/OpenAI-compatible model adapters, timers (Sailfish
+timed backend), Jolla Notes SQLite database, and WASM/native MCP plugin
+runtime.
 
 %prep
 %setup -q -n %{name}-%{version}
@@ -27,21 +32,57 @@ export SB2_RUST_TARGET_TRIPLE=aarch64-unknown-linux-gnu
 export CC_aarch64_unknown_linux_gnu=aarch64-meego-linux-gnu-gcc
 export CXX_aarch64_unknown_linux_gnu=aarch64-meego-linux-gnu-g++
 export AR_aarch64_unknown_linux_gnu=aarch64-meego-linux-gnu-ar
+export QMAKE=/usr/lib64/qt5/bin/qmake
 export CARGO_TARGET_DIR=/home/mersdk/cargo-cache/cargo/release
-export RUSTFLAGS="-Clink-arg=-Wl,-z,relro,-z,now -Ccodegen-units=1"
+export RUSTFLAGS="-Clink-arg=-Wl,-z,relro,-z,now -Clink-arg=-Wl,--export-dynamic-symbol=main -Ccodegen-units=1"
 cargo build --release -p assistant-cli --bin assistant-cli -j 1
+cargo build --manifest-path gui/Cargo.toml --release -j 1
 
 %install
 install -Dm755 /home/mersdk/cargo-cache/cargo/release/aarch64-unknown-linux-gnu/release/assistant-cli \
   %{buildroot}%{_bindir}/sailfish-assistant
+install -Dm755 /home/mersdk/cargo-cache/cargo/release/aarch64-unknown-linux-gnu/release/harbour-sailfish-assistant \
+  %{buildroot}%{_bindir}/harbour-sailfish-assistant
+for size in 86x86 108x108 128x128 172x172; do
+  install -Dm644 icons/$size/harbour-sailfish-assistant.png \
+    %{buildroot}%{_datadir}/icons/hicolor/$size/apps/harbour-sailfish-assistant.png
+done
+install -Dm644 harbour-sailfish-assistant.desktop \
+  %{buildroot}%{_datadir}/applications/harbour-sailfish-assistant.desktop
+install -d %{buildroot}%{_datadir}/harbour-sailfish-assistant
+cp -r qml %{buildroot}%{_datadir}/harbour-sailfish-assistant/qml
+ln -s %{_datadir}/icons/hicolor/172x172/apps/harbour-sailfish-assistant.png \
+  %{buildroot}%{_datadir}/harbour-sailfish-assistant/icon.png
+desktop-file-install --delete-original \
+  --dir %{buildroot}%{_datadir}/applications \
+  %{buildroot}%{_datadir}/applications/harbour-sailfish-assistant.desktop
 install -Dm644 README.md %{buildroot}%{_datadir}/doc/%{name}/README.md
 install -Dm644 docs/contracts/0.1.md %{buildroot}%{_datadir}/doc/%{name}/MCP_CONTRACT_0.1.md
 
+%check
+if nm -D /home/mersdk/cargo-cache/cargo/release/aarch64-unknown-linux-gnu/release/harbour-sailfish-assistant | grep " T main$" > /dev/null; then
+  echo "GUI main symbol exists"
+else
+  echo "GUI main symbol is missing"
+  exit 1
+fi
+
 %files
+%defattr(-,root,root,-)
 %{_bindir}/sailfish-assistant
+%{_bindir}/harbour-sailfish-assistant
+%{_datadir}/harbour-sailfish-assistant/qml
+%{_datadir}/harbour-sailfish-assistant/icon.png
+%{_datadir}/applications/harbour-sailfish-assistant.desktop
+%{_datadir}/icons/hicolor/86x86/apps/harbour-sailfish-assistant.png
+%{_datadir}/icons/hicolor/108x108/apps/harbour-sailfish-assistant.png
+%{_datadir}/icons/hicolor/128x128/apps/harbour-sailfish-assistant.png
+%{_datadir}/icons/hicolor/172x172/apps/harbour-sailfish-assistant.png
 %{_datadir}/doc/%{name}/README.md
 %{_datadir}/doc/%{name}/MCP_CONTRACT_0.1.md
 
 %changelog
+* Tue Dec 29 2026 boshtannik <boshtannik@gmail.com> - 0.1.0-46
+- Sailfish Silica GUI app, launcher icon and desktop entry; Jolla Notes backend
 * Tue Dec 29 2026 boshtannik <boshtannik@gmail.com> - 0.1.0-1
 - Initial headless CLI package for Sailfish OS

@@ -1,6 +1,6 @@
 # Architecture
 
-Status: draft design; Stage 1 PC prototype + WASM ABI v0 runtime spike implemented (`docs/ROADMAP.md`).
+Status: implemented prototype; Rust core + WASM/native plugins + Sailfish CLI and Silica GUI app (see `docs/ROADMAP.md`).
 
 ## Overview
 
@@ -70,8 +70,9 @@ Requirements:
 
 ### 3. Frontends
 
-- **v0.1:** PC text CLI, no speech, no GUI.
-- **later:** Sailfish app UI, push-to-talk, local STT/TTS.
+- **CLI:** `assistant-cli` / `sailfish-assistant` text frontend for PC and headless phone use.
+- **Sailfish app:** `harbour-sailfish-assistant` QML/Silica GUI (`gui/`, `qml/`) with chat, model settings, About and cover pages, launcher icon + desktop entry (launched via Sailfish generic booster `X-Nemo-Application-Type=generic`).
+- **later:** push-to-talk, local STT/TTS.
 - Voice is only an input/output channel; permissions and policy remain in the host.
 
 ### 4. MCP host and plugin runtime
@@ -109,9 +110,9 @@ The only OS-facing API available to WASM plugins. Capabilities are grouped by re
 Initial capability groups:
 
 - `timers.*` — create/list/get/cancel via Sailfish timed (D-Bus); PC test backend for development
-- `notes.*` — plain-text note files: list/search/get/create/append (write confined to configured notes root; atomic writes; no delete in v1)
+- `notes.*` — Sailfish Jolla Notes SQLite database: list/search/get/create/append (preserves `pagenr`/`color`, no delete in v1)
 
-Future groups: calendar, alarms, email, system notifications, constrained HTTP, etc.
+Future groups are out of scope until the application itself is ready (calendar, alarms, email, notifications, constrained HTTP, etc.).
 
 Capabilities are added deliberately; a plugin cannot call arbitrary D-Bus, shell, or filesystem APIs unless the host exposes a dedicated capability for it. Each capability validates its own arguments and enforces boundaries/permissions on the host side, independently of the plugin's validation.
 
