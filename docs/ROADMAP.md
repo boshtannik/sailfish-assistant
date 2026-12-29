@@ -11,8 +11,8 @@ Status: 2026-12-29. Legend: `[x]` done, `[~]` in progress / partial, `[ ]` plann
 - [x] Strict `mcp-lint` validation, generated docs, badge output (`check`, `docs`, `badge`, `--format json`)
 - [x] Multi-version contract policy recorded (D-017; only 0.1 exists now)
 - [x] Package layout `mcp.toml` + generated metadata (`metadata.json`) loading in `mcp-lint` (manifest equality + artifact checks)
-- [ ] Freeze contract v0.1 snapshot under `docs/contracts/0.1.md`
-- [ ] Host/CLI package-dir loading and install-time badge in the running assistant
+- [x] Freeze contract v0.1 snapshot under `docs/contracts/0.1.md`
+- [x] Host/CLI package-dir loading and install-time badge in the running assistant
 
 ## Stage 1 — PC text prototype  ← mostly done
 
@@ -41,7 +41,7 @@ Status: 2026-12-29. Legend: `[x]` done, `[~]` in progress / partial, `[ ]` plann
 - [x] Persistent install registry / saved grants on disk (`packages.json`, `--list-packages`, `--uninstall-package`)
 - [x] Native fallback loader (per-architecture binaries, JSON stdio protocol, timeout/limits) + example native package
 - [x] Proc-macro/derive SDK (`#[assistant_plugin]` + `#[tool]`) and example plugin rewritten to use it
-- [ ] Multi-version contract/validator registry tests
+- [x] Multi-version contract/validator registry (`ContractRegistry`, default 0.1; test registry with 0.2 coexisting)
 
 ## Stage 3 — On-device / embedded LLM backend  ← planned
 

@@ -3,14 +3,7 @@
 ## Documentation / contract
 
 - [ ] Choose final project name / app id (current working name: Sailfish Assistant; directory `sailfish-assistant`)
-- [ ] Finalize `MCP_CONTRACT.md` v0.1 and freeze it as `docs/contracts/0.1.md`:
-  - [ ] manifest JSON/TOML schema and validation rules
-  - [ ] exact risk-class encoding and required tool annotations
-  - [ ] host capability registry for v0.1 (`timers.*`, `notes.*`)
-  - [ ] permission naming and grant flow
-  - [ ] help tool schema and generated doc format
-  - [ ] build-emitted tool metadata format for static validation
-  - [ ] multi-version support matrix and deprecation policy
+- [x] Finalize `MCP_CONTRACT.md` v0.1 and freeze snapshot at `docs/contracts/0.1.md` (manifest rules, risk/annotations, capabilities/permissions, help schema, metadata format, versioning policy)
 - [ ] Define `mcp-lint` rules and CLI (`check`, `docs`, later `new`/`test`)
 - [ ] Design install-time conformance badge UI/state model:
   - [ ] pass/fail/warnings, contract version, runtime, architecture compatibility shown separately
@@ -65,7 +58,7 @@
 - [x] Persist installed packages/grants (`packages.json`, `--list-packages`, `--uninstall-package`)
 - [x] Native fallback loader (`assistant-native`, JSON stdio protocol, timeout/limits) + example package + CLI install support
 - [x] Derive/proc-macro SDK (`assistant-wasm-sdk-macros`: `#[assistant_plugin]` + `#[tool]`) + example plugin migrated
-- [ ] Multi-version contract registry in host/linter (only 0.1 exists now)
+- [x] Multi-version contract registry in host/linter (`ContractRegistry`; 0.1 builtin, 0.2 coexistence test; unknown versions rejected)
 
 ## Stage 3 — Sailfish OS
 

@@ -145,3 +145,13 @@ Reviewed the docs as a new project member and adjusted:
 - Rewrote `examples/wasm-example-plugin` using the macro (no manual metadata/dispatch), rebuilt package (`example_plugin.wasm` ~367 KB) and validated with `mcp-lint`.
 - `assistant-wasm-sdk` now re-exports `HelpArgs` and `help_response`; depends on schemars/serde for generated help schema/docs.
 - Full workspace: **60 tests passing**, clippy clean, fmt clean. Updated docs (D-031/WASM_ABI/roadmap/TODO/LOG).
+
+## 2026-12-29 — Multi-version contract registry + frozen v0.1 snapshot
+
+- Added `ContractRegistry` / `ContractValidator` in `assistant-contract::validate`:
+  - `default_contract_registry()` registers v0.1; `validate_package` dispatches through it
+  - unknown package contract → `unsupported_contract`; unsupported `--contract` target → `unsupported_target_contract` plus validation mismatches
+  - `inspect_package_with_registry` lets host/linter/tests pass explicit registries
+  - test registers a fake 0.2 alongside 0.1 and verifies both validate independently / unknown 9.9 rejected
+- Froze v0.1 spec at `docs/contracts/0.1.md` with implementation appendix (manifest fields, permissions/capabilities, tool metadata, error codes, ABI links); linked from `docs/MCP_CONTRACT.md`.
+- Updated roadmap/TODO/decisions (D-032)/README references.

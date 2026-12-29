@@ -1,10 +1,10 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
+use std::sync::OnceLock;
 
 use serde_json::Value;
 
 use crate::manifest::Runtime;
 use crate::tool::{PackageMetadata, RiskClass};
-use crate::SUPPORTED_CONTRACTS;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Severity {
@@ -89,25 +89,88 @@ pub fn is_known_permission(permission: &str) -> bool {
     crate::KNOWN_PERMISSIONS.contains(&permission)
 }
 
+/// Version-specific package validator.
+pub type ContractValidator = fn(&PackageMetadata, Option<&str>) -> Vec<Diagnostic>;
+
+/// Registry of contract validators supported concurrently by the host/linter.
+#[derive(Debug, Clone, Default)]
+pub struct ContractRegistry {
+    validators: BTreeMap<&'static str, ContractValidator>,
+}
+
+impl ContractRegistry {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn register(&mut self, version: &'static str, validator: ContractValidator) {
+        self.validators.insert(version, validator);
+    }
+
+    pub fn supported_versions(&self) -> Vec<&'static str> {
+        self.validators.keys().copied().collect()
+    }
+
+    pub fn supports(&self, version: &str) -> bool {
+        self.validators.contains_key(version)
+    }
+
+    pub fn validate(
+        &self,
+        metadata: &PackageMetadata,
+        target_contract: Option<&str>,
+    ) -> Vec<Diagnostic> {
+        let mut diagnostics = Vec::new();
+        let supported = self.supported_versions().join(", ");
+        if let Some(target) = target_contract {
+            if !self.supports(target) {
+                diagnostics.push(Diagnostic::error(
+                    "unsupported_target_contract",
+                    "manifest.contract",
+                    format!(
+                        "requested contract `{target}` is not supported (supported: {supported})"
+                    ),
+                ));
+            }
+        }
+        let Some(validator) = self.validators.get(metadata.manifest.contract.as_str()) else {
+            diagnostics.push(Diagnostic::error(
+                "unsupported_contract",
+                "manifest.contract",
+                format!(
+                    "contract `{}` is not supported (supported: {supported})",
+                    metadata.manifest.contract
+                ),
+            ));
+            return diagnostics;
+        };
+        diagnostics.extend(validator(metadata, target_contract));
+        diagnostics
+    }
+}
+
+/// Built-in registry containing every contract version supported by this build.
+pub fn default_contract_registry() -> &'static ContractRegistry {
+    static REGISTRY: OnceLock<ContractRegistry> = OnceLock::new();
+    REGISTRY.get_or_init(|| {
+        let mut registry = ContractRegistry::new();
+        registry.register("0.1", validate_v0_1);
+        registry
+    })
+}
+
+/// Validate package metadata against the default multi-version contract registry.
 pub fn validate_package(
     metadata: &PackageMetadata,
     target_contract: Option<&str>,
 ) -> Vec<Diagnostic> {
+    default_contract_registry().validate(metadata, target_contract)
+}
+
+fn validate_v0_1(metadata: &PackageMetadata, target_contract: Option<&str>) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
     let manifest = &metadata.manifest;
 
-    // Contract version.
-    if !SUPPORTED_CONTRACTS.contains(&manifest.contract.as_str()) {
-        diagnostics.push(Diagnostic::error(
-            "unsupported_contract",
-            "manifest.contract",
-            format!(
-                "contract `{}` is not supported (supported: {})",
-                manifest.contract,
-                SUPPORTED_CONTRACTS.join(", ")
-            ),
-        ));
-    }
     if let Some(target) = target_contract {
         if manifest.contract != target {
             diagnostics.push(Diagnostic::error(

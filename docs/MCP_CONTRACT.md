@@ -1,8 +1,8 @@
-# MCP Contract v0.1 (draft)
+# MCP Contract v0.1
 
-Status: draft for contract version `0.1`.
+Status: current contract version `0.1`. **Frozen snapshot:** [`docs/contracts/0.1.md`](contracts/0.1.md). Future contract versions will be snapshotted alongside it and remain supported concurrently.
 
-This contract defines the shared, strict parts of every assistant MCP plugin. Domain-specific resources and fields are allowed, but the shared structure is enforced by `mcp-lint`. When v0.1 is frozen, it will be copied to `docs/contracts/0.1.md`; future contract versions live alongside it and remain supported by the host.
+This contract defines the shared, strict parts of every assistant MCP plugin. Domain-specific resources and fields are allowed, but the shared structure is enforced by `mcp-lint`.
 
 ## 1. Names and vocabulary
 

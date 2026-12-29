@@ -1,6 +1,7 @@
 use assistant_contract::{
-    parse_args, render_help, strict_schema, tool_metadata, validate_package, ErrorCode, Manifest,
-    PackageMetadata, RiskClass, Runtime, ToolError, ToolResult,
+    default_contract_registry, has_errors, parse_args, render_help, strict_schema, tool_metadata,
+    validate_package, ContractRegistry, Diagnostic, ErrorCode, Manifest, PackageMetadata,
+    RiskClass, Runtime, ToolError, ToolResult,
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -168,6 +169,49 @@ fn help_rendering_contains_tools_and_filter() {
     let filtered = render_help(&package, Some("demo_create"));
     assert!(filtered.contains("`demo_create`"));
     assert!(!filtered.contains("### `demo_get`"));
+}
+
+#[test]
+fn contract_registry_supports_multiple_versions_concurrently() {
+    fn fake_v2(_metadata: &PackageMetadata, _target: Option<&str>) -> Vec<Diagnostic> {
+        Vec::new()
+    }
+
+    let mut registry: ContractRegistry = default_contract_registry().clone();
+    registry.register("0.2", fake_v2);
+    assert_eq!(registry.supported_versions(), vec!["0.1", "0.2"]);
+
+    // Old version still validates through its original validator.
+    let v1 = valid_package();
+    assert!(!has_errors(&registry.validate(&v1, None)));
+
+    // New version uses its own validator.
+    let mut v2 = valid_package();
+    v2.manifest.contract = "0.2".to_string();
+    assert!(!has_errors(&registry.validate(&v2, None)));
+    assert!(!has_errors(&registry.validate(&v2, Some("0.2"))));
+
+    // Target mismatch still reported for a 0.1 package checked as 0.2.
+    let mismatch = registry.validate(&v1, Some("0.2"));
+    assert!(mismatch.iter().any(|d| d.code == "contract_mismatch"));
+
+    // Unknown package version is rejected with supported list.
+    let mut v3 = valid_package();
+    v3.manifest.contract = "9.9".to_string();
+    let diagnostics = registry.validate(&v3, None);
+    assert!(diagnostics.iter().any(|d| d.code == "unsupported_contract"));
+    assert!(diagnostics
+        .iter()
+        .any(|d| d.message.contains("0.1") && d.message.contains("0.2")));
+
+    // Default registry does not know 0.2 yet.
+    let default = default_contract_registry();
+    assert!(default.supports("0.1"));
+    assert!(!default.supports("0.2"));
+    assert!(default
+        .validate(&v2, None)
+        .iter()
+        .any(|d| d.code == "unsupported_contract"));
 }
 
 #[test]

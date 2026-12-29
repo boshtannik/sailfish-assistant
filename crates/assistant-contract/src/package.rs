@@ -6,7 +6,8 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 use crate::{
-    has_errors, validate_package, Diagnostic, Manifest, PackageMetadata, Runtime, Severity,
+    default_contract_registry, has_errors, ContractRegistry, Diagnostic, Manifest, PackageMetadata,
+    Runtime, Severity,
 };
 
 #[derive(Debug, Error)]
@@ -172,10 +173,25 @@ pub fn inspect_package(
     host_arch: &str,
     target_contract: Option<&str>,
 ) -> Result<PackageInspection, PackageError> {
+    inspect_package_with_registry(
+        path,
+        host_arch,
+        target_contract,
+        default_contract_registry(),
+    )
+}
+
+/// Like [`inspect_package`] but with an explicit multi-version contract registry.
+pub fn inspect_package_with_registry(
+    path: &Path,
+    host_arch: &str,
+    target_contract: Option<&str>,
+    registry: &ContractRegistry,
+) -> Result<PackageInspection, PackageError> {
     if path.is_dir() {
-        inspect_package_dir(path, host_arch, target_contract)
+        inspect_package_dir(path, host_arch, target_contract, registry)
     } else {
-        inspect_metadata_file(path, host_arch, target_contract)
+        inspect_metadata_file(path, host_arch, target_contract, registry)
     }
 }
 
@@ -183,6 +199,7 @@ fn inspect_package_dir(
     dir: &Path,
     host_arch: &str,
     target_contract: Option<&str>,
+    registry: &ContractRegistry,
 ) -> Result<PackageInspection, PackageError> {
     let manifest_path = dir.join("mcp.toml");
     let manifest_text = read_string(&manifest_path)?;
@@ -204,7 +221,7 @@ fn inspect_package_dir(
         return Err(PackageError::ManifestMismatch);
     }
 
-    let mut diagnostics = validate_package(&metadata, target_contract);
+    let mut diagnostics = registry.validate(&metadata, target_contract);
     verify_artifacts(&manifest, dir, &mut diagnostics);
     let package_hash = hash_directory(dir)?;
     Ok(finish_inspection(
@@ -219,6 +236,7 @@ fn inspect_metadata_file(
     path: &Path,
     host_arch: &str,
     target_contract: Option<&str>,
+    registry: &ContractRegistry,
 ) -> Result<PackageInspection, PackageError> {
     let text = read_string(path)?;
     let metadata: PackageMetadata =
@@ -226,7 +244,7 @@ fn inspect_metadata_file(
             path: path.to_path_buf(),
             message: error.to_string(),
         })?;
-    let diagnostics = validate_package(&metadata, target_contract);
+    let diagnostics = registry.validate(&metadata, target_contract);
     let bytes = fs::read(path).map_err(|source| PackageError::Read {
         path: path.to_path_buf(),
         source,

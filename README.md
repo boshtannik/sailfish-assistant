@@ -29,7 +29,8 @@ This is a clean start. The earlier `glas` design is not carried forward as an ar
 
 - [`docs/ROADMAP.md`](docs/ROADMAP.md) — staged roadmap with current position
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — components, data flow, plugin model, permissions, trust boundaries
-- [`docs/MCP_CONTRACT.md`](docs/MCP_CONTRACT.md) — draft contract v0.1 for MCP plugins and `mcp-lint`
+- [`docs/MCP_CONTRACT.md`](docs/MCP_CONTRACT.md) — current contract v0.1 for MCP plugins and `mcp-lint`
+- [`docs/contracts/0.1.md`](docs/contracts/0.1.md) — frozen v0.1 spec snapshot with implementation appendix
 - [`docs/WASM_ABI.md`](docs/WASM_ABI.md) — low-level WASM plugin ABI v0 prototype
 - [`docs/DECISIONS.md`](docs/DECISIONS.md) — recorded design decisions
 - [`docs/GLOSSARY.md`](docs/GLOSSARY.md) — shared terms
