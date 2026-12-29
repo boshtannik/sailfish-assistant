@@ -151,6 +151,7 @@ enum PendingResolution {
     Resolved(BTreeMap<String, Value>),
     Confirmed(BTreeMap<String, Value>),
     NewNote(String),
+    DeleteMultiple(Vec<String>),
     Ask(PendingClarification, String),
     Reply(String),
     Cancelled,
@@ -463,6 +464,9 @@ impl ExtensionRuntime {
                             .into_iter()
                             .collect::<serde_json::Map<String, Value>>(),
                     );
+                    if pending.action == "notes_delete_many" {
+                        return self.execute_delete_many(&arguments_value);
+                    }
                     return self.execute_action(
                         &pending.action,
                         arguments_value,
@@ -471,6 +475,9 @@ impl ExtensionRuntime {
                 }
                 PendingResolution::NewNote(body) => {
                     return self.execute_action("notes_create", json!({ "body": body }), None);
+                }
+                PendingResolution::DeleteMultiple(ids) => {
+                    return self.ask_delete_multiple(&ids, pending.reply.as_deref());
                 }
                 PendingResolution::Resolved(arguments) => {
                     let arguments_value = Value::Object(
@@ -599,12 +606,22 @@ impl ExtensionRuntime {
                             .map(str::to_string),
                         _ => {
                             let prompt = format!(
-                                "I found several notes containing \"{query}\": {}. Which one should I delete?",
+                                "I found several notes containing \"{query}\": {}. Which one should I delete? Say a note id, a phrase, or \"all of them\".",
                                 format_note_search_choices(&matches)
                             );
+                            let candidate_ids: Vec<Value> = matches
+                                .iter()
+                                .filter_map(|note| {
+                                    note.get("id")
+                                        .and_then(Value::as_str)
+                                        .map(|id| Value::String(id.to_string()))
+                                })
+                                .collect();
+                            let mut arguments = BTreeMap::new();
+                            arguments.insert("candidates".to_string(), Value::Array(candidate_ids));
                             let pending = PendingClarification {
                                 action: "notes_delete".to_string(),
-                                arguments: BTreeMap::new(),
+                                arguments,
                                 reply: reply_template.map(str::to_string),
                                 missing: PendingMissing::NoteId,
                                 prompt: prompt.clone(),
@@ -666,6 +683,75 @@ impl ExtensionRuntime {
         let prompt = self.set_pending_ask(pending, prompt);
         Ok(TurnResult {
             reply: prompt,
+            trace: None,
+        })
+    }
+
+    fn ask_delete_multiple(
+        &mut self,
+        ids: &[String],
+        reply_template: Option<&str>,
+    ) -> Result<TurnResult, String> {
+        let mut labels = Vec::new();
+        for id in ids {
+            if let Some(note) = self.note_by_id(id) {
+                let title = note.get("title").and_then(Value::as_str).unwrap_or("");
+                labels.push(format!("[{id}] {title}"));
+            } else {
+                labels.push(format!("[{id}]"));
+            }
+        }
+        let prompt = format!(
+            "Delete notes {}? Say yes to confirm or no to cancel.",
+            labels.join("; ")
+        );
+        let mut arguments = BTreeMap::new();
+        arguments.insert(
+            "ids".to_string(),
+            Value::Array(ids.iter().cloned().map(Value::String).collect()),
+        );
+        let pending = PendingClarification {
+            action: "notes_delete_many".to_string(),
+            arguments,
+            reply: reply_template.map(str::to_string),
+            missing: PendingMissing::Confirmation,
+            prompt: prompt.clone(),
+        };
+        let prompt = self.set_pending_ask(pending, prompt);
+        Ok(TurnResult {
+            reply: prompt,
+            trace: None,
+        })
+    }
+
+    fn execute_delete_many(&mut self, arguments: &Value) -> Result<TurnResult, String> {
+        let Some(ids) = arguments.get("ids").and_then(Value::as_array) else {
+            return Ok(TurnResult {
+                reply: "No notes selected.".to_string(),
+                trace: None,
+            });
+        };
+        let mut deleted = Vec::new();
+        for value in ids {
+            let Some(id) = value.as_str() else {
+                continue;
+            };
+            let result = { lock(&self.notes).delete(id) };
+            match result {
+                Ok(data) => {
+                    self.update_note_context("notes_delete", &data);
+                    deleted.push(id.to_string());
+                }
+                Err(error) => {
+                    return Ok(TurnResult {
+                        reply: format!("Could not delete note {id}: {}", error.message),
+                        trace: None,
+                    });
+                }
+            }
+        }
+        Ok(TurnResult {
+            reply: format!("Deleted notes: {}.", deleted.join(", ")),
             trace: None,
         })
     }
@@ -1092,6 +1178,33 @@ impl ExtensionRuntime {
         normalized: &str,
     ) -> PendingResolution {
         let answer = strip_answer_fillers(normalized.to_lowercase().as_str());
+        if pending.action == "notes_delete"
+            && (answer == "all"
+                || answer == "both"
+                || answer == "all of them"
+                || answer == "both of them"
+                || answer.starts_with("all of them")
+                || answer.starts_with("both of them")
+                || answer.starts_with("all ")
+                || answer.starts_with("both "))
+        {
+            if let Some(candidates) = pending
+                .arguments
+                .get("candidates")
+                .and_then(Value::as_array)
+            {
+                let mut ids: Vec<String> = candidates
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect();
+                ids.sort();
+                ids.dedup();
+                if !ids.is_empty() {
+                    return PendingResolution::DeleteMultiple(ids);
+                }
+            }
+        }
         if matches!(
             answer.as_str(),
             "new one"
@@ -1573,7 +1686,7 @@ impl ExtensionRuntime {
     }
 }
 
-const BUILTIN_SEED_GENERATION: &str = "builtin-rules-8";
+const BUILTIN_SEED_GENERATION: &str = "builtin-rules-9";
 
 fn seed_builtin_extensions(extensions_dir: &Path) {
     // Migrate release 65/66 monolithic core-en to the split built-ins once.
@@ -2934,5 +3047,101 @@ mod tests {
             .unwrap()
             .reply
             .contains("keep this"));
+    }
+
+    #[test]
+    fn builtin_rules_latest_usage_attempt_cases() {
+        let dir = tempdir().unwrap();
+        let mut runtime = test_runtime(dir.path());
+        let created = runtime
+            .handle_text("Create a note and write that to buy groceries.")
+            .unwrap();
+        assert!(created.reply.starts_with("Note created"), "{created:?}");
+        assert_eq!(
+            runtime.handle_text("read last note").unwrap().reply,
+            "buy groceries"
+        );
+
+        let asked = runtime
+            .handle_text("append the note and write a 2-by bicycle.")
+            .unwrap();
+        assert!(asked.reply.contains("Which note do you mean?"), "{asked:?}");
+        let appended = runtime.handle_text("The last one.").unwrap();
+        assert_eq!(appended.reply, "Note 1 updated.");
+        assert_eq!(
+            runtime.handle_text("read note 1").unwrap().reply,
+            "buy groceries\n2 by bicycle"
+        );
+
+        let asked = runtime
+            .handle_text("Append it to the note to buy a bicycle.")
+            .unwrap();
+        assert!(asked.reply.contains("Which note do you mean?"), "{asked:?}");
+        let appended = runtime.handle_text("Last one.").unwrap();
+        assert_eq!(appended.reply, "Note 1 updated.");
+        let body = runtime.handle_text("read note 1").unwrap().reply;
+        assert!(body.ends_with("\nbuy a bicycle"), "{body}");
+
+        // A bodyless note command asks for the body instead of creating an empty/marker note.
+        let ask_body = runtime.handle_text("write a note.").unwrap();
+        assert!(
+            ask_body.reply.contains("What should I write in the note?"),
+            "{ask_body:?}"
+        );
+        let created = runtime.handle_text("call mom").unwrap();
+        assert!(created.reply.starts_with("Note created"), "{created:?}");
+        assert_eq!(
+            runtime.handle_text("read last note").unwrap().reply,
+            "call mom"
+        );
+
+        // Phrase deletion normalizes "buying the bicycle" to note text "buy a bicycle".
+        let dir2 = tempdir().unwrap();
+        let mut runtime2 = test_runtime(dir2.path());
+        runtime2
+            .handle_text("write a note to buy a bicycle")
+            .unwrap();
+        runtime2
+            .handle_text("write a note to groceries bicycle bell")
+            .unwrap();
+        let asked = runtime2
+            .handle_text("delete note about buying the bicycle.")
+            .unwrap();
+        assert!(asked.reply.contains("Delete note 1"), "{asked:?}");
+        assert_eq!(
+            runtime2.handle_text("yes").unwrap().reply,
+            "Note 1 deleted."
+        );
+        let list = runtime2.handle_text("notes").unwrap();
+        assert!(list.reply.contains("groceries bicycle bell"), "{list:?}");
+        assert!(!list.reply.contains("buy a bicycle"), "{list:?}");
+
+        // "All of them or both of them" confirms bulk deletion of all matches.
+        let dir3 = tempdir().unwrap();
+        let mut runtime3 = test_runtime(dir3.path());
+        runtime3
+            .handle_text("write a note to buy a bicycle")
+            .unwrap();
+        runtime3
+            .handle_text("write a note to buy bicycle bell")
+            .unwrap();
+        let asked = runtime3.handle_text("delete note about bicycle.").unwrap();
+        assert!(
+            asked.reply.contains("I found several notes containing"),
+            "{asked:?}"
+        );
+        let confirm = runtime3
+            .handle_text("All of them or both of them.")
+            .unwrap();
+        assert!(confirm.reply.contains("Delete notes"), "{confirm:?}");
+        assert!(confirm.reply.contains("[1]"), "{confirm:?}");
+        assert!(confirm.reply.contains("[2]"), "{confirm:?}");
+        let deleted = runtime3.handle_text("yes").unwrap();
+        assert_eq!(deleted.reply, "Deleted notes: 1, 2.");
+        assert!(runtime3
+            .handle_text("notes")
+            .unwrap()
+            .reply
+            .contains("No notes"));
     }
 }

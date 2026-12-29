@@ -176,9 +176,13 @@ impl NotesStore {
         let conn = self.connect()?;
         let rows = load_rows(&conn)?;
         let needle = query.to_lowercase();
+        let needle_tokens = search_tokens(query);
         let mut matches = Vec::new();
         for row in rows {
-            if row.body.to_lowercase().contains(&needle) {
+            let body_lower = row.body.to_lowercase();
+            let normalized_match = !needle_tokens.is_empty()
+                && contains_token_window(&search_tokens(&row.body), &needle_tokens);
+            if body_lower.contains(&needle) || normalized_match {
                 matches.push(json!({
                     "id": row.id_string(),
                     "title": row.title(),
@@ -421,6 +425,47 @@ fn note_title(body: &str) -> String {
     } else {
         truncated
     }
+}
+
+fn search_tokens(text: &str) -> Vec<String> {
+    text.split(|ch: char| !ch.is_alphanumeric())
+        .filter(|part| !part.is_empty())
+        .map(|part| part.to_lowercase())
+        .filter(|word| !matches!(word.as_str(), "a" | "an" | "the"))
+        .map(|word| search_stem(&word))
+        .filter(|word| !word.is_empty())
+        .collect()
+}
+
+fn search_stem(word: &str) -> String {
+    let mut stem = word.to_string();
+    if stem.len() > 5 && stem.ends_with("ing") {
+        stem.truncate(stem.len() - 3);
+    } else if stem.len() > 4 && (stem.ends_with("ed") || stem.ends_with("es")) {
+        stem.truncate(stem.len() - 2);
+    } else if stem.len() > 3 && stem.ends_with('s') && !stem.ends_with("ss") {
+        stem.truncate(stem.len() - 1);
+    }
+    if stem.len() > 3 && stem.ends_with('e') {
+        stem.truncate(stem.len() - 1);
+    }
+    let bytes = stem.as_bytes();
+    if stem.len() > 3
+        && bytes[stem.len() - 1] == bytes[stem.len() - 2]
+        && bytes[stem.len() - 1].is_ascii_alphabetic()
+    {
+        stem.truncate(stem.len() - 1);
+    }
+    stem
+}
+
+fn contains_token_window(haystack: &[String], needle: &[String]) -> bool {
+    if needle.is_empty() || haystack.len() < needle.len() {
+        return false;
+    }
+    haystack
+        .windows(needle.len())
+        .any(|window| window == needle)
 }
 
 fn snippet(body: &str) -> String {

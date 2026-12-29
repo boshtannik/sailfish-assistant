@@ -123,6 +123,8 @@ It uses timed timers, the Jolla Notes database, and persisted state automaticall
 
 - Release 82 fixes `Create a new note, and write there to buy the groceries.` leaving `and write there` in the note body; create grammar consumes `new`/`and`/`write`/`there`/`in it` before body. Specificity scoring now weights required literals/typed slots properly (no optional-word or digits conflicts). Verified installed/running on Xperia 10 IV: `builtin-rules-8` upgrades notes to v0.7.0, no QML errors, push-to-talk only, notes/timers preserved; workspace 114 tests passing.
 
+- Release 83 handles latest usage cases: `write that to ...`, `append the note and write ...`, `append it to the note to ...` store clean bodies; bodyless note commands ask for text; STT strips `[no audio]`/`[BLANK_AUDIO]` markers; `delete note about buying the bicycle` matches `buy a bicycle` via normalized inflected phrase search; `All of them or both of them` bulk-deletes all listed matches after one yes/no confirmation. Verified installed/running on Xperia 10 IV: notes v0.8.0 (14 commands) via `builtin-rules-9`, no QML errors, push-to-talk only, notes/timers preserved; workspace 116 tests passing.
+
 ## Timed event details
 
 `TimedBackend` calls:

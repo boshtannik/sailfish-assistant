@@ -124,7 +124,8 @@ impl WhisperStt {
 }
 
 fn clean_stdout(raw: &str) -> String {
-    raw.lines()
+    let joined = raw
+        .lines()
         .filter(|line| {
             let line = line.trim_start();
             !line.is_empty()
@@ -134,9 +135,62 @@ fn clean_stdout(raw: &str) -> String {
         })
         .map(str::trim)
         .collect::<Vec<_>>()
+        .join(" ");
+    strip_non_speech_markers(&joined)
+        .split_whitespace()
+        .collect::<Vec<_>>()
         .join(" ")
-        .trim()
-        .to_string()
+}
+
+fn strip_non_speech_markers(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(start) = rest.find(['[', '(']) {
+        out.push_str(&rest[..start]);
+        let open = rest[start..].chars().next().unwrap();
+        let close = if open == '[' { ']' } else { ')' };
+        let after = &rest[start + open.len_utf8()..];
+        let Some(end) = after.find(close) else {
+            out.push_str(&rest[start..]);
+            return out;
+        };
+        let inner = &after[..end];
+        if is_non_speech_marker(inner) {
+            out.push(' ');
+        } else {
+            out.push(open);
+            out.push_str(inner);
+            out.push(close);
+        }
+        rest = &after[end + close.len_utf8()..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn is_non_speech_marker(inner: &str) -> bool {
+    let normalized: String = inner
+        .chars()
+        .filter(|ch| ch.is_alphanumeric())
+        .map(|ch| ch.to_ascii_lowercase())
+        .collect();
+    normalized.contains("audio")
+        || matches!(
+            normalized.as_str(),
+            "nospeech"
+                | "silence"
+                | "music"
+                | "laughter"
+                | "inaudible"
+                | "applause"
+                | "noise"
+                | "noises"
+                | "crosstalk"
+                | "static"
+                | "beep"
+                | "beeping"
+                | "clicking"
+        )
 }
 
 pub fn is_no_speech(text: &str) -> bool {
@@ -186,5 +240,15 @@ mod tests {
     fn cleans_whisper_diagnostics() {
         let raw = "whisper_init_from_file: loading\nmain: processing\n таймер на пять секунд\n";
         assert_eq!(clean_stdout(raw), "таймер на пять секунд");
+    }
+
+    #[test]
+    fn strips_non_speech_markers_from_command_text() {
+        assert_eq!(
+            clean_stdout("write a note. [no audio] [BLANK_AUDIO]\n"),
+            "write a note."
+        );
+        assert_eq!(clean_stdout("[BLANK_AUDIO]"), "");
+        assert_eq!(clean_stdout("buy milk (2 bottles)"), "buy milk (2 bottles)");
     }
 }

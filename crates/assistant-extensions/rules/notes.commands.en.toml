@@ -27,7 +27,7 @@ content_prefix = "@opt_article_no_my @content_word"
 name = "note_create"
 action = "notes_create"
 patterns = [
-  "@create_verb @opt_article_no_my [new] note [and] [write] [there|it|down|in it] [to|about|that] {body:rest}",
+  "@create_verb @opt_article_no_my [new] note [and] [write] [that|this|there|it|down|in it] [to|about|that] {body:rest}",
   "note new {body:rest}",
   "new note {body:rest}",
   "remember [that|about] {body:rest}",
@@ -37,6 +37,19 @@ patterns = [
   "write about {body:rest}",
 ]
 arguments = { body = "{body}" }
+reply = "Note created (id {result.note.id})."
+
+[[commands]]
+name = "note_create_missing"
+action = "notes_create"
+patterns = [
+  "@create_verb @opt_article_no_my [new] note",
+  "remember",
+  "write down",
+  "jot down",
+  "note",
+]
+arguments = { body = "{body|}" }
 reply = "Note created (id {result.note.id})."
 
 [[commands]]
@@ -102,6 +115,8 @@ name = "note_append_unspecified"
 action = "notes_append"
 patterns = [
   "@append_only @opt_article note (with|by|to) @opt_article_no_my {body:rest}",
+  "@append_only [it|this|that] (to|into) @opt_article note [to|about|that] @opt_article_no_my {body:rest}",
+  "@append_only @opt_article note [and] [write] [that|this|there|it|down|in it] [to|about|that] @opt_article_no_my {body:rest}",
 ]
 arguments = { id = "{id|}", body = "{body}" }
 reply = "Note {result.note.id} updated."
@@ -111,7 +126,7 @@ name = "note_append_by_id"
 action = "notes_append"
 patterns = [
   "@append_verb {body:rest} (to|into) @opt_article note {id:rest}",
-  "@extend_verb @opt_article note {id:rest} (with|by) {body:rest}",
+  "@extend_verb @opt_article note {id:digits} (with|by) {body:rest}",
   "@append_verb @opt_article note {id:digits} [to|with] {body:rest}",
   "@append_verb [to|into] @opt_article note {id:digits} {body:rest}",
   "@append_verb @content_prefix [to|into] @opt_article note {id:digits} {body:rest}",

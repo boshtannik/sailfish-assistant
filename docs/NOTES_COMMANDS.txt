@@ -672,3 +672,10 @@ LIST:
     "Create a new note, and write there to buy the groceries." stores body
     "buy the groceries"; optional connectors new / and / write / there / in it
     / to are not included in the note text.
+  - release 0.1.0-83: extra spoken forms handled: "create a note and write
+    that to ..." stores clean body; "append the note and write ..." /
+    "append it to the note to ..." strip instruction words; bodyless
+    "write a note." asks what to write; phrase search ignores articles and
+    -ing/-ed/-s forms ("delete note about buying the bicycle" matches
+    "buy a bicycle"); multiple delete matches accept "All of them or both of
+    them." followed by one yes/no confirmation listing every id/title.
