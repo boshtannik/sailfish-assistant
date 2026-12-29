@@ -1,0 +1,624 @@
+SAILFISH ASSISTANT — NOTES COMMAND SENTENCE CATALOG
+====================================================
+English PoC. Placeholders:
+  <text> / <body>   free text, e.g. "buy milk"
+  <word>            single search word, e.g. "milk"
+  <phrase>          multi-word phrase, e.g. "buy milk"
+  <id>              note id number, e.g. 42
+  <title>           note title, e.g. "shopping"
+
+Legend:
+  [WORKS NOW]   matched by the current notes extension rules
+  [PROPOSED]    not supported yet; listed so we agree on phrasings first
+
+Status reflects release 0.1.0-72:
+  create, list, search (2 exact patterns), get by id (2 exact patterns),
+  read latest (5 verb forms + 2 what-is forms), delete returns
+  "not supported yet" for a broad pattern.
+
+------------------------------------------------------------
+1. CREATE A NOTE  (with content)
+------------------------------------------------------------
+[WORKS NOW]
+- note <body>
+- note new <body>
+- new note <body>
+- remember <body>
+- write a note <body>
+- write note <body>
+- write a note to <body>
+- write a note about <body>
+- write a note that <body>
+- create a note <body>
+- create note <body>
+- create a note to <body>
+- create a note about <body>
+- create a note that <body>
+- make a note <body>
+- make note <body>
+- make a note to <body>
+- make a note about <body>
+- make a note that <body>
+- save a note <body>
+- save note <body>
+- save a note about <body>
+- add a note <body>
+- add note <body>
+- add a note to <body>
+- add a note about <body>
+- add a note that <body>
+- take a note <body>
+- take note <body>
+- take a note about <body>
+- take a note that <body>
+  (Note: "write note about X" etc. capture the whole remainder after
+   the keyword "note" as body, so words like "to"/"about"/"that" can end
+   up inside the note body.)
+
+[PROPOSED — natural variants not yet matched]
+- note that <body>
+- note this: <body>
+- note about <body>
+- note: <body>
+- new note: <body>
+- create a note: <body>
+- make a note saying <body>
+- make a note that says <body>
+- write down <body>
+- write this down: <body>
+- take a note that <body>
+- remember that <body>
+- remember this: <body>
+- jot down <body>
+- jot this down: <body>
+- put this in a note: <body>
+- put in a note: <body>
+- create a note titled <title> with <body>
+- create a note called <title> saying <body>
+- new note titled <title>: <body>
+- add note <title>: <body>
+- make a note for <date/time> to <body>
+- note for tomorrow: <body>
+- note for Monday: <body>
+
+Voice-friendly short forms:
+- "note buy milk"
+- "new note buy milk"
+- "remember buy milk"
+- "write down buy milk"
+- "make a note buy milk"
+- "create note buy milk"
+- "add note buy milk"
+- "take a note buy milk"
+
+------------------------------------------------------------
+2. ADD LINES / APPEND TO AN EXISTING NOTE
+------------------------------------------------------------
+[PROPOSED — notes_append action exists in runtime, no grammar yet]
+By note id:
+- add <text> to note <id>
+- add line <text> to note <id>
+- add a line to note <id>: <text>
+- add to note <id>: <text>
+- append <text> to note <id>
+- append to note <id>: <text>
+- append line <text> to note <id>
+- add the line <text> to note <id>
+- put <text> in note <id>
+- put <text> into note <id>
+- add <text> under note <id>
+
+By note title / phrase (find note automatically):
+- add <text> to note about <phrase>
+- add <text> to the note about <phrase>
+- add <text> to note containing <phrase>
+- add <text> to my note about <phrase>
+- add a line to <phrase> note: <text>
+- append <text> to note about <phrase>
+- append <text> to the note about <phrase>
+- append <text> to note containing <phrase>
+- extend note about <phrase> with <text>
+- extend the note about <phrase> with <text>
+- extend note <id> with <text>
+- extend note <id> with the line <text>
+- extend <phrase> note with <text>
+- add to the note about <phrase>: <text>
+- add to the note containing <phrase>: <text>
+- add to note <id>: <text>
+
+To the latest / last note:
+- add <text> to the last note
+- add <text> to my last note
+- add <text> to the latest note
+- add a line to the last note: <text>
+- add a line to my last note: <text>
+- append <text> to the last note
+- append to the last note: <text>
+- extend the last note with <text>
+- extend my last note with <text>
+- extend the latest note with <text>
+- add <text> to it  (while discussing last note; needs context)
+
+Multi-line / list-style appends:
+- add lines to note <id>: <line1> / <line2>
+- add these lines to note <id>: ...
+- add a bullet <text> to note <id>
+- add bullet point <text> to note <id>
+- add item <text> to note <id>
+- add task <text> to note <id>
+- add to list in note <id>: <text>
+- append a new line to note <id>
+
+Append by spoken/voice phrasing:
+- add to note ...
+- append to note ...
+- add more to note ...
+- add more to the note about <phrase>
+- add another line to note <id>
+- write <text> in note <id>
+
+------------------------------------------------------------
+3. SEARCH NOTES BY WORD / PHRASE
+------------------------------------------------------------
+[WORKS NOW]  (exact patterns only)
+- search notes <query>
+- notes search <query>
+
+[PROPOSED — natural variants and aliases]
+- search note <query>
+- search my notes for <query>
+- search my notes <query>
+- search my notes for the word <word>
+- search my notes for the phrase <phrase>
+- search notes by word <word>
+- search notes by phrase <phrase>
+- search <word> in notes
+- search for <word> in my notes
+- search note contents for <word>
+- search notes for <query>   (currently captures "for <query>" as query)
+- notes about <query>        (currently not matched)
+- note search <query>
+- find note <query>
+- find notes <query>
+- find my note about <query>
+- find in notes <query>
+- find <word> in notes
+- find note by word <word>
+- find note by phrase <phrase>
+- find note by title <title>
+- look for note <query>
+- look in notes for <query>
+- grep notes for <word>
+- show notes with <query>
+- show notes about <query>
+- show note with <query>
+- show notes containing <query>
+- show me notes about <topic>
+- search notes titled <title>
+- search notes named <title>
+- which notes mention <query>
+- which note mentions <query>
+- which notes contain <word>
+- what notes mention <word>
+- any notes about <query>
+- do I have a note about <query>
+- do I have notes about <query>
+- notes with <query>
+- notes containing <query>
+- notes mentioning <query>
+- how many notes mention <word>
+- find all notes about <phrase>
+- search notes about <topic>
+- search notes from <date>
+- search notes from today
+- search notes from yesterday
+- search notes from this week
+- show notes from today
+- show notes from yesterday
+
+------------------------------------------------------------
+4. READ A NOTE
+------------------------------------------------------------
+[WORKS NOW]
+Last / latest / newest / default note:
+- read the last note
+- read my last note
+- read last note
+- read the latest note
+- read my latest note
+- read latest note
+- read the newest note
+- read my newest note
+- read newest note
+- read the note
+- read my note
+- read note
+- show the last note
+- show my last note
+- show last note
+- show the latest note
+- show my latest note
+- show the newest note
+- show the note
+- show my note
+- show note
+- speak the last note
+- speak my last note
+- speak the latest note
+- speak the newest note
+- speak the note
+- speak my note
+- speak note
+- open the last note
+- open my last note
+- open the latest note
+- open the newest note
+- open the note
+- open my note
+- open note
+- play the last note
+- play my last note
+- play the latest note
+- play the newest note
+- play the note
+- play my note
+- play note
+- what is the last note
+- what's the last note
+
+By id (get):
+- note get <id>
+- show note <id>
+- show note <id:rest>
+
+[PROPOSED — read by id, title, phrase]
+By id:
+- show me note <id>
+- display note <id>
+- open note <id>
+- read note <id>
+- read note number <id>
+- read my note <id>
+- read note with id <id>
+- get note <id>
+- get my note <id>
+- print note <id>
+- speak note <id>
+- what is in note <id>
+- what's in note <id>
+- what does note <id> say
+- read out note <id>
+- read the last note
+- read my last note
+- what is my last note
+- what's my last note
+- what is the latest note
+- what's the latest note
+- what did I write last
+- read what I wrote last
+
+By title / phrase (find then read):
+- read note about <phrase>
+- read the note about <phrase>
+- read my note about <phrase>
+- show note about <phrase>
+- show me the note about <phrase>
+- read note titled <title>
+- read the note titled <title>
+- read note called <title>
+- read the note containing <phrase>
+- read note with <phrase> in it
+- speak note about <phrase>
+- open note about <phrase>
+
+Other reading forms:
+- read my notes
+- what notes do I have
+- what is in my last note
+- read the first note
+- read the previous note
+- read the next note
+- read note <id> line by line
+- read note <id> from the beginning
+- repeat the last note
+
+------------------------------------------------------------
+5. LIST NOTES
+------------------------------------------------------------
+[WORKS NOW]
+- notes
+- list notes
+- show notes
+- my notes
+
+[PROPOSED — extra list forms]
+- list my notes
+- show my notes
+- show all notes
+- all notes
+- what notes do I have
+- how many notes do I have
+- count notes
+- number of notes
+- notes list
+- browse notes
+- open notes
+- display notes
+- print notes
+- list recent notes
+- show recent notes
+- show last <n> notes
+- list last <n> notes
+- show notes with ids
+- list notes with titles
+- show notes sorted by date
+- show notes alphabetically
+- list notes from today
+- list notes from yesterday
+- list notes from this week
+- list notes from <date> to <date>
+- show note titles
+- only note titles
+- list notes with previews
+
+------------------------------------------------------------
+6. DELETE A NOTE
+------------------------------------------------------------
+[WORKS NOW — replies that deletion is not supported yet]
+Matched forms: (delete|remove|erase|clear) [a|the] [last|latest] note [<rest>]
+- delete note
+- delete note <id>
+- delete note <rest>
+- delete a note
+- delete the note
+- delete the note <rest>
+- delete the last note
+- delete the latest note
+- delete a last note
+- delete last note
+- delete latest note
+- remove note
+- remove note <id>
+- remove a note
+- remove the note
+- remove the last note
+- remove the latest note
+- erase note
+- erase note <id>
+- erase a note
+- erase the note
+- erase the last note
+- erase the latest note
+- clear note
+- clear note <id>
+- clear a note
+- clear the note
+- clear the last note
+- clear the latest note
+
+[PROPOSED — real deletion, phrase-based]
+By id:
+- delete my note <id>
+- delete note number <id>
+- remove my note <id>
+- erase my note <id>
+- discard note <id>
+- delete note with id <id>
+- delete the note with id <id>
+
+By phrase contained in the note:
+- delete note containing <phrase>
+- delete the note containing <phrase>
+- delete note with <phrase>
+- delete the note with <phrase>
+- delete note about <phrase>
+- delete the note about <phrase>
+- delete my note about <phrase>
+- delete note that mentions <phrase>
+- delete the note that mentions <phrase>
+- delete note where it says <phrase>
+- delete the note where it says <phrase>
+- delete note with text <phrase>
+- delete note containing the word <word>
+- delete note containing the words <phrase>
+- delete note with the phrase <phrase>
+- delete note where specific phrase <phrase> exists
+- delete note where the phrase <phrase> appears
+- delete the note that contains <phrase>
+- delete any note containing <phrase>
+- delete all notes containing <phrase>
+- delete notes containing <phrase>
+- delete notes with <phrase>
+- delete notes about <phrase>
+- delete notes mentioning <phrase>
+- remove note containing <phrase>
+- remove the note containing <phrase>
+- remove note with <phrase>
+- remove the note with <phrase>
+- remove note about <phrase>
+- remove my note about <phrase>
+- erase note containing <phrase>
+- erase the note with <phrase>
+- clear the note containing <phrase>
+- trash note containing <phrase>
+- delete note titled <title>
+- delete the note titled <title>
+- delete note called <title>
+- delete note named <title>
+
+By search match (interactive / confirm):
+- find note <phrase> and delete it
+- search notes for <phrase> and delete
+- delete the note that says <phrase>
+- delete whichever note contains <phrase>
+- delete the note containing <phrase> after confirming
+
+Last/latest/date:
+- delete last note
+- delete the latest note
+- delete newest note
+- delete my newest note
+- delete yesterday's note
+- delete today's note
+- delete note from yesterday
+- delete note from <date>
+
+Bulk/clear (dangerous; require confirmation):
+- delete all notes
+- delete all my notes
+- clear all notes
+- remove all notes
+- delete every note
+- clear notes
+- delete notes from today
+- delete notes from yesterday
+- delete notes from this week
+- delete empty notes
+- delete duplicate notes
+
+Special cases:
+- delete note <id> permanently
+- move note <id> to trash
+- restore note <id>
+
+------------------------------------------------------------
+7. EXTEND / EDIT / REPLACE NOTE CONTENT
+------------------------------------------------------------
+[PROPOSED]
+- extend note <id> with <text>
+- extend the note <id> with <text>
+- extend note about <phrase> with <text>
+- extend my note about <phrase> with <text>
+- extend the last note with <text>
+- extend last note with <text>
+- add to the note <id>: <text>
+- add to my note <id>: <text>
+- add to note <id>: <text>
+- add to note about <phrase>: <text>
+- append to note <id>: <text>
+- append to my note <id>: <text>
+- append to last note: <text>
+- add a line to note <id>: <text>
+- add lines to note <id>: <line1>, <line2>
+- add a paragraph to note <id>: <text>
+- add a bullet to note <id>: <text>
+- add item to note <id>: <text>
+- add task to note <id>: <text>
+- update note <id> with <text>
+- update note <id> to say <text>
+- change note <id> to <text>
+- replace note <id> with <text>
+- replace note <id> content with <text>
+- overwrite note <id> with <text>
+- edit note <id>: <text>
+- edit note <id> to say <text>
+- rewrite note <id> as <text>
+- set note <id> to <text>
+- make note <id> say <text>
+- modify note <id>: <text>
+- add <text> at the end of note <id>
+- add <text> at the top of note <id>
+- prepend <text> to note <id>
+- insert <text> after <phrase> in note <id>
+- insert <text> before <phrase> in note <id>
+- remove <text> from note <id>
+- remove the line <text> from note <id>
+- delete line <text> from note <id>
+- replace <old> with <new> in note <id>
+- rename note <id> to <title>
+- set note <id> title to <title>
+- title note <id> <title>
+- tag note <id> with <tag>
+- add tag <tag> to note <id>
+- remove tag <tag> from note <id>
+- pin note <id>
+- unpin note <id>
+- mark note <id> as done
+- mark note <id> as important
+- color note <id> <color>
+
+Append/extend by title or phrase:
+- extend note titled <title> with <text>
+- add <text> to note titled <title>
+- append <text> to note called <title>
+- add <text> to the note that starts with <phrase>
+- add <text> to the note where it says <phrase>
+
+------------------------------------------------------------
+8. META / QUESTIONS ABOUT NOTES
+------------------------------------------------------------
+[PROPOSED unless marked]
+- do I have a note about <phrase>
+- is there a note about <phrase>
+- does a note about <phrase> exist
+- when did I create note <id>
+- when was note <id> created
+- when was note <id> updated
+- when did I last edit note <id>
+- show note <id> details
+- show note <id> metadata
+- what is note <id> about
+- what is the title of note <id>
+- how many notes do I have
+- how many words in note <id>
+- how long is note <id>
+- summarize note <id>            (likely needs LLM)
+- summarize my last note         (likely needs LLM)
+- read the first line of note <id>
+- show first line of last note
+- show last line of note <id>
+- continue reading note <id>
+- read note <id> again
+- read it again
+
+------------------------------------------------------------
+9. QUICK REFERENCE — MINIMAL SET TO IMPLEMENT FIRST
+------------------------------------------------------------
+Most natural phrasings users will actually say:
+
+CREATE:
+  note <body> / new note <body> / write down <body> /
+  make a note <body> / remember <body> / create note <body>
+
+APPEND / EXTEND:
+  add <text> to note <id>
+  add <text> to the last note
+  add <text> to note about <phrase>
+  extend note <id> with <text>
+  append <text> to note <id>
+
+SEARCH:
+  search notes <query> / find note <query> /
+  search notes for <query> / notes about <query>
+
+READ:
+  read the last note / read note <id> / show note <id> /
+  read note about <phrase>
+
+DELETE:
+  delete note <id>
+  delete note containing <phrase>
+  delete note about <phrase>
+  delete the last note
+
+LIST:
+  notes / list notes / my notes / show notes
+
+------------------------------------------------------------
+10. IMPLEMENTATION NOTES (for the next release)
+------------------------------------------------------------
+- notes_append action already exists in the runtime; needs grammar:
+    add/extend/append ... to/with note by id, by latest, or by phrase.
+- notes_delete / notes_delete_matching actions need to be added to the
+  runtime and to the notes manifest; phrase delete must match notes whose
+  body contains the phrase (case-insensitive). Prefer requiring a unique
+  match or deleting all matches named explicitly ("delete all notes ...").
+  Destructive actions should include the matched id/title in the reply.
+- notes_get/read currently takes id; add lookup by phrase/title for
+  "read note about <phrase>" (reuse search matching, exact phrase preferred).
+- notes_search currently accepts arbitrary query; "search notes for X"
+  currently captures "for X" into query — improve slot stripping.
+- Add "read note <id>" / "delete note <id>" as direct patterns.
+- Optional [a|the|my] prefix before note for all verbs.
+- Voice tests: Whisper often drops punctuation and articles; keep patterns
+  tolerant with optional articles.
