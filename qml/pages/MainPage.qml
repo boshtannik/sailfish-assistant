@@ -9,7 +9,6 @@ Page {
     // - user scrolled/flicked up into history => leave the viewport alone.
     property bool stickToBottom: true
     property bool userScrolling: false
-    property bool menuOpen: false
 
     function scheduleScrollToBottom() {
         if (page.stickToBottom && !page.userScrolling)
@@ -58,7 +57,7 @@ Page {
             top: parent.top
             left: parent.left
             right: parent.right
-            bottom: bottomDock.top
+            bottom: inputPanel.top
         }
         clip: true
         model: app.messages
@@ -150,7 +149,24 @@ Page {
             }
         }
 
-
+        PushUpMenu {
+            MenuItem {
+                text: qsTr("Extensions")
+                onClicked: pageStack.push(app.extensionsPage)
+            }
+            MenuItem {
+                text: qsTr("Models & voice")
+                onClicked: pageStack.push(app.modelsPage)
+            }
+            MenuItem {
+                text: qsTr("About")
+                onClicked: pageStack.push(app.aboutPage)
+            }
+            MenuItem {
+                text: qsTr("New chat")
+                onClicked: app.clearChat()
+            }
+        }
 
         ViewPlaceholder {
             enabled: app.messages.length === 0
@@ -161,229 +177,123 @@ Page {
         VerticalScrollDecorator {}
     }
 
-    Column {
-        id: bottomDock
+    Rectangle {
+        id: inputPanel
         anchors {
             left: parent.left
             right: parent.right
             bottom: parent.bottom
-            bottomMargin: Theme.paddingSmall
         }
-        spacing: 0
+        height: inputColumn.height + 2 * Theme.paddingMedium
+        color: Theme.rgba(Theme.primaryColor, 0.06)
 
-        Rectangle {
-            id: inputPanel
-            width: parent.width
-            height: inputColumn.height + 2 * Theme.paddingMedium
-            color: Theme.rgba(Theme.primaryColor, 0.06)
+        Column {
+            id: inputColumn
+            anchors {
+                top: parent.top
+                left: parent.left
+                right: parent.right
+                topMargin: Theme.paddingMedium
+                leftMargin: Theme.horizontalPageMargin
+                rightMargin: Theme.horizontalPageMargin
+            }
+            spacing: Theme.paddingSmall
 
-            Column {
-                id: inputColumn
-                anchors {
-                    top: parent.top
-                    left: parent.left
-                    right: parent.right
-                    topMargin: Theme.paddingMedium
-                    leftMargin: Theme.horizontalPageMargin
-                    rightMargin: Theme.horizontalPageMargin
+            Row {
+                width: parent.width
+                spacing: Theme.paddingSmall
+                visible: app.speaking
+
+                IconButton {
+                    width: Theme.itemSizeSmall
+                    height: Theme.itemSizeSmall
+                    icon.source: "image://theme/icon-m-stop"
+                    icon.sourceSize.width: Theme.iconSizeSmall
+                    icon.sourceSize.height: Theme.iconSizeSmall
+                    onClicked: app.stopSpeech()
                 }
+
+                Label {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: qsTr("Speaking — tap to stop")
+                    color: Theme.highlightColor
+                    font.pixelSize: Theme.fontSizeExtraSmall
+                }
+            }
+
+            Label {
+                width: parent.width
+                wrapMode: Text.Wrap
+                visible: app.errorText.length > 0
+                text: app.errorText
+                color: Theme.highlightColor
+                font.pixelSize: Theme.fontSizeExtraSmall
+            }
+
+            Label {
+                width: parent.width
+                visible: app.listening || app.transcribing
+                text: app.listening
+                      ? qsTr("Listening… release to send")
+                      : qsTr("Recognizing speech…")
+                color: Theme.highlightColor
+                font.pixelSize: Theme.fontSizeExtraSmall
+            }
+
+            Row {
+                width: parent.width
                 spacing: Theme.paddingSmall
 
-                Row {
-                    width: parent.width
-                    spacing: Theme.paddingSmall
-                    visible: app.speaking
-
-                    IconButton {
-                        width: Theme.itemSizeSmall
-                        height: Theme.itemSizeSmall
-                        icon.source: "image://theme/icon-m-stop"
-                        icon.sourceSize.width: Theme.iconSizeSmall
-                        icon.sourceSize.height: Theme.iconSizeSmall
-                        onClicked: app.stopSpeech()
-                    }
-
-                    Label {
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: qsTr("Speaking — tap to stop")
-                        color: Theme.highlightColor
-                        font.pixelSize: Theme.fontSizeExtraSmall
-                    }
+                IconButton {
+                    id: micButton
+                    width: Theme.itemSizeMedium
+                    height: Theme.itemSizeMedium
+                    anchors.verticalCenter: parent.verticalCenter
+                    enabled: !app.busy && !app.transcribing
+                    highlighted: app.listening
+                    icon.source: app.listening
+                                 ? "image://theme/icon-m-mic-mute"
+                                 : "image://theme/icon-m-mic"
+                    icon.sourceSize.width: Theme.iconSizeMedium
+                    icon.sourceSize.height: Theme.iconSizeMedium
+                    onPressed: app.startRecording()
+                    onReleased: app.stopRecording()
                 }
 
-                Label {
-                    width: parent.width
-                    wrapMode: Text.Wrap
-                    visible: app.errorText.length > 0
-                    text: app.errorText
-                    color: Theme.highlightColor
-                    font.pixelSize: Theme.fontSizeExtraSmall
+                TextField {
+                    id: input
+                    width: parent.width - micButton.width - sendButton.width - 2 * parent.spacing
+                    anchors.verticalCenter: parent.verticalCenter
+                    placeholderText: app.busy
+                                     ? qsTr("Thinking…")
+                                     : (app.listening
+                                        ? qsTr("Listening…")
+                                        : (app.transcribing ? qsTr("Recognizing…") : qsTr("Message")))
+                    enabled: !app.busy
+                    EnterKey.enabled: text.trim().length > 0 && !app.busy
+                    EnterKey.iconSource: "image://theme/icon-m-enter-accept"
+                    EnterKey.onClicked: page.submit()
                 }
 
-                Label {
-                    width: parent.width
-                    visible: app.listening || app.transcribing
-                    text: app.listening
-                          ? qsTr("Listening… release to send")
-                          : qsTr("Recognizing speech…")
-                    color: Theme.highlightColor
-                    font.pixelSize: Theme.fontSizeExtraSmall
-                }
-
-                Row {
-                    width: parent.width
-                    spacing: Theme.paddingSmall
-
-                    IconButton {
-                        id: micButton
-                        width: Theme.itemSizeMedium
-                        height: Theme.itemSizeMedium
-                        anchors.verticalCenter: parent.verticalCenter
-                        enabled: !app.busy && !app.transcribing
-                        highlighted: app.listening
-                        icon.source: app.listening
-                                     ? "image://theme/icon-m-mic-mute"
-                                     : "image://theme/icon-m-mic"
-                        icon.sourceSize.width: Theme.iconSizeMedium
-                        icon.sourceSize.height: Theme.iconSizeMedium
-                        onPressed: app.startRecording()
-                        onReleased: app.stopRecording()
-                    }
-
-                    TextField {
-                        id: input
-                        width: parent.width - micButton.width - sendButton.width - 2 * parent.spacing
-                        anchors.verticalCenter: parent.verticalCenter
-                        placeholderText: app.busy
-                                         ? qsTr("Thinking…")
-                                         : (app.listening
-                                            ? qsTr("Listening…")
-                                            : (app.transcribing ? qsTr("Recognizing…") : qsTr("Message")))
-                        enabled: !app.busy
-                        EnterKey.enabled: text.trim().length > 0 && !app.busy
-                        EnterKey.iconSource: "image://theme/icon-m-enter-accept"
-                        EnterKey.onClicked: page.submit()
-                        onActiveFocusChanged: if (activeFocus) page.menuOpen = false
-                    }
-
-                    IconButton {
-                        id: sendButton
-                        width: Theme.itemSizeMedium
-                        height: Theme.itemSizeMedium
-                        anchors.verticalCenter: parent.verticalCenter
-                        enabled: input.text.trim().length > 0 && !app.busy && !app.listening && !app.transcribing
-                        icon.source: "image://theme/icon-m-send"
-                        icon.sourceSize.width: Theme.iconSizeMedium
-                        icon.sourceSize.height: Theme.iconSizeMedium
-                        onClicked: page.submit()
-                    }
-                }
-
-                BusyIndicator {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    size: BusyIndicatorSize.Small
-                    visible: app.busy || app.transcribing
-                    running: app.busy || app.transcribing
+                IconButton {
+                    id: sendButton
+                    width: Theme.itemSizeMedium
+                    height: Theme.itemSizeMedium
+                    anchors.verticalCenter: parent.verticalCenter
+                    enabled: input.text.trim().length > 0 && !app.busy && !app.listening && !app.transcribing
+                    icon.source: "image://theme/icon-m-send"
+                    icon.sourceSize.width: Theme.iconSizeMedium
+                    icon.sourceSize.height: Theme.iconSizeMedium
+                    onClicked: page.submit()
                 }
             }
-        }
-        Rectangle {
-            id: optionsDrawer
-            width: parent.width
-            height: page.menuOpen ? optionsColumn.height : drawerHandle.height
-            clip: true
-            z: 2
-            color: page.menuOpen ? Theme.rgba(Theme.primaryColor, 0.08) : "transparent"
 
-            Rectangle {
-                width: parent.width
-                height: 1
-                color: Theme.rgba(Theme.secondaryColor, 0.35)
-                z: 3
-            }
-
-            Behavior on height {
-                NumberAnimation { duration: 160; easing.type: Easing.OutQuad }
-            }
-
-            Column {
-                id: optionsColumn
-                width: parent.width
-
-                Rectangle {
-                    id: drawerHandle
-                    width: parent.width
-                    height: Theme.itemSizeExtraSmall
-                    color: "transparent"
-
-                    Rectangle {
-                        anchors.centerIn: parent
-                        width: Theme.itemSizeSmall
-                        height: 5
-                        radius: 2.5
-                        color: Theme.primaryColor
-                    }
-
-                    MouseArea {
-                        anchors.fill: parent
-                        preventStealing: true
-                        property real pressY: 0
-                        property bool moved: false
-                        onPressed: {
-                            pressY = mouse.y
-                            moved = false
-                        }
-                        onPositionChanged: {
-                            if (!pressed) return
-                            if (mouse.y - pressY < -24) {
-                                page.menuOpen = true
-                                moved = true
-                            } else if (mouse.y - pressY > 24) {
-                                page.menuOpen = false
-                                moved = true
-                            }
-                        }
-                        onCanceled: moved = true
-                        onClicked: {
-                            if (!moved) page.menuOpen = !page.menuOpen
-                        }
-                    }
-                }
-                MenuItem {
-                    width: parent.width
-                    text: qsTr("Extensions")
-                    onClicked: {
-                        page.menuOpen = false
-                        pageStack.push(app.extensionsPage)
-                    }
-                }
-                MenuItem {
-                    width: parent.width
-                    text: qsTr("Models & voice")
-                    onClicked: {
-                        page.menuOpen = false
-                        pageStack.push(app.modelsPage)
-                    }
-                }
-                MenuItem {
-                    width: parent.width
-                    text: qsTr("About")
-                    onClicked: {
-                        page.menuOpen = false
-                        pageStack.push(app.aboutPage)
-                    }
-                }
-                MenuItem {
-                    width: parent.width
-                    text: qsTr("New chat")
-                    onClicked: {
-                        page.menuOpen = false
-                        app.clearChat()
-                    }
-                }
-                Item { width: 1; height: Theme.paddingSmall }
+            BusyIndicator {
+                anchors.horizontalCenter: parent.horizontalCenter
+                size: BusyIndicatorSize.Small
+                visible: app.busy || app.transcribing
+                running: app.busy || app.transcribing
             }
         }
     }
-
 }

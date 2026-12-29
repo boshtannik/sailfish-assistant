@@ -101,6 +101,8 @@ It uses timed timers, the Jolla Notes database, and persisted state automaticall
 
 - Release 71 fixes the pull-up menu actually opening: `menuOpen` was declared on `Page` but referenced as `app.menuOpen` in 9 places, so taps/drags changed a nonexistent root property and the drawer stayed collapsed. All references now use `page.menuOpen`; collapsed drawer is transparent with only a thin top line and pill handle; menu expands below the prompt input and pushes it up. Verified installed/running on Xperia 10 IV with split `notes`, `time`, `timers` extensions; notes 30 untouched; no test timed events.
 
+- Release 72 removes the unsuccessful custom bottom drawer and restores the native Sailfish `PushUpMenu` on the message list (opens above the prompt panel under messages). Input panel back to original bottom-anchored layout. Verified installed/running on Xperia 10 IV, no QML errors, split extensions notes/time/timers loaded, notes 30 untouched.
+
 ## Timed event details
 
 `TimedBackend` calls:
