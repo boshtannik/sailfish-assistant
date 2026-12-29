@@ -149,12 +149,25 @@ pub fn parse(text: &str) -> Option<ModelAction> {
             "записать заметку",
             "добавь заметку",
             "добавить заметку",
+            "сделай заметку",
+            "напиши заметку",
+            "сохрани заметку",
+            "заметка",
+            "заметку",
+            "запомни",
+            "запиши",
             "note",
         ],
     ) {
         let body = rest
             .trim()
             .trim_matches(|c: char| c == ':' || c == '—' || c == '-')
+            .trim();
+        let body = body
+            .strip_prefix("to ")
+            .or_else(|| body.strip_prefix("о "))
+            .or_else(|| body.strip_prefix("про "))
+            .unwrap_or(body)
             .trim();
         if !body.is_empty() {
             return Some(call(BuiltinTool::NotesCreate, json!({ FIELD_BODY: body })));
@@ -588,6 +601,15 @@ mod tests {
         let (name, args) = tool_call("Note buy chips");
         assert_eq!(name, "notes_create");
         assert_eq!(args["body"], "buy chips");
+        let (name, args) = tool_call("Note to buy bread");
+        assert_eq!(name, "notes_create");
+        assert_eq!(args["body"], "buy bread");
+        let (name, args) = tool_call("заметка купить хлеб");
+        assert_eq!(name, "notes_create");
+        assert_eq!(args["body"], "купить хлеб");
+        let (name, args) = tool_call("запомни купить хлеб");
+        assert_eq!(name, "notes_create");
+        assert_eq!(args["body"], "купить хлеб");
     }
 
     #[test]

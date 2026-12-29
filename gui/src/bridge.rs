@@ -262,13 +262,15 @@ pub struct AppBridge {
             let bin = self.libexec_dir.join("whisper-cli");
             let model_path = location.main_file().to_path_buf();
             let lang = if self.config.stt_lang.trim().is_empty() {
-                system_language().unwrap_or_else(|| "auto".to_string())
+                "auto".to_string()
             } else {
                 self.config.stt_lang.trim().to_string()
             };
             self.transcribing = true;
+            self.listening = false;
             self.transcribing_changed();
             self.set_error("");
+            log::info!("voice: transcribing with whisper (lang={lang})");
             let runtime = self.runtime.clone();
             std::thread::spawn(move || {
                 let stt = WhisperStt::new(&bin, &model_path).with_lang(lang);
@@ -492,13 +494,17 @@ pub struct AppBridge {
                 match result {
                     Ok(text) => {
                         let text = text.trim().to_string();
+                        log::info!("voice: STT ok ({} chars)", text.chars().count());
                         if text.is_empty() {
                             self.set_error("I didn't catch any speech. Try again.");
                         } else {
                             self.send_message_text(text);
                         }
                     }
-                    Err(error) => self.set_error(&error),
+                    Err(error) => {
+                        log::warn!("voice: STT failed: {error}");
+                        self.set_error(&error);
+                    }
                 }
             }
 
@@ -645,7 +651,7 @@ impl AppBridge {
             {
                 let mut config = CandleConfig::new(location.main_file());
                 config.n_ctx = 4096;
-                config.max_tokens = 96;
+                config.max_tokens = 64;
                 match CandleModel::new(config) {
                     Ok(model) => {
                         inner = Box::new(model);
@@ -846,22 +852,6 @@ impl AppBridge {
             self.model_status = value;
             self.model_status_changed();
         }
-    }
-}
-
-fn system_language() -> Option<String> {
-    let locale = ["LC_ALL", "LC_LANG", "LANG"]
-        .iter()
-        .find_map(|key| std::env::var(key).ok().filter(|value| !value.is_empty()))?;
-    let code = locale
-        .split(|c: char| c == '.' || c == '_' || c == '-' || c == ':')
-        .next()
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    if code.is_empty() || code == "c" || code == "posix" {
-        None
-    } else {
-        Some(code)
     }
 }
 

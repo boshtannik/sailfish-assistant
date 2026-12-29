@@ -25,7 +25,8 @@ const ACTION_TOOL_CALL: &str = "tool_call";
 const ACTION_REPLY: &str = "reply";
 
 const DEFAULT_N_CTX: usize = 4096;
-const DEFAULT_MAX_TOKENS: usize = 192;
+const DEFAULT_MAX_TOKENS: usize = 128;
+const MAX_PROMPT_TOKENS: usize = 768;
 
 const DEFAULT_SYSTEM_INSTRUCTIONS: &str = "\
 You are a private local assistant on Sailfish OS. Reply with ONLY one JSON object per turn.\n\
@@ -176,7 +177,8 @@ impl CandleModel {
         let max_prompt_tokens = self
             .config
             .n_ctx
-            .saturating_sub(self.config.max_tokens + 16);
+            .saturating_sub(self.config.max_tokens + 16)
+            .min(MAX_PROMPT_TOKENS);
         let mut start = 0;
         loop {
             let prompt = render_chatml(&system, &transcript[start..]);
@@ -227,11 +229,20 @@ impl CandleModel {
             .map_err(|error| ModelError::Other(format!("sample next token: {error}")))?;
         let mut position = tokens.len();
         let mut output = Vec::new();
-        for _ in 0..self.config.max_tokens {
+        for step in 0..self.config.max_tokens {
             if self.stop_tokens.contains(&next) {
                 break;
             }
             output.push(next);
+            // Stop as soon as the JSON action object is complete; tiny models
+            // otherwise keep babbling until max_tokens, wasting seconds.
+            if step >= 3 {
+                if let Ok(partial) = self.tokenizer.decode(&output, true) {
+                    if complete_json_object(&partial) {
+                        break;
+                    }
+                }
+            }
             let input = Tensor::new(&[next], &device)
                 .and_then(|tensor| tensor.unsqueeze(0))
                 .map_err(|error| ModelError::Other(format!("token tensor: {error}")))?;
@@ -306,20 +317,59 @@ fn render_chatml(system: &str, transcript: &[TranscriptItem]) -> String {
 
 fn system_prompt(instructions: &str, tools: &[ToolSpec]) -> String {
     let mut prompt = String::from(instructions);
-    prompt.push_str("\n\nAvailable tools:\n");
+    prompt.push_str("\n\nAvailable tools (name(arguments): description):\n");
     for tool in tools {
+        let args = tool
+            .input_schema
+            .get("properties")
+            .and_then(Value::as_object)
+            .map(|properties| properties.keys().cloned().collect::<Vec<_>>().join(","))
+            .unwrap_or_default();
         prompt.push_str("- ");
         prompt.push_str(&tool.name);
-        prompt.push_str(": ");
-        prompt.push_str(&tool.description);
-        prompt.push('\n');
-        prompt.push_str("  input_schema: ");
-        prompt.push_str(
-            &serde_json::to_string(&tool.input_schema).unwrap_or_else(|_| "{}".to_string()),
-        );
+        prompt.push('(');
+        prompt.push_str(&args);
+        prompt.push_str("): ");
+        let description: String = tool.description.chars().take(110).collect();
+        prompt.push_str(&description);
         prompt.push('\n');
     }
     prompt
+}
+
+/// True when `text` contains a complete JSON object starting at the first `{`.
+fn complete_json_object(text: &str) -> bool {
+    let trimmed = text.trim_start();
+    if !trimmed.starts_with('{') {
+        return false;
+    }
+    let mut depth = 0i32;
+    let mut in_string = false;
+    let mut escaped = false;
+    for ch in trimmed.chars() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_string = true,
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 fn parse_action(output: &str) -> ModelAction {
@@ -412,6 +462,16 @@ mod tests {
     }
 
     #[test]
+    fn detects_complete_json_object_early_stop() {
+        assert!(complete_json_object(r#"{"type":"reply","text":"Привет"}"#));
+        assert!(!complete_json_object(r#"{"type":"reply","text":"При"#));
+        assert!(!complete_json_object("plain text"));
+        assert!(complete_json_object(
+            r#"{"type":"tool_call","arguments":{"text":"a } brace"}}"#
+        ));
+    }
+
+    #[test]
     fn chatml_contains_tool_schema_and_tool_result() {
         let prompt = render_chatml(
             &system_prompt("rules", &[tool("timers_create")]),
@@ -425,7 +485,7 @@ mod tests {
         );
         assert!(prompt.contains("<|im_start|>system"));
         assert!(prompt.contains("timers_create"));
-        assert!(prompt.contains("input_schema"));
+        assert!(prompt.contains("timers_create("));
         assert!(prompt.contains("\"type\":\"tool_call\""));
         assert!(prompt.ends_with("<|im_start|>assistant\n"));
     }
