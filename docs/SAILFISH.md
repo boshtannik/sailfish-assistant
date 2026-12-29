@@ -103,6 +103,8 @@ It uses timed timers, the Jolla Notes database, and persisted state automaticall
 
 - Release 72 removes the unsuccessful custom bottom drawer and restores the native Sailfish `PushUpMenu` on the message list (opens above the prompt panel under messages). Input panel back to original bottom-anchored layout. Verified installed/running on Xperia 10 IV, no QML errors, split extensions notes/time/timers loaded, notes 30 untouched.
 
+- Release 73 adds conservative approximate/best-fit rule matching (scored fallback after exact match; 76% confidence threshold, ambiguity guard, typo/stem/homophone and filler tolerance) and notes append/extend grammar/actions (`notes_append_latest`, append/extend by last note or id, `add into a/the last note`, `extend a/an/the last note with`, search/read aliases). Seeded built-in rules upgrade in place via marker generation `builtin-rules-2` without recreating deleted built-ins. Verified installed/running on Xperia 10 IV: `notes` upgraded to v0.2.0 (`notes (rules, 8 actions, 8 commands)`), `time`/`timers` unchanged, real notes 30 untouched, no test timed events; workspace 100 tests passing, clippy/fmt clean.
+
 ## Timed event details
 
 `TimedBackend` calls:

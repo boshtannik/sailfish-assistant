@@ -47,13 +47,27 @@ Pattern syntax (shared parser):
 - literal words, case-insensitive
 - alternatives: `(write|create|make)`
 - optional words/phrases: `[a|the]`, `[to {title:rest}]`
-- slots: `{name}` (one word), `{name:rest}` (remaining words), `{name:duration}` (`5 seconds`, `half an hour` → `{seconds: N}`), `{name:number}` (`10` or `ten`)
+- slots: `{name}` (one word), `{name:rest}` (one or more words; can appear mid-pattern, e.g. `add {body:rest} to note {id:rest}`), `{name:duration}` (`5 seconds`, `half an hour` → `{seconds: N}`), `{name:number}` (`10` or `ten`, plus common ASR homophones like `to`/`two`, `for`/`four`)
 - argument bindings map slots to action arguments: `"{duration.seconds}"`, `"{title|Timer}"` (fallback after `|`)
 - reply template can use `{result....}` fields from action data; otherwise a built-in formatter is used for built-in actions
 
 Built-in actions available to any rule pack:
 
-`timers_create`, `timers_list`, `timers_get`, `timers_cancel`, `notes_create`, `notes_list`, `notes_search`, `notes_get`, `notes_append`, `notes_read_latest`, `system_time`, `system_date`, `system_reply`.
+`timers_create`, `timers_list`, `timers_get`, `timers_cancel`, `notes_create`, `notes_list`, `notes_search`, `notes_get`, `notes_append`, `notes_append_latest`, `notes_read_latest`, `system_time`, `system_date`, `system_reply`.
+
+### Approximate (best-fit) matching
+
+Rules are first tried as exact template matches (all tokens consumed), with the most specific matching pattern winning. If no template matches exactly, the engine runs a second scored pass over every compiled rule and picks the best-fitting template:
+
+- Each template is compiled to a small NFA/DP graph (literals, alternatives, optionals, slots) — optionals and alternatives are not expanded combinatorially.
+- Extra input tokens cost confidence (`0.5`, or `0.25` for filler words such as `please`, `pls`, `hey`, `assistant`, `just`, `um`).
+- Missing required template words cost `1.0`; near-matched words (typo edit distance / transposition, plural/verb stemming, common homophones like `write`/`right`, `to`/`two`, `read`/`red`) get partial credit (`0.75–0.96`).
+- Slots still bind their typed values; `rest` slots absorb arbitrary content at no penalty.
+- Confidence is `matched_literal_weight / (required_literal_weight + extra_token_penalty)`. A candidate must reach **76%** confidence.
+- Exact matches always win. If two rules with different actions/arguments are within **4%** confidence of each other, the engine returns no match instead of guessing.
+- Approximate matches log one line to the app log (`approximate command match (93%): ... -> action`) so they can be audited on device.
+
+This keeps exact grammar deterministic and fast, while tolerating ASR fillers, dropped/added articles, plurals and small transcription typos (e.g. `extend an last node with butter` → append to the last note). The threshold is deliberately conservative; destructive actions should still require explicit confirmation in the UI when real delete is added.
 
 ## WASM action ABI
 
@@ -82,13 +96,14 @@ or `{"ok":false,"error":{"code":"failed","message":"..."}}`. The host enforces a
 
 Open **Extensions** (pull-down menu on chat):
 
-- Each loaded extension shows name/id/version, description, runtime, actions, command rules, and a **Delete extension** button (built-in `core-en` can be deleted too; the marker keeps it deleted). Deleting removes its directory and reloads all rules.
+- Each loaded extension shows name/id/version, description, runtime, actions, command rules, and a **Delete extension** button (seeded built-in `timers`, `notes`, and `time` can be deleted too; the marker keeps deleted ones deleted). Deleting removes its directory and reloads all rules.
 - Pull down → **Install extension…** accepts:
   - `/path/to/extension.zip` or `/path/to/extension.tar.gz` downloaded on the phone
   - an extracted package directory path
   - an `https://…` URL downloaded with `curl` (archive must be `.zip` or `.tar.gz`)
 - The archive must contain `extension.toml` at its root or inside one top-level directory. Packages with duplicate ids/actions or invalid rules are rejected before install; errors appear on the Extensions page.
 - Installed extensions load immediately on success and appear in the same list; rules participate in parsing immediately.
+- Bundled built-in rules are refreshed when a release bumps them (marker generation `builtin-rules-2`), but only for directories that still exist — deleted built-ins stay deleted; downloaded extensions are untouched.
 
 ## Build/install the example
 

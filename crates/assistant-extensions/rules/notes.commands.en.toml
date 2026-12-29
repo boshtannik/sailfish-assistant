@@ -4,11 +4,13 @@ locale = "en"
 name = "note_create"
 action = "notes_create"
 patterns = [
-  "(write|create|make|save|add|take) [a|the] note [to|about|that] {body:rest}",
+  "(write|create|make|save|add|take) [a|an|the] note [to|about|that] {body:rest}",
   "note new {body:rest}",
   "new note {body:rest}",
-  "remember {body:rest}",
-  "note {body:rest}",
+  "remember [that|about] {body:rest}",
+  "note [that|about] {body:rest}",
+  "write down {body:rest}",
+  "jot down {body:rest}",
 ]
 arguments = { body = "{body}" }
 reply = "Note created (id {result.note.id})."
@@ -16,34 +18,94 @@ reply = "Note created (id {result.note.id})."
 [[commands]]
 name = "note_list"
 action = "notes_list"
-patterns = ["notes", "list notes", "show notes", "my notes"]
+patterns = [
+  "notes",
+  "list notes",
+  "list my notes",
+  "show notes",
+  "show my notes",
+  "show all notes",
+  "my notes",
+  "all notes",
+]
 
 [[commands]]
 name = "note_search"
 action = "notes_search"
-patterns = ["notes search {query:rest}", "search notes {query:rest}"]
+patterns = [
+  "search notes for {query:rest}",
+  "search notes about {query:rest}",
+  "search my notes for {query:rest}",
+  "search note {query:rest}",
+  "search notes {query:rest}",
+  "notes search {query:rest}",
+  "find note {query:rest}",
+  "find notes {query:rest}",
+  "find my note {query:rest}",
+  "look for note {query:rest}",
+  "show notes about {query:rest}",
+  "show notes containing {query:rest}",
+  "notes about {query:rest}",
+  "notes containing {query:rest}",
+]
 arguments = { query = "{query}" }
 
 [[commands]]
 name = "note_get"
 action = "notes_get"
-patterns = ["note get {id:rest}", "show note {id:rest}"]
+patterns = [
+  "note get {id:rest}",
+  "get note {id:rest}",
+  "show note {id:rest}",
+  "show me note {id:rest}",
+  "read note [number] {id:rest}",
+  "read out note [number] {id:rest}",
+  "open note [number] {id:rest}",
+]
 arguments = { id = "{id}" }
 
 [[commands]]
 name = "note_read_latest"
 action = "notes_read_latest"
 patterns = [
-  "(read|show|speak|open|play) [me] [the] (last|latest|newest) note",
-  "(read|show|speak|open|play) [me] [the] note",
+  "(read|show|speak|open|play) [out] [me] [the|my] (last|latest|newest) note",
+  "(read|show|speak|open|play) [out] [me] [the|my] note",
   "what is the last note",
+  "what is my last note",
   "what's the last note",
+  "what's my last note",
 ]
 reply = "{result.note.body}"
 
 [[commands]]
+name = "note_append_by_id"
+action = "notes_append"
+patterns = [
+  "(add|append) {body:rest} (to|into) [a|an|the|my] note {id:rest}",
+  "(extend|add|append) [a|an|the|my] note {id:rest} (with|by) {body:rest}",
+  "(add|append) [to|into] [a|an|the|my] note {id} {body:rest}",
+  "(add|append) [a|an|the] (line|text|paragraph|item) [to|into] [a|an|the|my] note {id} {body:rest}",
+  "(add|append) [a|an|the] (line|text|paragraph|item) {body:rest} [to|into] [a|an|the|my] note {id:rest}",
+]
+arguments = { id = "{id}", body = "{body}" }
+reply = "Note {result.note.id} updated."
+
+[[commands]]
+name = "note_append_latest"
+action = "notes_append_latest"
+patterns = [
+  "(add|append) {body:rest} (to|into) [a|an|the|my] (last|latest|newest) note",
+  "(extend|add|append) [a|an|the|my] (last|latest|newest) note (with|by) {body:rest}",
+  "(add|append) [to|into] [a|an|the|my] (last|latest|newest) note {body:rest}",
+  "(add|append) [a|an|the] (line|text|paragraph|item) [to|into] [a|an|the|my] (last|latest|newest) note {body:rest}",
+  "(add|append) [a|an|the] (line|text|paragraph|item) {body:rest} [to|into] [a|an|the|my] (last|latest|newest) note",
+]
+arguments = { body = "{body}" }
+reply = "Note {result.note.id} updated."
+
+[[commands]]
 name = "note_delete_unsupported"
 action = "system_reply"
-patterns = ["(delete|remove|erase|clear) [a|the] [last|latest] note [{rest:rest}]"]
-arguments = { text = "Deleting notes is not supported yet. I can create, list, search or read the latest note." }
+patterns = ["(delete|remove|erase|clear) [a|an|the|my] [last|latest] note [{rest:rest}]"]
+arguments = { text = "Deleting notes is not supported yet. I can create, list, search, read, add to or extend notes." }
 reply = "{result.text}"

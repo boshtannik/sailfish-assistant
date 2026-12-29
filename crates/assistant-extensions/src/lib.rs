@@ -220,6 +220,7 @@ impl ExtensionRuntime {
     }
 
     fn push_error_extension(&mut self, dir: &Path, error: String) {
+        eprintln!("extension load error in {}: {error}", dir.display());
         let id = dir
             .file_name()
             .and_then(|name| name.to_str())
@@ -426,6 +427,15 @@ impl ExtensionRuntime {
                 trace: None,
             });
         };
+        if matched.approximate {
+            let preview: String = text.trim().chars().take(120).collect();
+            eprintln!(
+                "approximate command match ({:.0}%): `{}` -> {}",
+                matched.confidence * 100.0,
+                preview,
+                matched.action
+            );
+        }
         let arguments = render_arguments(&matched.arguments, &matched.captures)?;
         let arguments_value = Value::Object(
             arguments
@@ -497,6 +507,43 @@ impl ExtensionRuntime {
                 .and_then(|args: NotesGetArgs| lock(&self.notes).get(args)),
             "notes_append" => parse_tool_args("notes_append", arguments)
                 .and_then(|args: NotesAppendArgs| lock(&self.notes).append(args)),
+            "notes_append_latest" => match arguments
+                .get("body")
+                .and_then(Value::as_str)
+                .filter(|text| !text.trim().is_empty())
+                .map(str::to_string)
+            {
+                Some(body) => {
+                    let list = lock(&self.notes).list(NotesListArgs { limit: Some(1) });
+                    match list {
+                        Ok(data) => {
+                            let Some(id) = data
+                                .get("notes")
+                                .and_then(Value::as_array)
+                                .and_then(|notes| notes.first())
+                                .and_then(|note| note.get("id"))
+                                .and_then(Value::as_str)
+                                .map(str::to_string)
+                            else {
+                                return ToolResult::failure(
+                                    ToolError::new(
+                                        ErrorCode::NotFound,
+                                        "there are no notes in Jolla Notes.",
+                                    )
+                                    .with_hint("tell the user there are no notes yet."),
+                                );
+                            };
+                            lock(&self.notes).append(NotesAppendArgs { id, body })
+                        }
+                        Err(error) => Err(error),
+                    }
+                }
+                None => Err(ToolError::new(
+                    ErrorCode::InvalidArgument,
+                    "missing `body` for notes_append_latest.",
+                )
+                .with_field("body")),
+            },
             "notes_read_latest" => {
                 let list = lock(&self.notes).list(NotesListArgs { limit: None });
                 match list {
@@ -555,6 +602,8 @@ impl ExtensionRuntime {
     }
 }
 
+const BUILTIN_SEED_GENERATION: &str = "builtin-rules-2";
+
 fn seed_builtin_extensions(extensions_dir: &Path) {
     // Migrate release 65/66 monolithic core-en to the split built-ins once.
     let legacy_marker = extensions_dir.join(".core-en.seeded");
@@ -565,17 +614,34 @@ fn seed_builtin_extensions(extensions_dir: &Path) {
     let _ = fs::remove_file(&legacy_marker);
 
     let marker = extensions_dir.join(".builtin-extensions.seeded");
-    if marker.exists() {
-        return;
-    }
-    for package in BUILTIN_PACKAGES {
-        let dir = extensions_dir.join(package.id);
-        if !dir.exists() && fs::create_dir_all(&dir).is_ok() {
-            let _ = fs::write(dir.join("extension.toml"), package.manifest);
-            let _ = fs::write(dir.join("commands.en.toml"), package.commands);
+    let previous = fs::read_to_string(&marker).ok();
+    match previous {
+        None => {
+            // First run: seed every built-in as a normal extension package.
+            let _ = fs::create_dir_all(extensions_dir);
+            for package in BUILTIN_PACKAGES {
+                let dir = extensions_dir.join(package.id);
+                if !dir.exists() && fs::create_dir_all(&dir).is_ok() {
+                    let _ = fs::write(dir.join("extension.toml"), package.manifest);
+                    let _ = fs::write(dir.join("commands.en.toml"), package.commands);
+                }
+            }
+            let _ = fs::write(&marker, BUILTIN_SEED_GENERATION);
+        }
+        Some(text) if text.trim() == BUILTIN_SEED_GENERATION => {}
+        Some(_) => {
+            // Upgrade bundled rules only for built-in packages that still exist;
+            // user-deleted built-ins stay deleted, and downloaded extensions are untouched.
+            for package in BUILTIN_PACKAGES {
+                let dir = extensions_dir.join(package.id);
+                if dir.is_dir() {
+                    let _ = fs::write(dir.join("extension.toml"), package.manifest);
+                    let _ = fs::write(dir.join("commands.en.toml"), package.commands);
+                }
+            }
+            let _ = fs::write(&marker, BUILTIN_SEED_GENERATION);
         }
     }
-    let _ = fs::write(marker, b"seeded");
 }
 
 fn read_extension_dir(
@@ -693,6 +759,7 @@ fn is_builtin_action(action: &str) -> bool {
             | "notes_search"
             | "notes_get"
             | "notes_append"
+            | "notes_append_latest"
             | "notes_read_latest"
             | "system_time"
             | "system_date"
@@ -821,7 +888,7 @@ fn format_builtin_reply(action: &str, data: &Value) -> String {
             .and_then(Value::as_str)
             .unwrap_or("Note not found.")
             .to_string(),
-        "notes_append" => format!(
+        "notes_append" | "notes_append_latest" => format!(
             "Note {} updated.",
             data.get("note")
                 .and_then(|note| note.get("id"))
@@ -984,5 +1051,62 @@ mod tests {
         assert_eq!(result.reply, "Hello, Alice!");
         let result = runtime.handle_text("hello").unwrap();
         assert_eq!(result.reply, "Hello, world!");
+    }
+
+    #[test]
+    fn builtin_rules_append_and_extend_notes_with_typos() {
+        let dir = tempdir().unwrap();
+        let mut runtime = test_runtime(dir.path());
+        let created = runtime.handle_text("write a note to buy bread").unwrap();
+        assert_eq!(created.reply, "Note created (id 1).");
+
+        let appended = runtime.handle_text("add milk to the last note").unwrap();
+        assert!(appended.reply.contains("Note 1 updated."), "{appended:?}");
+        let read = runtime.handle_text("read my last note").unwrap();
+        assert_eq!(read.reply, "buy bread\nmilk");
+
+        let extended = runtime
+            .handle_text("extend an last node with butter")
+            .unwrap();
+        assert!(extended.reply.contains("Note 1 updated."), "{extended:?}");
+        let body = runtime.handle_text("read last node").unwrap().reply;
+        assert!(body.contains("butter"), "{body}");
+
+        let by_id = runtime.handle_text("add eggs to note 1").unwrap();
+        assert!(by_id.reply.contains("Note 1 updated."), "{by_id:?}");
+        let extended_by_id = runtime.handle_text("extend note 1 with cheese").unwrap();
+        assert!(
+            extended_by_id.reply.contains("Note 1 updated."),
+            "{extended_by_id:?}"
+        );
+        let final_body = runtime.handle_text("read note 1").unwrap().reply;
+        assert!(final_body.contains("cheese"), "{final_body}");
+
+        let searched = runtime.handle_text("search notes for bread").unwrap();
+        assert!(searched.reply.contains("buy bread"), "{searched:?}");
+        let found = runtime.handle_text("find note cheese").unwrap();
+        assert!(found.reply.contains("buy bread"), "{found:?}");
+
+        let line = runtime
+            .handle_text("add a line to the last note: mustard")
+            .unwrap();
+        assert!(line.reply.contains("Note 1 updated."), "{line:?}");
+        let body = runtime.handle_text("read last note").unwrap().reply;
+        assert!(body.contains("mustard"), "{body}");
+    }
+
+    #[test]
+    fn builtin_seed_upgrade_refreshes_existing_packages_only() {
+        let dir = tempdir().unwrap();
+        let extensions = dir.path().join("extensions");
+        fs::create_dir_all(extensions.join("notes")).unwrap();
+        fs::write(extensions.join("notes/extension.toml"), "old").unwrap();
+        fs::write(extensions.join("notes/commands.en.toml"), "old").unwrap();
+        fs::write(extensions.join(".builtin-extensions.seeded"), "seeded").unwrap();
+        seed_builtin_extensions(&extensions);
+        let upgraded = fs::read_to_string(extensions.join("notes/commands.en.toml")).unwrap();
+        assert!(upgraded.contains("note_append_latest"));
+        assert!(!extensions.join("time").exists());
+        assert!(!extensions.join("timers").exists());
     }
 }

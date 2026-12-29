@@ -35,7 +35,26 @@ pub struct CompiledRule {
 pub struct CompiledPattern {
     pub source: String,
     pub parts: Vec<Part>,
+    program: Vec<ProgramNode>,
+    start: usize,
     pub score: usize,
+}
+
+#[derive(Debug, Clone)]
+enum ProgramNode {
+    Accept,
+    Literal {
+        word: String,
+        next: usize,
+    },
+    Slot {
+        name: String,
+        kind: SlotKind,
+        next: usize,
+    },
+    Fork {
+        starts: Vec<usize>,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -61,6 +80,10 @@ pub struct RuleMatch {
     pub reply: Option<String>,
     pub captures: BTreeMap<String, Value>,
     pub score: usize,
+    /// 0..=1 match confidence; 1.0 for exact template matches.
+    pub confidence: f64,
+    /// True when returned by the approximate/fuzzy fallback matcher.
+    pub approximate: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -83,9 +106,12 @@ pub fn compile_commands(
             let (parts, score) = parse_template(source).map_err(|error| {
                 format!("command `{}` pattern `{source}`: {error}", command.name)
             })?;
+            let (program, start) = compile_program(&parts);
             patterns.push(CompiledPattern {
                 source: source.clone(),
                 parts,
+                program,
+                start,
                 score,
             });
         }
@@ -105,10 +131,17 @@ pub fn find_match(rules: &[CompiledRule], input: &str) -> Option<RuleMatch> {
     if tokens.is_empty() {
         return None;
     }
+    if let Some(exact) = find_exact_match(rules, &tokens) {
+        return Some(exact);
+    }
+    find_approximate_match(rules, &tokens)
+}
+
+fn find_exact_match(rules: &[CompiledRule], tokens: &[Token]) -> Option<RuleMatch> {
     let mut best: Option<RuleMatch> = None;
     for rule in rules {
         for pattern in &rule.patterns {
-            let results = match_seq(&pattern.parts, &tokens, 0, &BTreeMap::new());
+            let results = match_seq(&pattern.parts, tokens, 0, &BTreeMap::new());
             for (end, captures) in results {
                 if end != tokens.len() {
                     continue;
@@ -119,6 +152,8 @@ pub fn find_match(rules: &[CompiledRule], input: &str) -> Option<RuleMatch> {
                     reply: rule.reply.clone(),
                     captures,
                     score: pattern.score,
+                    confidence: 1.0,
+                    approximate: false,
                 };
                 let replace = match &best {
                     None => true,
@@ -131,6 +166,392 @@ pub fn find_match(rules: &[CompiledRule], input: &str) -> Option<RuleMatch> {
         }
     }
     best
+}
+
+const FUZZY_MIN_CONFIDENCE: f64 = 0.76;
+const FUZZY_MIN_LITERAL_SIMILARITY: f64 = 0.75;
+const FUZZY_AMBIGUITY_MARGIN: f64 = 0.04;
+const EXTRA_TOKEN_PENALTY: f64 = 0.5;
+const FILLER_TOKEN_PENALTY: f64 = 0.25;
+const FILLER_WORDS: &[&str] = &[
+    "please",
+    "pls",
+    "kindly",
+    "hey",
+    "hi",
+    "assistant",
+    "just",
+    "um",
+    "uh",
+];
+
+fn compile_program(parts: &[Part]) -> (Vec<ProgramNode>, usize) {
+    let mut nodes = vec![ProgramNode::Accept];
+    let start = build_program_seq(parts, 0, &mut nodes);
+    (nodes, start)
+}
+
+fn build_program_seq(parts: &[Part], next: usize, nodes: &mut Vec<ProgramNode>) -> usize {
+    let mut next = next;
+    for part in parts.iter().rev() {
+        next = match part {
+            Part::Literal(word) => {
+                nodes.push(ProgramNode::Literal {
+                    word: word.clone(),
+                    next,
+                });
+                nodes.len() - 1
+            }
+            Part::Slot { name, kind } => {
+                nodes.push(ProgramNode::Slot {
+                    name: name.clone(),
+                    kind: *kind,
+                    next,
+                });
+                nodes.len() - 1
+            }
+            Part::Alt(branches) => {
+                let starts = branches
+                    .iter()
+                    .map(|branch| build_program_seq(branch, next, nodes))
+                    .collect();
+                nodes.push(ProgramNode::Fork { starts });
+                nodes.len() - 1
+            }
+            Part::Optional(inner) => {
+                let inner_start = build_program_seq(inner, next, nodes);
+                nodes.push(ProgramNode::Fork {
+                    starts: vec![next, inner_start],
+                });
+                nodes.len() - 1
+            }
+        };
+    }
+    next
+}
+
+#[derive(Debug, Clone)]
+struct FuzzyPath {
+    matched: f64,
+    required: f64,
+    extra_penalty: f64,
+    captures: BTreeMap<String, Value>,
+}
+
+impl FuzzyPath {
+    fn new() -> Self {
+        Self {
+            matched: 0.0,
+            required: 0.0,
+            extra_penalty: 0.0,
+            captures: BTreeMap::new(),
+        }
+    }
+
+    fn penalty(&self) -> f64 {
+        (self.required - self.matched) + self.extra_penalty
+    }
+
+    fn confidence(&self) -> f64 {
+        let denominator = self.required + self.extra_penalty;
+        if denominator <= f64::EPSILON || self.required <= 0.0 {
+            0.0
+        } else {
+            (self.matched / denominator).clamp(0.0, 1.0)
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct FuzzyCandidate {
+    command: String,
+    action: String,
+    arguments: BTreeMap<String, String>,
+    reply: Option<String>,
+    captures: BTreeMap<String, Value>,
+    pattern_score: usize,
+    confidence: f64,
+}
+
+fn find_approximate_match(rules: &[CompiledRule], tokens: &[Token]) -> Option<RuleMatch> {
+    let mut candidates: Vec<FuzzyCandidate> = Vec::new();
+    for rule in rules {
+        for pattern in &rule.patterns {
+            let Some(path) = fuzzy_match_program(pattern, tokens) else {
+                continue;
+            };
+            let confidence = path.confidence();
+            if confidence < FUZZY_MIN_CONFIDENCE {
+                continue;
+            }
+            candidates.push(FuzzyCandidate {
+                command: rule.command.clone(),
+                action: rule.action.clone(),
+                arguments: rule.arguments.clone(),
+                reply: rule.reply.clone(),
+                captures: path.captures,
+                pattern_score: pattern.score,
+                confidence,
+            });
+        }
+    }
+    if candidates.is_empty() {
+        return None;
+    }
+    candidates.sort_by(|a, b| {
+        b.confidence
+            .partial_cmp(&a.confidence)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| b.pattern_score.cmp(&a.pattern_score))
+    });
+    let best = &candidates[0];
+    // If a differently-behaving rule is nearly as good, ask for a clearer phrase
+    // instead of guessing between intents.
+    for other in candidates.iter().skip(1) {
+        let different = other.action != best.action
+            || other.command != best.command
+            || other.arguments != best.arguments;
+        if different && best.confidence - other.confidence < FUZZY_AMBIGUITY_MARGIN {
+            return None;
+        }
+    }
+    Some(RuleMatch {
+        action: best.action.clone(),
+        arguments: best.arguments.clone(),
+        reply: best.reply.clone(),
+        captures: best.captures.clone(),
+        score: best.pattern_score,
+        confidence: best.confidence,
+        approximate: true,
+    })
+}
+
+fn fuzzy_match_program(pattern: &CompiledPattern, tokens: &[Token]) -> Option<FuzzyPath> {
+    let nodes = &pattern.program;
+    let n = tokens.len();
+    let width = n + 1;
+    let mut grid: Vec<Option<FuzzyPath>> = vec![None; nodes.len() * width];
+    grid[pattern.start * width] = Some(FuzzyPath::new());
+
+    // Edges always go to a lower node index (built backwards), so process nodes
+    // in reverse order and input positions left-to-right.
+    for node_index in (0..nodes.len()).rev() {
+        for i in 0..=n {
+            let index = node_index * width + i;
+            let Some(path) = grid[index].clone() else {
+                continue;
+            };
+
+            // Skip an input token that the template does not describe.
+            if i < n {
+                let mut next = path.clone();
+                next.extra_penalty += extra_penalty_for(&tokens[i].text);
+                relax(&mut grid, node_index * width + i + 1, next);
+            }
+
+            match &nodes[node_index] {
+                ProgramNode::Accept => {}
+                ProgramNode::Fork { starts } => {
+                    for start in starts {
+                        relax(&mut grid, start * width + i, path.clone());
+                    }
+                }
+                ProgramNode::Literal { word, next } => {
+                    let target = *next * width;
+                    if i < n {
+                        if let Some(similarity) = literal_similarity(word, &tokens[i].text) {
+                            if similarity >= FUZZY_MIN_LITERAL_SIMILARITY {
+                                let mut matched = path.clone();
+                                matched.required += 1.0;
+                                matched.matched += similarity;
+                                relax(&mut grid, target + i + 1, matched);
+                            }
+                        }
+                    }
+                    // Missing required template word: keep going at a large cost.
+                    let mut missing = path;
+                    missing.required += 1.0;
+                    relax(&mut grid, target + i, missing);
+                }
+                ProgramNode::Slot { name, kind, next } => {
+                    let target = *next * width;
+                    match kind {
+                        SlotKind::Word => {
+                            if i < n {
+                                let mut next_path = path;
+                                next_path
+                                    .captures
+                                    .insert(name.clone(), Value::String(tokens[i].raw.clone()));
+                                relax(&mut grid, target + i + 1, next_path);
+                            }
+                        }
+                        SlotKind::Number => {
+                            if i < n {
+                                if let Some(number) = parse_number(&tokens[i].text) {
+                                    let mut next_path = path;
+                                    next_path.captures.insert(name.clone(), json!(number));
+                                    relax(&mut grid, target + i + 1, next_path);
+                                }
+                            }
+                        }
+                        SlotKind::Duration => {
+                            let max_end = n.min(i + 8);
+                            for end in (i + 1..=max_end).rev() {
+                                let texts: Vec<&str> = tokens[i..end]
+                                    .iter()
+                                    .map(|token| token.text.as_str())
+                                    .collect();
+                                if let Some(seconds) = parse_duration_tokens(&texts) {
+                                    let mut next_path = path.clone();
+                                    next_path
+                                        .captures
+                                        .insert(name.clone(), json!({ "seconds": seconds }));
+                                    relax(&mut grid, target + end, next_path);
+                                }
+                            }
+                        }
+                        SlotKind::Rest => {
+                            for end in i + 1..=n {
+                                let text = tokens[i..end]
+                                    .iter()
+                                    .map(|token| token.raw.clone())
+                                    .collect::<Vec<_>>()
+                                    .join(" ");
+                                if text.is_empty() {
+                                    continue;
+                                }
+                                let mut next_path = path.clone();
+                                next_path.captures.insert(
+                                    name.clone(),
+                                    Value::String(strip_wrapping_quotes(&text)),
+                                );
+                                relax(&mut grid, target + end, next_path);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    grid[n].clone()
+}
+
+fn relax(grid: &mut [Option<FuzzyPath>], index: usize, candidate: FuzzyPath) {
+    let replace = match &grid[index] {
+        None => true,
+        Some(current) => {
+            candidate.penalty() + 1e-9 < current.penalty()
+                || ((candidate.penalty() - current.penalty()).abs() <= 1e-9
+                    && candidate.matched > current.matched + 1e-9)
+        }
+    };
+    if replace {
+        grid[index] = Some(candidate);
+    }
+}
+
+fn extra_penalty_for(token: &str) -> f64 {
+    if FILLER_WORDS.contains(&token) {
+        FILLER_TOKEN_PENALTY
+    } else {
+        EXTRA_TOKEN_PENALTY
+    }
+}
+
+fn literal_similarity(literal: &str, token: &str) -> Option<f64> {
+    if literal == token {
+        return Some(1.0);
+    }
+    if canonical_homophone(literal) == canonical_homophone(token) {
+        return Some(0.96);
+    }
+    let literal_chars = literal.chars().count();
+    let token_chars = token.chars().count();
+    if literal_chars >= 4 && token_chars >= 4 && stem(literal) == stem(token) {
+        return Some(0.92);
+    }
+    let max_len = literal_chars.max(token_chars);
+    if max_len < 3 {
+        return None;
+    }
+    let distance = damerau_levenshtein(literal, token);
+    if distance > 2 {
+        return None;
+    }
+    let similarity = 1.0 - distance as f64 / max_len as f64;
+    if similarity >= FUZZY_MIN_LITERAL_SIMILARITY {
+        Some(similarity)
+    } else {
+        None
+    }
+}
+
+fn canonical_homophone(word: &str) -> &str {
+    match word {
+        "too" | "two" => "to",
+        "fore" | "four" => "for",
+        "rite" | "right" => "write",
+        "red" => "read",
+        "knew" => "new",
+        "no" => "know",
+        "hear" => "here",
+        "won" => "one",
+        "bye" | "buy" => "by",
+        "sea" => "see",
+        "weak" => "week",
+        "weight" => "wait",
+        "ate" => "eight",
+        other => other,
+    }
+}
+
+fn stem(word: &str) -> String {
+    let mut stem = word.to_string();
+    if stem.len() > 5 && stem.ends_with("ing") {
+        stem.truncate(stem.len() - 3);
+    } else if stem.len() > 4 && (stem.ends_with("ed") || stem.ends_with("es")) {
+        stem.truncate(stem.len() - 2);
+    } else if stem.len() > 3 && stem.ends_with('s') && !stem.ends_with("ss") {
+        stem.truncate(stem.len() - 1);
+    }
+    if stem.len() > 3 && stem.ends_with('e') {
+        stem.truncate(stem.len() - 1);
+    }
+    let bytes = stem.as_bytes();
+    if stem.len() > 3
+        && bytes[stem.len() - 1] == bytes[stem.len() - 2]
+        && bytes[stem.len() - 1].is_ascii_alphabetic()
+    {
+        stem.truncate(stem.len() - 1);
+    }
+    stem
+}
+
+fn damerau_levenshtein(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let (rows, cols) = (a.len(), b.len());
+    let mut dp = vec![vec![0usize; cols + 1]; rows + 1];
+    for (i, row) in dp.iter_mut().enumerate() {
+        row[0] = i;
+    }
+    for (j, cell) in dp[0].iter_mut().enumerate() {
+        *cell = j;
+    }
+    for i in 1..=rows {
+        for j in 1..=cols {
+            let cost = usize::from(a[i - 1] != b[j - 1]);
+            let mut value = (dp[i - 1][j] + 1)
+                .min(dp[i][j - 1] + 1)
+                .min(dp[i - 1][j - 1] + cost);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                value = value.min(dp[i - 2][j - 2] + 1);
+            }
+            dp[i][j] = value;
+        }
+    }
+    dp[rows][cols]
 }
 
 fn tokenize(input: &str) -> Vec<Token> {
@@ -398,8 +819,8 @@ fn match_slot(
             }
         }
         SlotKind::Rest => {
-            if pos < tokens.len() {
-                let text = tokens[pos..]
+            for end in (pos + 1..=tokens.len()).rev() {
+                let text = tokens[pos..end]
                     .iter()
                     .map(|token| token.raw.clone())
                     .collect::<Vec<_>>()
@@ -410,7 +831,7 @@ fn match_slot(
                         name.to_string(),
                         Value::String(strip_wrapping_quotes(&text)),
                     );
-                    match_seq_into(rest, tokens, tokens.len(), &next, out);
+                    match_seq_into(rest, tokens, end, &next, out);
                 }
             }
         }
@@ -464,6 +885,10 @@ pub fn parse_number(token: &str) -> Option<u64> {
         "forty" => 40,
         "fifty" => 50,
         "sixty" => 60,
+        "to" | "too" => 2,
+        "for" | "fore" => 4,
+        "ate" => 8,
+        "won" => 1,
         _ => return None,
     };
     Some(value)
@@ -696,5 +1121,62 @@ mod tests {
         .unwrap();
         let matched = find_match(&rules, "note get 42").unwrap();
         assert_eq!(matched.action, "get_action");
+    }
+
+    #[test]
+    fn rest_slot_can_capture_before_following_anchors() {
+        let rules = compile(&[
+            "(add|append) {body:rest} (to|into) [a|an|the] note {id:rest}",
+            "(extend|append) [a|an|the] (last|latest) note with {body:rest}",
+        ]);
+        let matched = find_match(&rules, "add buy milk to note 42").unwrap();
+        assert!(!matched.approximate);
+        assert_eq!(matched.captures["body"], Value::String("buy milk".into()));
+        assert_eq!(matched.captures["id"], Value::String("42".into()));
+
+        let extended = find_match(&rules, "extend an last node with more milk").unwrap();
+        assert!(extended.approximate);
+        assert_eq!(extended.captures["body"], Value::String("more milk".into()));
+    }
+
+    #[test]
+    fn fuzzy_matches_fillers_typos_and_plural_forms() {
+        let rules = compile(&[
+            "read [me] [the|my] (last|latest) note",
+            "(write|create) [a] note [to] {body:rest}",
+        ]);
+        for input in [
+            "please read the last note",
+            "read my last note please",
+            "read the latest notes",
+        ] {
+            let matched = find_match(&rules, input)
+                .unwrap_or_else(|| panic!("expected approximate match for `{input}`"));
+            assert!(matched.approximate, "`{input}` should be approximate");
+            assert!(matched.confidence >= FUZZY_MIN_CONFIDENCE);
+        }
+        let typo = find_match(&rules, "create a note to buy bred").unwrap();
+        assert_eq!(typo.captures["body"], Value::String("buy bred".into()));
+    }
+
+    #[test]
+    fn fuzzy_rejects_unrelated_sentences() {
+        let rules = compile(&[
+            "notes",
+            "read [me] [the] note",
+            "note {body:rest}",
+            "set [a] timer for {duration:duration} [to {title:rest}]",
+        ]);
+        for input in [
+            "send this to Alice",
+            "my calendar is broken",
+            "the weather looks nice today",
+        ] {
+            assert!(
+                find_match(&rules, input).is_none(),
+                "`{input}` should not match any rule"
+            );
+        }
+        assert!(find_match(&rules, "not something").is_none());
     }
 }

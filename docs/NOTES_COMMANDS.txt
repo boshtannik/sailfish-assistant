@@ -11,10 +11,28 @@ Legend:
   [WORKS NOW]   matched by the current notes extension rules
   [PROPOSED]    not supported yet; listed so we agree on phrasings first
 
-Status reflects release 0.1.0-72:
-  create, list, search (2 exact patterns), get by id (2 exact patterns),
-  read latest (5 verb forms + 2 what-is forms), delete returns
-  "not supported yet" for a broad pattern.
+Status markers below were written against release 0.1.0-72. Release 0.1.0-73
+adds the following (in addition to the approximate/best-fit fallback matcher):
+  - create: note that/about (word stripped), remember that/about, write down,
+    jot down
+  - list: list my notes, show my notes, show all notes, all notes
+  - search: search notes for/about, search my notes for, find note/notes,
+    find my note, look for note, show notes about/containing, notes about/
+    containing (query now strips for/about correctly)
+  - get/read: get note, show me note, read note <id>, read out note <id>,
+    open note <id>, optional "number", read my last/latest note,
+    what is/what's my last note, read out/me/my variants
+  - append/extend: ALL phrasings in sections 2 and 7 marked PROPOSED that
+    target the last/latest/newest note or a numeric note id now work:
+      add <text> to/into [a|an|the|my] (last|latest|newest) note
+      extend/add/append [a|an|the|my] (last|latest|newest) note with/by <text>
+      add to/into [a|an|the|my] (last|latest|newest) note <text>
+      add a line/text/paragraph/item to/into ... note <text>
+      same forms with "note <id>" (also "add to note <id> <text>")
+    Append by non-id phrase/title is still PROPOSED; delete is still
+    unsupported; read-by-phrase is still PROPOSED.
+  - approximate fallback tolerates fillers, dropped/extra words, plurals,
+    homophones and small typos (e.g. "extend an last node with butter").
 
 ------------------------------------------------------------
 1. CREATE A NOTE  (with content)
