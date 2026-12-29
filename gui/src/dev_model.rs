@@ -58,16 +58,36 @@ impl Model for IntentModel {
                 if let Some(action) = assistant_intents::parse(text) {
                     return Ok(action);
                 }
+                if assistant_intents::is_read_last_note(text) {
+                    return Ok(call(BuiltinTool::NotesList.as_str(), json!({})));
+                }
             }
             Some(TranscriptItem::ToolResult { name, result }) => {
+                let user_text = last_user_text(context.transcript).unwrap_or("");
+                let russian = has_cyrillic(user_text);
                 // Deterministic commands are answered locally too: don't make a
                 // simple timer wait for an LLM to summarise the tool result.
-                let user_text = last_user_text(context.transcript).unwrap_or("");
                 if assistant_intents::parse(user_text).is_some() {
                     return Ok(ModelAction::Reply(format_tool_result(
-                        name,
-                        result,
-                        has_cyrillic(user_text),
+                        name, result, russian,
+                    )));
+                }
+                if assistant_intents::is_read_last_note(user_text) {
+                    if name == BuiltinTool::NotesList.as_str() {
+                        if let Some(id) = first_note_id(result) {
+                            return Ok(call(
+                                BuiltinTool::NotesGet.as_str(),
+                                json!({ (FIELD_ID): id }),
+                            ));
+                        }
+                        return Ok(reply(if russian {
+                            "В Jolla Notes нет заметок."
+                        } else {
+                            "There are no notes in Jolla Notes."
+                        }));
+                    }
+                    return Ok(ModelAction::Reply(format_tool_result(
+                        name, result, russian,
                     )));
                 }
             }
@@ -75,6 +95,14 @@ impl Model for IntentModel {
         }
         self.inner.next_action(context)
     }
+}
+
+fn first_note_id(result: &assistant_contract::ToolResult) -> Option<String> {
+    let notes = result.data.as_ref()?.get(FIELD_NOTES)?.as_array()?;
+    let id = notes.first()?.get(FIELD_ID)?;
+    id.as_str()
+        .map(str::to_string)
+        .or_else(|| id.as_u64().map(|value| value.to_string()))
 }
 
 fn parse_user_intent(text: &str) -> ModelAction {

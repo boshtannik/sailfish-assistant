@@ -15,6 +15,61 @@ const FIELD_ID: &str = "id";
 const FIELD_BODY: &str = "body";
 const FIELD_QUERY: &str = "query";
 
+/// True when the user wants the most recently created note read aloud.
+/// Matches Russian and English phrasings without a numeric note id.
+pub fn is_read_last_note(text: &str) -> bool {
+    let lower = text.to_lowercase().replace('ё', "е");
+    let has_note = lower.contains("заметк") || lower.contains("записк") || lower.contains("note");
+    if !has_note {
+        return false;
+    }
+    let has_read = [
+        "прочитай",
+        "прочти",
+        "прочитать",
+        "зачитай",
+        "озвучь",
+        "озвучить",
+        "скажи",
+        "покажи",
+        "открой",
+        "read",
+        "speak",
+        "say",
+        "play",
+        "what's my",
+        "what is my",
+        "last",
+        "latest",
+        "newest",
+    ]
+    .iter()
+    .any(|word| lower.contains(word));
+    let has_last = ["последн", "last", "latest", "newest", "свеж"]
+        .iter()
+        .any(|word| lower.contains(word));
+    let has_any_digit = text.chars().any(|c| c.is_ascii_digit())
+        || [
+            "один",
+            "два",
+            "три",
+            "четыре",
+            "пять",
+            "шесть",
+            "семь",
+            "восемь",
+            "девять",
+            "десять",
+        ]
+        .iter()
+        .any(|word| {
+            lower
+                .split(|c: char| !c.is_alphabetic())
+                .any(|w| w == *word)
+        });
+    has_read && (has_last || !has_any_digit)
+}
+
 /// Parse a natural-language command into a tool call, if it is unambiguous.
 pub fn parse(text: &str) -> Option<ModelAction> {
     let raw = text.trim();
@@ -618,6 +673,21 @@ mod tests {
         let (name, args) = tool_call("Запиши в заметке купить хлеб.");
         assert_eq!(name, "notes_create");
         assert_eq!(args["body"], "купить хлеб.");
+    }
+
+    #[test]
+    fn detects_read_last_note_requests() {
+        assert!(is_read_last_note("Прочитай последнюю заметку."));
+        assert!(is_read_last_note(
+            "прочитай мне последнюю заметку пожалуйста"
+        ));
+        assert!(is_read_last_note("озвучь последнюю заметку"));
+        assert!(is_read_last_note("read me the last note"));
+        assert!(is_read_last_note("read my last note"));
+        assert!(is_read_last_note("прочитай заметку"));
+        assert!(!is_read_last_note("прочитай заметку 45"));
+        assert!(!is_read_last_note("запиши заметку купить хлеб"));
+        assert!(!is_read_last_note("read a book"));
     }
 
     #[test]
