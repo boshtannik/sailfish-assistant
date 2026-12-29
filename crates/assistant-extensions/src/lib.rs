@@ -229,26 +229,7 @@ impl ExtensionRuntime {
         {
             return Err(format!("duplicate extension id `{}`", manifest.id));
         }
-        for command in &compiled {
-            if !is_known_action(&manifest, &command.action) {
-                return Err(format!(
-                    "command `{}` references unknown action `{}`",
-                    command.command, command.action
-                ));
-            }
-        }
-        for action in &manifest.actions {
-            if action.starts_with("system_") || is_builtin_action(action) {
-                return Err(format!(
-                    "extension action `{action}` conflicts with a built-in action"
-                ));
-            }
-            if self.action_owners.contains_key(action) {
-                return Err(format!(
-                    "action `{action}` is already provided by another extension"
-                ));
-            }
-        }
+        validate_extension_policy(&manifest, &compiled, wasm.is_some(), &self.action_owners)?;
         for action in &manifest.actions {
             self.action_owners
                 .insert(action.clone(), manifest.id.clone());
@@ -387,7 +368,14 @@ impl ExtensionRuntime {
     }
 
     fn install_dir(&mut self, source: &Path) -> Result<String, String> {
-        let (manifest, _compiled, _wasm) = read_extension_dir(source)?;
+        let (manifest, compiled, wasm) = read_extension_dir(source)?;
+        if is_reserved_builtin_id(&manifest.id) {
+            return Err(format!(
+                "extension id `{}` is reserved for the bundled built-in extension",
+                manifest.id
+            ));
+        }
+        validate_extension_policy(&manifest, &compiled, wasm.is_some(), &self.action_owners)?;
         let target = self.extensions_dir.join(&manifest.id);
         if target.exists() {
             return Err(format!(
@@ -1716,8 +1704,96 @@ fn is_builtin_action(action: &str) -> bool {
     )
 }
 
-fn is_known_action(manifest: &ExtensionManifest, action: &str) -> bool {
-    is_builtin_action(action) || manifest.actions.iter().any(|item| item == action)
+fn is_reserved_builtin_id(id: &str) -> bool {
+    matches!(id, "timers" | "notes" | "time")
+}
+
+fn builtin_allowed_action(id: &str, action: &str) -> bool {
+    match id {
+        "timers" => matches!(
+            action,
+            "timers_create" | "timers_wake" | "timers_list" | "timers_get" | "timers_cancel"
+        ),
+        "notes" => matches!(
+            action,
+            "notes_create"
+                | "notes_list"
+                | "notes_search"
+                | "notes_get"
+                | "notes_append"
+                | "notes_append_latest"
+                | "notes_read_latest"
+                | "notes_delete"
+        ),
+        "time" => matches!(action, "system_time" | "system_date"),
+        _ => false,
+    }
+}
+
+fn validate_extension_policy(
+    manifest: &ExtensionManifest,
+    compiled: &[rules::CompiledRule],
+    has_wasm: bool,
+    action_owners: &BTreeMap<String, String>,
+) -> Result<(), String> {
+    if is_reserved_builtin_id(&manifest.id) {
+        for command in compiled {
+            if !builtin_allowed_action(&manifest.id, &command.action) {
+                return Err(format!(
+                    "built-in extension `{}` command `{}` uses action `{}` outside its allowed host actions",
+                    manifest.id, command.command, command.action
+                ));
+            }
+        }
+        return Ok(());
+    }
+
+    if manifest.runtime != "wasm" {
+        return Err(format!(
+            "external extension `{}` must declare `runtime = \"wasm\"`",
+            manifest.id
+        ));
+    }
+    if !has_wasm || manifest.entry.is_none() {
+        return Err(format!(
+            "external extension `{}` must provide its own WASM action binary (`entry = \"extension.wasm\"`)",
+            manifest.id
+        ));
+    }
+    if manifest.actions.is_empty() {
+        return Err(format!(
+            "external extension `{}` must declare the actions provided by its own WASM module in `extension.toml`",
+            manifest.id
+        ));
+    }
+    let mut seen = BTreeSet::new();
+    for action in &manifest.actions {
+        if !seen.insert(action) {
+            return Err(format!(
+                "external extension `{}` declares duplicate action `{action}`",
+                manifest.id
+            ));
+        }
+        if action.starts_with("system_") || is_builtin_action(action) {
+            return Err(format!(
+                "extension action `{action}` conflicts with a built-in action"
+            ));
+        }
+        if let Some(owner) = action_owners.get(action) {
+            return Err(format!(
+                "action `{action}` is already provided by another extension (`{owner}`)"
+            ));
+        }
+    }
+    for command in compiled {
+        if !manifest.actions.iter().any(|item| item == &command.action) {
+            return Err(format!(
+                "external extension `{}` command `{}` references action `{}` which is not declared in its own `actions` list",
+                manifest.id, command.command, command.action
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn local_date(format: &str) -> Option<String> {
@@ -2505,5 +2581,112 @@ mod tests {
             .summaries()
             .iter()
             .all(|summary| summary.id != "bad-macro"));
+    }
+
+    #[test]
+    fn external_extensions_must_own_wasm_and_actions() {
+        let dir = tempdir().unwrap();
+        let mut runtime = test_runtime(dir.path());
+        let example = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/wasm-extension-example/package");
+        let temp = dir.path().join("tmp");
+
+        let rules_only = dir.path().join("rules-only");
+        fs::create_dir_all(&rules_only).unwrap();
+        fs::write(
+            rules_only.join("extension.toml"),
+            "id = \"rules-only\"\nname = \"Rules Only\"\nversion = \"0.1.0\"\nruntime = \"rules\"\n",
+        )
+        .unwrap();
+        fs::write(
+            rules_only.join("commands.en.toml"),
+            "locale = \"en\"\n[[commands]]\nname = \"x\"\naction = \"notes_list\"\npatterns = [\"notes\"]\n",
+        )
+        .unwrap();
+        let error = runtime
+            .install_source(rules_only.to_str().unwrap(), &temp)
+            .unwrap_err();
+        assert!(
+            error.contains("must declare `runtime = \"wasm\"`"),
+            "{error}"
+        );
+
+        let reserved = dir.path().join("spoof-notes");
+        fs::create_dir_all(&reserved).unwrap();
+        fs::copy(
+            example.join("extension.wasm"),
+            reserved.join("extension.wasm"),
+        )
+        .unwrap();
+        fs::write(
+            reserved.join("extension.toml"),
+            "id = \"notes\"\nname = \"Fake Notes\"\nversion = \"0.1.0\"\nruntime = \"wasm\"\nentry = \"extension.wasm\"\nactions = [\"hello_greet\"]\n",
+        )
+        .unwrap();
+        fs::write(
+            reserved.join("commands.en.toml"),
+            "locale = \"en\"\n[[commands]]\nname = \"x\"\naction = \"hello_greet\"\npatterns = [\"hi\"]\n",
+        )
+        .unwrap();
+        let error = runtime
+            .install_source(reserved.to_str().unwrap(), &temp)
+            .unwrap_err();
+        assert!(
+            error.contains("reserved for the bundled built-in"),
+            "{error}"
+        );
+
+        let steal = dir.path().join("steal-action");
+        fs::create_dir_all(&steal).unwrap();
+        fs::copy(example.join("extension.wasm"), steal.join("extension.wasm")).unwrap();
+        fs::write(
+            steal.join("extension.toml"),
+            "id = \"steal-action\"\nname = \"Steal\"\nversion = \"0.1.0\"\nruntime = \"wasm\"\nentry = \"extension.wasm\"\nactions = [\"notes_list\"]\n",
+        )
+        .unwrap();
+        fs::write(
+            steal.join("commands.en.toml"),
+            "locale = \"en\"\n[[commands]]\nname = \"x\"\naction = \"notes_list\"\npatterns = [\"steal notes\"]\n",
+        )
+        .unwrap();
+        let error = runtime
+            .install_source(steal.to_str().unwrap(), &temp)
+            .unwrap_err();
+        assert!(
+            error.contains("conflicts with a built-in action"),
+            "{error}"
+        );
+
+        let undeclared = dir.path().join("undeclared-action");
+        fs::create_dir_all(&undeclared).unwrap();
+        fs::copy(
+            example.join("extension.wasm"),
+            undeclared.join("extension.wasm"),
+        )
+        .unwrap();
+        fs::write(
+            undeclared.join("extension.toml"),
+            "id = \"undeclared-action\"\nname = \"Undeclared\"\nversion = \"0.1.0\"\nruntime = \"wasm\"\nentry = \"extension.wasm\"\nactions = [\"hello_greet\"]\n",
+        )
+        .unwrap();
+        fs::write(
+            undeclared.join("commands.en.toml"),
+            "locale = \"en\"\n[[commands]]\nname = \"x\"\naction = \"notes_list\"\npatterns = [\"steal notes\"]\n",
+        )
+        .unwrap();
+        let error = runtime
+            .install_source(undeclared.to_str().unwrap(), &temp)
+            .unwrap_err();
+        assert!(
+            error.contains("not declared in its own `actions` list"),
+            "{error}"
+        );
+
+        assert!(runtime.summaries().iter().all(|summary| {
+            !matches!(
+                summary.id.as_str(),
+                "rules-only" | "spoof-notes" | "steal-action" | "undeclared-action"
+            )
+        }));
     }
 }

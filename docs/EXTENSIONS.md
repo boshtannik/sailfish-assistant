@@ -1,16 +1,16 @@
 # Extensions (English PoC, release 64+)
 
-The Sailfish Assistant PoC no longer uses an LLM or MCP tool-calling prompt in the app. One shared Rust rule parser lives in the app; extensions supply declarative English rules and optionally a sandboxed WASM action binary.
+The Sailfish Assistant PoC no longer uses an LLM or MCP tool-calling prompt in the app. One shared Rust rule parser lives in the app; extensions supply declarative English rules and a sandboxed WASM action binary. The bundled `timers`/`notes`/`time` built-ins are the only rules-only packages allowed to use host built-in actions; external skills must ship their own WASM module and may only reference their own declared actions.
 
 ## Package layout
 
-All extensions use the same format and live as directories under `~/.local/share/sailfish-assistant/extensions/<id>/`. On first launch the app seeds three separate normal rules-only packages there — `timers`, `notes`, and `time` — (marker `.builtin-extensions.seeded` prevents re-seeding after user deletion; release-65/66 monolithic `core-en` is migrated away), so built-in and downloaded extensions appear and behave identically:
+All extensions use the same directory/package layout under `~/.local/share/sailfish-assistant/extensions/<id>/`. On first launch the app seeds three bundled rules-only packages — `timers`, `notes`, and `time` — (marker `.builtin-extensions.seeded` prevents re-seeding after user deletion; release-65/66 monolithic `core-en` is migrated away). Their IDs are reserved and their commands can only use that built-in's host actions. Every external/third-party skill must provide its own WASM action module and declare its own actions:
 
 ```text
 extensions/hello-example/
-  extension.toml       # id, name, version, description, runtime, optional entry + actions
-  commands.en.toml     # English parsing rules (optional)
-  extension.wasm       # optional WASM action binary
+  extension.toml       # id, name, version, description, runtime = "wasm", entry = "extension.wasm", actions
+  commands.en.toml     # English parsing rules referencing only this skill's actions
+  extension.wasm       # required sandboxed WASM action binary for external skills
 ```
 
 Example `extension.toml`:
@@ -78,7 +78,7 @@ reply = "Note {result.note.id} updated."
 - argument bindings map slots to action arguments: `"{duration.seconds}"`, `"{clock.hour}"`, `"{title|Timer}"` (fallback after `|`); an object slot can also be passed whole (`"{when}"`) for typed actions
 - reply template can use `{result....}` fields from action data; otherwise a built-in formatter is used for built-in actions
 
-**Host/skill boundary:** The parser, fuzzy fallback, typed parsers and built-in actions live in Rust on the host and are verified by the Rust compiler. Skills/extensions provide only declarative templates (lexicons/macros/patterns), optional WASM actions and manifest metadata; they do not ship parser code. When an extension is installed or loaded, the host validates it before accepting it: TOML syntax, unknown/recursive macros or lexicons, unknown slot types, duplicate commands, unknown actions, conflicting IDs/actions, and WASM/module errors all reject the install or show the extension in error state with the exact message in Extensions. Valid packages are plugged in immediately and reloaded live.
+**Host/skill boundary:** The parser, fuzzy fallback, typed parsers and host built-in actions live in Rust on the host and are verified by the Rust compiler. Skills/extensions provide only their own declarative templates (lexicons/macros/patterns scoped to their own file), their own WASM action binary, and manifest metadata; they do not ship parser code. An external skill may only reference actions declared in its own `actions` list and implemented by its own WASM module — referencing built-in actions (`notes_*`, `timers_*`, `system_*`) or another skill's actions is rejected, and built-in IDs (`timers`, `notes`, `time`) are reserved. There is deliberately no cross-skill dependency or shared action registry layer. When an extension is installed or loaded, the host validates it before accepting it: TOML syntax, unknown/recursive macros or lexicons, unknown slot types, duplicate commands, unknown/undeclared actions, built-in action conflicts, reserved IDs, conflicting action owners, and WASM/module errors all reject the install or show the extension in error state with the exact message in Extensions. Valid packages are plugged in immediately and reloaded live.
 
 Built-in actions available to any rule pack:
 
