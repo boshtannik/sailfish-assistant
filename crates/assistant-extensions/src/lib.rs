@@ -65,20 +65,24 @@ use crate::wasm::WasmExtension;
 struct BuiltinPackage {
     id: &'static str,
     manifest: &'static str,
+    template: fn() -> RulePack,
 }
 
 const BUILTIN_PACKAGES: &[BuiltinPackage] = &[
     BuiltinPackage {
-        id: "timers",
-        manifest: include_str!("../rules/timers.extension.toml"),
-    },
-    BuiltinPackage {
         id: "notes",
         manifest: include_str!("../rules/notes.extension.toml"),
+        template: crate::templates::notes_template,
     },
     BuiltinPackage {
         id: "time",
         manifest: include_str!("../rules/time.extension.toml"),
+        template: crate::templates::time_template,
+    },
+    BuiltinPackage {
+        id: "timers",
+        manifest: include_str!("../rules/timers.extension.toml"),
+        template: crate::templates::timers_template,
     },
 ];
 
@@ -543,7 +547,61 @@ impl ExtensionRuntime {
         self.extensions.clear();
         self.action_owners.clear();
         self.pending = None;
+        self.load_builtins();
         self.load_external();
+    }
+
+    fn load_builtins(&mut self) {
+        let deleted = read_deleted_builtins(&self.extensions_dir);
+        for package in BUILTIN_PACKAGES {
+            if deleted.contains(package.id) {
+                continue;
+            }
+            let manifest: ExtensionManifest = match toml::from_str(package.manifest) {
+                Ok(manifest) => manifest,
+                Err(error) => {
+                    eprintln!(
+                        "built-in extension `{}` manifest error: {error}",
+                        package.id
+                    );
+                    continue;
+                }
+            };
+            let compiled = match compile_pack(package.id, &(package.template)()) {
+                Ok(compiled) => compiled,
+                Err(error) => {
+                    eprintln!("built-in extension `{}` rules error: {error}", package.id);
+                    self.extensions.push(LoadedExtension {
+                        manifest,
+                        rules: Vec::new(),
+                        wasm: None,
+                        dir: None,
+                        error: Some(error),
+                    });
+                    continue;
+                }
+            };
+            if let Err(error) =
+                validate_extension_policy(&manifest, &compiled, false, &self.action_owners)
+            {
+                self.extensions.push(LoadedExtension {
+                    manifest,
+                    rules: Vec::new(),
+                    wasm: None,
+                    dir: None,
+                    error: Some(error),
+                });
+                continue;
+            }
+            self.rules.extend(compiled.clone());
+            self.extensions.push(LoadedExtension {
+                manifest,
+                rules: compiled,
+                wasm: None,
+                dir: None,
+                error: None,
+            });
+        }
     }
 
     fn load_external(&mut self) {
@@ -556,6 +614,13 @@ impl ExtensionRuntime {
             .collect();
         paths.sort();
         for dir in paths {
+            let id = dir
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or_default();
+            if is_reserved_builtin_id(id) {
+                continue;
+            }
             if let Err(error) = self.add_extension_dir(&dir) {
                 self.push_error_extension(&dir, error);
             }
@@ -744,6 +809,14 @@ impl ExtensionRuntime {
     }
 
     pub fn remove_extension(&mut self, id: &str) -> Result<String, String> {
+        if is_reserved_builtin_id(id) {
+            if !self.extensions.iter().any(|ext| ext.manifest.id == id) {
+                return Err(format!("extension `{id}` is not loaded"));
+            }
+            mark_builtin_deleted(&self.extensions_dir, id)?;
+            self.reload();
+            return Ok(id.to_string());
+        }
         let dir = self
             .extensions
             .iter()
@@ -2283,26 +2356,41 @@ impl ExtensionRuntime {
     }
 }
 
-const BUILTIN_SEED_GENERATION: &str = "builtin-rules-17";
+const BUILTIN_SEED_GENERATION: &str = "builtin-in-memory-1";
+const DELETED_BUILTINS_FILE: &str = ".deleted-builtins";
 
-fn builtin_commands_source(package: &BuiltinPackage) -> String {
-    let template = match package.id {
-        crate::templates::BUILTIN_TIMERS_ID => crate::templates::timers_template(),
-        crate::templates::BUILTIN_NOTES_ID => crate::templates::notes_template(),
-        crate::templates::BUILTIN_TIME_ID => crate::templates::time_template(),
-        other => {
-            eprintln!("unknown built-in package `{other}`");
-            RulePack::default()
-        }
-    };
-    toml::to_string(&template).unwrap_or_else(|error| {
-        eprintln!("serialize built-in `{}`: {error}", package.id);
-        String::new()
-    })
+fn read_deleted_builtins(extensions_dir: &Path) -> BTreeSet<String> {
+    fs::read_to_string(extensions_dir.join(DELETED_BUILTINS_FILE))
+        .map(|text| {
+            text.lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
+fn write_deleted_builtins(extensions_dir: &Path, deleted: &BTreeSet<String>) -> Result<(), String> {
+    let mut text = String::new();
+    for id in deleted {
+        text.push_str(id);
+        text.push('\n');
+    }
+    fs::write(extensions_dir.join(DELETED_BUILTINS_FILE), text)
+        .map_err(|error| format!("write deleted-builtin state: {error}"))
+}
+
+fn mark_builtin_deleted(extensions_dir: &Path, id: &str) -> Result<(), String> {
+    let mut deleted = read_deleted_builtins(extensions_dir);
+    deleted.insert(id.to_string());
+    write_deleted_builtins(extensions_dir, &deleted)
+}
+
+/// Prepare built-in state. Built-ins are now compiled directly from Rust
+/// templates in memory; this only migrates/removes legacy seeded package files
+/// and persists which built-ins the user deleted.
 fn seed_builtin_extensions(extensions_dir: &Path) {
-    // Migrate release 65/66 monolithic core-en to the split built-ins once.
     let legacy_marker = extensions_dir.join(".core-en.seeded");
     let legacy_dir = extensions_dir.join("core-en");
     if legacy_marker.exists() && legacy_dir.exists() {
@@ -2310,41 +2398,33 @@ fn seed_builtin_extensions(extensions_dir: &Path) {
     }
     let _ = fs::remove_file(&legacy_marker);
 
-    let marker = extensions_dir.join(".builtin-extensions.seeded");
-    let previous = fs::read_to_string(&marker).ok();
-    match previous {
-        None => {
-            // First run: seed every built-in as a normal extension package.
-            let _ = fs::create_dir_all(extensions_dir);
+    let deleted_path = extensions_dir.join(DELETED_BUILTINS_FILE);
+    if !deleted_path.exists() {
+        let had_legacy_seed = extensions_dir.join(".builtin-extensions.seeded").exists();
+        if had_legacy_seed {
+            let mut deleted = BTreeSet::new();
             for package in BUILTIN_PACKAGES {
                 let dir = extensions_dir.join(package.id);
-                if !dir.exists() && fs::create_dir_all(&dir).is_ok() {
-                    let _ = fs::write(dir.join("extension.toml"), package.manifest);
-                    let _ = fs::write(
-                        dir.join("commands.en.toml"),
-                        builtin_commands_source(package),
-                    );
+                if !dir.exists() {
+                    deleted.insert(package.id.to_string());
                 }
             }
-            let _ = fs::write(&marker, BUILTIN_SEED_GENERATION);
-        }
-        Some(text) if text.trim() == BUILTIN_SEED_GENERATION => {}
-        Some(_) => {
-            // Upgrade bundled rules only for built-in packages that still exist;
-            // user-deleted built-ins stay deleted, and downloaded extensions are untouched.
-            for package in BUILTIN_PACKAGES {
-                let dir = extensions_dir.join(package.id);
-                if dir.is_dir() {
-                    let _ = fs::write(dir.join("extension.toml"), package.manifest);
-                    let _ = fs::write(
-                        dir.join("commands.en.toml"),
-                        builtin_commands_source(package),
-                    );
-                }
-            }
-            let _ = fs::write(&marker, BUILTIN_SEED_GENERATION);
+            let _ = write_deleted_builtins(extensions_dir, &deleted);
+        } else {
+            let _ = write_deleted_builtins(extensions_dir, &BTreeSet::new());
         }
     }
+    // Drop legacy seeded package dirs; built-ins now live in memory.
+    for package in BUILTIN_PACKAGES {
+        let dir = extensions_dir.join(package.id);
+        if dir.exists() {
+            let _ = fs::remove_dir_all(&dir);
+        }
+    }
+    let _ = fs::write(
+        extensions_dir.join(".builtin-extensions.seeded"),
+        BUILTIN_SEED_GENERATION,
+    );
 }
 
 fn read_extension_dir(
@@ -3091,7 +3171,7 @@ mod tests {
     }
 
     #[test]
-    fn builtin_is_uniform_extension_and_can_be_deleted() {
+    fn builtin_templates_load_in_memory_and_can_be_deleted() {
         let dir = tempdir().unwrap();
         let mut runtime = test_runtime(dir.path());
         for id in ["timers", "notes", "time"] {
@@ -3099,25 +3179,18 @@ mod tests {
                 .summaries()
                 .into_iter()
                 .find(|item| item.id == id)
-                .unwrap_or_else(|| panic!("{id} seeded as normal extension"));
+                .unwrap_or_else(|| panic!("{id} loaded as built-in extension"));
             assert_eq!(summary.runtime, "rules");
             assert!(summary.error.is_none());
             assert!(!summary.commands.is_empty());
             assert!(!summary.actions.is_empty());
-            assert!(dir
-                .path()
-                .join("extensions")
-                .join(id)
-                .join("extension.toml")
-                .is_file());
+            assert!(!dir.path().join("extensions").join(id).exists());
         }
         runtime.remove_extension("time").unwrap();
         let missing = runtime.handle_text("what time is it?").unwrap();
         assert!(missing.reply.contains("don't know"));
-        // Other built-ins remain independent.
         let notes = runtime.handle_text("notes").unwrap();
         assert!(!notes.reply.contains("don't know"));
-        // Marker prevents reseeding after user deletion.
         let reloaded = test_runtime(dir.path());
         assert!(!reloaded.summaries().iter().any(|item| item.id == "time"));
         assert!(reloaded.summaries().iter().any(|item| item.id == "notes"));
@@ -3237,18 +3310,32 @@ mod tests {
     }
 
     #[test]
-    fn builtin_seed_upgrade_refreshes_existing_packages_only() {
+    fn legacy_seeded_builtin_dirs_migrate_to_memory_and_removed_builtins_stay_deleted() {
         let dir = tempdir().unwrap();
         let extensions = dir.path().join("extensions");
         fs::create_dir_all(extensions.join("notes")).unwrap();
         fs::write(extensions.join("notes/extension.toml"), "old").unwrap();
         fs::write(extensions.join("notes/commands.en.toml"), "old").unwrap();
-        fs::write(extensions.join(".builtin-extensions.seeded"), "seeded").unwrap();
+        fs::write(
+            extensions.join(".builtin-extensions.seeded"),
+            "builtin-rules-17",
+        )
+        .unwrap();
         seed_builtin_extensions(&extensions);
-        let upgraded = fs::read_to_string(extensions.join("notes/commands.en.toml")).unwrap();
-        assert!(upgraded.contains("note_append_latest"));
+        assert!(!extensions.join("notes").exists());
         assert!(!extensions.join("time").exists());
         assert!(!extensions.join("timers").exists());
+        assert_eq!(
+            fs::read_to_string(extensions.join(".deleted-builtins")).unwrap(),
+            "time\ntimers\n"
+        );
+        let runtime = test_runtime(dir.path());
+        let ids: Vec<String> = runtime
+            .summaries()
+            .into_iter()
+            .map(|item| item.id)
+            .collect();
+        assert_eq!(ids, vec!["notes".to_string()]);
     }
 
     #[test]

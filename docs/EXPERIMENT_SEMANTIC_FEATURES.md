@@ -105,15 +105,15 @@ error in matching or package install.
 - [x] Optional permissive mode: `GrammarMode::{Strict, Permissive}` and
       `rulesc generate --permissive` produce every raw expansion, while runtime
       matching remains permissive by default (poor grammar still matches).
-- [x] Add typed `RulePackBuilder`/`CommandBuilder` and migrate the timers template
-      into Rust (`templates::timers_template()`), verified structurally identical
-      to the TOML source; built-in seeding now exports the timers template from
-      Rust as TOML.
+- [x] Add typed `RulePackBuilder`/`CommandBuilder` and migrate the timers (and
+      notes/time/hello) templates into Rust; built-ins compile directly in memory
+      and no seeded built-in TOML files are written.
 - [x] Migrate remaining built-in templates (notes, time) and example template to
       typed Rust builders (`notes_template`, `time_template`,
-      `hello_example_template`); built-in seeding exports all three from Rust;
-      raw built-in `rules/*.commands.en.toml` files removed. External example
-      package keeps its TOML artifact, verified identical to the Rust template.
+      `hello_example_template`); built-ins are compiled directly in memory with
+      no seeded `commands.en.toml` files; raw built-in
+      `rules/*.commands.en.toml` files removed. External example package keeps
+      its TOML artifact, verified identical to the Rust template.
 
 ## Files touched on this branch
 

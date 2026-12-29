@@ -3,7 +3,7 @@
 
 ## Semantic features and constraints (merged from `experiment/semantic-features`)
 
-Merged into `master` and released in `0.1.0-95`. Runtime matching stays permissive; grammar checks are optional tooling/diagnostics.
+Merged into `master` and released in `0.1.0-96`. Runtime matching stays permissive; grammar checks are optional tooling/diagnostics.
 
 - [x] Start branch + initial `grammar.rs` prototype: article sound agreement, number/determiner compatibility, subject–auxiliary agreement, frame prepositions/verbs, tests.
 - [x] Attach feature annotations (`number`, `vowel_sound`, `animacy`) to standard/host feature overrides and local nouns via optional TOML `[features]`; expose merged feature table in `rules_ast` and `CompiledRules::features()`; annotate built-in timers/notes nouns.
@@ -15,8 +15,8 @@ Merged into `master` and released in `0.1.0-95`. Runtime matching stays permissi
 - [x] Build regression corpus of accepted/rejected generated examples (`tests/grammar_corpus.rs`) plus rulesc generate/grammar CLI test.
 - [x] Replace raw string literals in new match/matches blocks with constants/enums (`grammar.rs` words/articles/aux/frames/prefixes, `generator.rs` commands/groups/slots/parsers, `FrameId` enum, `GrammarIssueKind` enum).
 - [x] Make grammar filtering optional: `GrammarMode::{Strict, Permissive}`, `generate_sentences(source, mode)`, `generate_permissive_sentences`, and `rulesc generate --permissive`; runtime matcher remains permissive and poor grammar still matches (e.g. `set an timer`, `what did the timer are?`).
-- [x] Add typed `RulePackBuilder`/`CommandBuilder` and migrate timers template into Rust (`templates::timers_template()`), structurally verified against the TOML file; built-in seeding now generates timers `commands.en.toml` from the Rust template (TOML as export format).
-- [x] Migrate remaining built-in templates (notes, time) and example template to typed Rust builders (`notes_template`, `time_template`, `hello_example_template`); built-in seeding now exports all three from Rust and raw `rules/*.commands.en.toml` files were removed. Example package TOML remains as packaged external artifact verified identical to the Rust template.
+- [x] Add typed `RulePackBuilder`/`CommandBuilder` and migrate timers/notes/time templates + hello example into Rust (`templates::*_template()`), verified structurally identical to old TOML; built-ins now compile directly in memory and no seeded `commands.en.toml` files are written; raw built-in `rules/*.commands.en.toml` removed. External extensions still ship TOML+WASM packages.
+- [x] Removed seeded built-in package dirs/TOML files too: built-ins load in memory from Rust; `.deleted-builtins` persists deletions and legacy seeded dirs are migrated/removed. Example external package TOML remains as packaged artifact verified identical to Rust template.
 
 ## Documentation / contract
 
@@ -85,7 +85,7 @@ Merged into `master` and released in `0.1.0-95`. Runtime matching stays permissi
 
 - [x] Sailfish Silica frontend (`harbour-sailfish-assistant`): chat, model settings, About/Cover, launcher icon + desktop entry
 - [x] Sailfish timed backend for timers (live-tested on phone)
-- [x] RPM packaging / `mbuild` script (`sailfish-assistant-0.1.0-95.aarch64.rpm`, installed on phone; GUI, Models & voice and on-device models verified)
+- [x] RPM packaging / `mbuild` script (`sailfish-assistant-0.1.0-96.aarch64.rpm`, installed on phone; GUI, Models & voice and on-device models verified)
 - [x] Test headless binary on Xperia 10 IV (timed, notes, WASM package install)
 - [ ] On-device embedded LLM packaging/cross-build (PC feature works; HTTP adapter on Sailfish works)
 - [ ] Permissions/confirmation UI for dangerous plugin tools

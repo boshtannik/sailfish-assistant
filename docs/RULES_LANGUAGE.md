@@ -463,8 +463,8 @@ Predicate AST node kinds:
 ### Grammar diagnostics and constrained generation
 
 Built-in templates are now defined in Rust via typed `RulePackBuilder`/`CommandBuilder`
-and exported as `commands.en.toml` when seeded (TOML remains the external package
-format). Optional `[features]` annotations (`number`, `vowel_sound`, `animacy`) support
+and compiled directly in memory; no built-in `commands.en.toml` is seeded. TOML remains
+the external package/interchange format. Optional `[features]` annotations (`number`, `vowel_sound`, `animacy`) support
 non-rejecting grammar diagnostics and constrained generation:
 
 ```bash

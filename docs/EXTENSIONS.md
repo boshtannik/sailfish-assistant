@@ -6,7 +6,7 @@ The Sailfish Assistant PoC no longer uses an LLM or MCP tool-calling prompt in t
 
 ## Package layout
 
-All extensions use the same directory/package layout under `~/.local/share/sailfish-assistant/extensions/<id>/`. On first launch the app seeds three bundled rules-only packages — `timers`, `notes`, and `time` — (marker `.builtin-extensions.seeded` prevents re-seeding after user deletion; release-65/66 monolithic `core-en` is migrated away). Their IDs are reserved and their commands can only use that built-in's host actions. Every external/third-party skill must provide its own WASM action module and declare its own actions:
+External extensions use the directory/package layout under `~/.local/share/sailfish-assistant/extensions/<id>/`. The three bundled rules-only packages — `notes`, `time`, and `timers` — are defined in Rust (`templates.rs`) and loaded directly in memory; they no longer write `commands.en.toml`/`extension.toml` package dirs. Deleted built-ins are remembered in `.deleted-builtins` (legacy seeded built-in dirs are removed during migration). Their IDs are reserved and their commands can only use that built-in's host actions. Every external/third-party skill must provide its own WASM action module and declare its own actions:
 
 ```text
 extensions/hello-example/
@@ -62,6 +62,8 @@ reply = "{result.message}"
 if = 'all($polite, not(equals($name, "nobody")))'
 else = { reply = "I won't greet that name." }   # `otherwise` is an accepted alias
 ```
+
+**Built-in templates:** compiled from typed Rust builders in memory; external skills still ship `commands.en.toml` + `extension.wasm`. `extension.toml` remains package metadata for external skills.
 
 **Grammar diagnostics/generator:** `rulesc grammar [--json] [--strict] <file>` and
 `rulesc generate [--stats] [--permissive] <file>` preview grammar-aware warnings/generation;

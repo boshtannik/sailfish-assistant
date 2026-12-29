@@ -56,7 +56,7 @@ Current state: local models run via an **external local OpenAI-compatible server
 
 - [x] Sailfish `timed` backend for timers (`timedclient-qt5`, live-tested on Xperia 10 IV)
 - [x] Jolla Notes SQLite backend (`--notes-db`; default path on Sailfish; tested against Jolla Notes database)
-- [x] Headless + GUI RPM packaging and `mbuild.sh` (`sailfish-assistant-0.1.0-95.aarch64.rpm`, installed on Xperia 10 IV; Sailfish defaults auto-detected)
+- [x] Headless + GUI RPM packaging and `mbuild.sh` (`sailfish-assistant-0.1.0-96.aarch64.rpm`, installed on Xperia 10 IV; Sailfish defaults auto-detected)
 - [ ] On-device embedded LLM runtime packaging (PC feature works; aarch64 cross-build/packaging open; HTTP adapter works on Sailfish)
 - [x] Sailfish Silica GUI (`harbour-sailfish-assistant`): chat UI, explicit deterministic command fast path (D-044) + LLM free-form tool loop with on-device candle model, Models & voice, About/Cover, launcher icon + desktop entry (installed and visually verified on Xperia 10 IV via generic booster)
 - [ ] Sailfish permission/confirmation UI for dangerous tools (current built-in tools need no per-call sheet)
