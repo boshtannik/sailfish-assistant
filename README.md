@@ -2,7 +2,7 @@
 
 A fully local assistant for Sailfish OS: a local LLM core with a text-first interface, extensible through community MCP plugins that safely control the phone through host capabilities.
 
-**Status:** Sailfish Assistant app implemented: Sailfish Silica GUI with chat UI, model settings and about page, shared `timers`/Jolla Notes capabilities, text-first core, contract + multi-version registry, built-in plugins, `mcp-lint`, local OpenAI-compatible HTTP adapter, optional embedded `llama-cpp-2` backend, WASM SDK + proc macros + compiled example plugin, native fallback, persistent install registry/grants, Sailfish `timed` backend, launcher icon generator, aarch64 RPM with GUI + CLI (live-tested on Xperia 10 IV).
+**Status:** Sailfish Assistant app implemented and installed: Sailfish Silica GUI with chat, Russian/English timer & note commands, downloadable on-device assistant models (pure-Rust candle GGUF inference), on-device speech recognition (whisper.cpp) and speech synthesis (piper), Models & voice manager, shared `timers`/Jolla Notes capabilities, text-first core, contract + multi-version registry, built-in plugins, `mcp-lint`, local OpenAI-compatible HTTP adapter for CLI, optional embedded `llama-cpp-2` backend, WASM SDK + proc macros + compiled example plugin, native fallback, persistent install registry/grants, Sailfish `timed` backend, launcher icon generator, aarch64 RPM with GUI + CLI (live-tested on Xperia 10 IV).
 > **LLM note:** inference can run via an **external local OpenAI-compatible server** over loopback HTTP, or via the optional **embedded llama.cpp** backend (`--features embedded-llama`, PC-verified). Embedded Sailfish aarch64 packaging is not yet included in the RPM.
 
 This is a clean start. The earlier `glas` design is not carried forward as an architectural constraint.
@@ -24,6 +24,7 @@ This is a clean start. The earlier `glas` design is not carried forward as an ar
    - `notes` — operate on Sailfish OS Jolla Notes SQLite notes: list, search, get, create, append (no delete in v1)
 4. `mcp-lint` — strict contract validator / documentation generator for MCP packages.
 5. Sailfish launcher icon generated per build from the standard leaf shape + random gradient + AI spark glyph.
+6. Models & voice manager: curated downloadable assistant (LLM) models, speech recognition models and speech voices; no server URL/port setup exposed to the user.
 
 ## Documentation
 
@@ -130,7 +131,14 @@ Current prototype layout:
 - `harbour-sailfish-assistant` — Sailfish Silica GUI app with launcher icon and desktop entry;
 - `sailfish-assistant` — headless CLI.
 
-The app uses Sailfish OS data paths transparently: timers go to Sailfish `timed`, notes read/write the Jolla Notes SQLite DB, and conversation/package state lives in `~/.local/share/sailfish-assistant`. The launcher entry declares `X-Nemo-Application-Type=generic` so Sailfish launches the Rust/QML binary through the generic booster (verified with the icon and full UI on Xperia 10 IV). Model settings in the app accept a local OpenAI-compatible loopback server; without one the built-in dev commands (`timer`, `notes`, `note new`, etc.) work out of the box. For icon generation, `tools/gen-icon.py --final` is called on every build with a random gradient and the AI spark glyph; pass `--no-icon` to `./mbuild.sh` to keep the current icon files.
+The app uses Sailfish OS data paths transparently: timers go to Sailfish `timed`, notes read/write the Jolla Notes SQLite DB, and conversation/package/state lives in `~/.local/share/sailfish-assistant`. The launcher entry declares `X-Nemo-Application-Type=generic` so Sailfish launches the Rust/QML binary through the generic booster (verified with the icon and full UI on Xperia 10 IV).
+
+**Models & voice** replaces the old server-URL model form: the user sees a plain list of downloadable models with size, description and Download / Use / Remove actions:
+- Assistant: Qwen2.5 0.5B Instruct or 1.5B Instruct (GGUF, on-device via candle);
+- Speech recognition: Whisper Small (multilingual), Small Q5 or Tiny Q5 (`whisper-cli`);
+- Speech synthesis: Russian Ruslan/Irina or English Lessac voices (`piper`).
+
+Models already downloaded by `harbour-opencode` are reused read-only, so nothing is downloaded twice. Simple commands such as «поставь таймер на 5 минут», «поставь таймер на 5 секунд», «создай заметку …», `timer 300 Tea`, `notes` are routed deterministically in Russian/English even before any model is downloaded or when a small model is weak. Holding the microphone button records and transcribes speech into the chat; the speaker icon on an answer (or the “Speak replies aloud” switch) plays synthesized speech. App logs are in `~/.cache/harbour-sailfish-assistant/app.log`. For icon generation, `tools/gen-icon.py --final` is called on every build with a random gradient and the AI spark glyph; pass `--no-icon` to `./mbuild.sh` to keep the current icon files.
 
 ## Inspirations
 

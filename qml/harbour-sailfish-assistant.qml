@@ -1,4 +1,5 @@
 import QtQuick 2.6
+import QtMultimedia 5.4
 import Sailfish.Silica 1.0
 import "pages"
 
@@ -7,15 +8,27 @@ ApplicationWindow {
     allowedOrientations: Orientation.Portrait
 
     property var messages: []
+    property var models: []
     property string modelStatusText: ""
     property string errorText: ""
-    property var modelConfig: ({})
-    property bool embeddedSupported: false
     property bool busy: false
+    property bool listening: false
+    property bool transcribing: false
+    property bool autoSpeak: true
+    property string ttsFile: ""
+    property string lastTtsFile: ""
 
     property Component mainPage: Component { MainPage { } }
-    property Component settingsPage: Component { SettingsPage { } }
+    property Component modelsPage: Component { ModelsPage { } }
     property Component aboutPage: Component { AboutPage { } }
+
+    MediaPlayer {
+        id: ttsPlayer
+        onError: {
+            if (typeof bridge !== "undefined")
+                bridge.clear_error()
+        }
+    }
 
     function refresh() {
         if (typeof bridge === "undefined") return
@@ -25,22 +38,33 @@ ApplicationWindow {
         if (JSON.stringify(parsedMessages) !== JSON.stringify(messages))
             messages = parsedMessages
 
+        var parsedModels = []
+        try { parsedModels = JSON.parse(bridge.models_json) } catch (e) { parsedModels = [] }
+        if (JSON.stringify(parsedModels) !== JSON.stringify(models))
+            models = parsedModels
+
         modelStatusText = bridge.model_status
         errorText = bridge.error
-        embeddedSupported = bridge.embedded_supported
+        busy = bridge.busy
+        listening = bridge.listening
+        transcribing = bridge.transcribing
+        autoSpeak = bridge.auto_speak
 
-        var cfg = ({})
-        try { cfg = JSON.parse(bridge.model_config) } catch (e) { cfg = ({}) }
-        modelConfig = cfg
+        if (bridge.tts_file !== "" && bridge.tts_file !== lastTtsFile) {
+            lastTtsFile = bridge.tts_file
+            ttsPlayer.stop()
+            ttsPlayer.source = "file://" + bridge.tts_file
+            ttsPlayer.play()
+        }
     }
 
     function sendText(text) {
         var message = ("" + text).trim()
-        if (message.length === 0 || busy) return
-        busy = true
+        if (message.length === 0 || busy || listening || transcribing) return
         errorText = ""
-        sendDelay.message = message
-        sendDelay.restart()
+        if (typeof bridge !== "undefined")
+            bridge.send_message(message)
+        refresh()
     }
 
     function clearChat() {
@@ -49,28 +73,72 @@ ApplicationWindow {
         refresh()
     }
 
-    function saveModelConfig(url, modelName, ggufPath) {
-        if (typeof bridge === "undefined") return "Bridge unavailable"
-        var result = "" + bridge.set_model_config(url, modelName, ggufPath)
-        refresh()
-        return result
-    }
-
     function clearError() {
         errorText = ""
         if (typeof bridge !== "undefined") bridge.clear_error()
     }
 
+    function downloadModel(id) {
+        if (typeof bridge === "undefined") return
+        bridge.download_model(id)
+        refresh()
+    }
+
+    function cancelDownload(id) {
+        if (typeof bridge === "undefined") return
+        bridge.cancel_download(id)
+    }
+
+    function selectModel(id) {
+        if (typeof bridge === "undefined") return
+        bridge.select_model(id)
+        refresh()
+    }
+
+    function deleteModel(id) {
+        if (typeof bridge === "undefined") return
+        bridge.delete_model(id)
+        refresh()
+    }
+
+    function setAutoSpeak(enabled) {
+        if (typeof bridge === "undefined") return
+        bridge.set_auto_speak(enabled)
+        refresh()
+    }
+
+    function startRecording() {
+        if (typeof bridge === "undefined") return
+        ttsPlayer.stop()
+        bridge.start_recording()
+        refresh()
+    }
+
+    function stopRecording() {
+        if (typeof bridge === "undefined") return
+        bridge.stop_recording()
+        refresh()
+    }
+
+    function speakMessage(text) {
+        if (typeof bridge === "undefined") return
+        ttsPlayer.stop()
+        bridge.speak_text(text)
+    }
+
+    function stopSpeech() {
+        ttsPlayer.stop()
+    }
+
     Timer {
-        id: sendDelay
-        interval: 20
-        repeat: false
-        property string message: ""
+        interval: 250
+        running: true
+        repeat: true
         onTriggered: {
-            if (typeof bridge !== "undefined")
-                bridge.send_message(sendDelay.message)
-            app.refresh()
-            app.busy = false
+            if (typeof bridge !== "undefined") {
+                bridge.poll()
+                app.refresh()
+            }
         }
     }
 

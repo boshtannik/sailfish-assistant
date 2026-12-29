@@ -5,6 +5,9 @@ members = [
     "crates/assistant-contract",
     "crates/assistant-core",
     "crates/assistant-capabilities",
+    "crates/assistant-intents",
+    "crates/assistant-models",
+    "crates/assistant-voice",
     "crates/assistant-plugins",
     "crates/assistant-llm",
     "crates/assistant-wasm",
@@ -24,6 +27,7 @@ rust-version = "1.85"
 
 [workspace.dependencies]
 anyhow = "1"
+log = "0.4"
 clap = { version = "4", features = ["derive"] }
 proc-macro2 = "1"
 quote = "1"

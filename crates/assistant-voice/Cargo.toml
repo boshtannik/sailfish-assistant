@@ -1,0 +1,13 @@
+[package]
+name = "assistant-voice"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Local voice helpers: parec recording, whisper.cpp STT and piper TTS"
+
+[dependencies]
+log.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

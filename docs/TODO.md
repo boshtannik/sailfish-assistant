@@ -67,11 +67,11 @@
 
 - [x] Sailfish Silica frontend (`harbour-sailfish-assistant`): chat, model settings, About/Cover, launcher icon + desktop entry
 - [x] Sailfish timed backend for timers (live-tested on phone)
-- [x] RPM packaging / `mbuild` script (`sailfish-assistant-0.1.0-46.aarch64.rpm`, installed on phone; GUI icon + full UI verified)
+- [x] RPM packaging / `mbuild` script (`sailfish-assistant-0.1.0-52.aarch64.rpm`, installed on phone; GUI, Models & voice and on-device models verified)
 - [x] Test headless binary on Xperia 10 IV (timed, notes, WASM package install)
 - [ ] On-device embedded LLM packaging/cross-build (PC feature works; HTTP adapter on Sailfish works)
 - [ ] Permissions/confirmation UI for dangerous plugin tools
-- [ ] Voice later: local STT (whisper.cpp or similar) + TTS (piper or similar)
+- [x] Voice: local STT (`whisper-cli`) + TTS (`piper`), model download/reuse, hold-to-talk and auto/button spoken replies
 
 ## Open questions
 

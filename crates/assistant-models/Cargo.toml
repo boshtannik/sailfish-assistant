@@ -1,0 +1,11 @@
+[package]
+name = "assistant-models"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Curated downloadable on-device assistant, speech and voice model catalog"
+
+[dependencies]
+
+[dev-dependencies]
+tempfile.workspace = true

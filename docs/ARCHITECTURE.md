@@ -71,7 +71,7 @@ Requirements:
 ### 3. Frontends
 
 - **CLI:** `assistant-cli` / `sailfish-assistant` text frontend for PC and headless phone use.
-- **Sailfish app:** `harbour-sailfish-assistant` QML/Silica GUI (`gui/`, `qml/`) with chat, model settings, About and cover pages, launcher icon + desktop entry (launched via Sailfish generic booster `X-Nemo-Application-Type=generic`).
+- **Sailfish app:** `harbour-sailfish-assistant` QML/Silica GUI (`gui/`, `qml/`) with chat, Models & voice, About and cover pages, launcher icon + desktop entry (launched via Sailfish generic booster `X-Nemo-Application-Type=generic`). Models & voice exposes curated downloadable assistant/STT/TTS models; chat runs deterministic `assistant-intents` first, then the on-device candle GGUF model in a background worker; voice uses `parec` → `whisper-cli` → text and `piper` → WAV → QtMultimedia playback (`assistant-voice`).
 - **later:** push-to-talk, local STT/TTS.
 - Voice is only an input/output channel; permissions and policy remain in the host.
 

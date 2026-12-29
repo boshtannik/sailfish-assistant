@@ -14,6 +14,10 @@ const FIELD_ARGUMENTS: &str = "arguments";
 const FIELD_CONTENT: &str = "content";
 const FIELD_TEXT: &str = "text";
 
+#[cfg(feature = "candle")]
+pub mod candle;
+#[cfg(feature = "candle")]
+pub use candle::{CandleConfig, CandleModel, CandleSetupError};
 #[cfg(feature = "embedded-llama")]
 pub mod embedded;
 #[cfg(feature = "embedded-llama")]

@@ -54,10 +54,31 @@ Page {
                 width: parent.width - 2 * Theme.horizontalPageMargin
                 spacing: Theme.paddingSmall
 
-                Label {
-                    text: modelData.role === "user" ? qsTr("You") : qsTr("Assistant")
-                    color: Theme.highlightColor
-                    font.pixelSize: Theme.fontSizeExtraSmall
+                Item {
+                    width: parent.width
+                    height: roleLabel.height
+
+                    Label {
+                        id: roleLabel
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: modelData.role === "user" ? qsTr("You") : qsTr("Assistant")
+                        color: Theme.highlightColor
+                        font.pixelSize: Theme.fontSizeExtraSmall
+                    }
+
+                    IconButton {
+                        visible: modelData.role === "assistant"
+                        anchors {
+                            right: parent.right
+                            verticalCenter: parent.verticalCenter
+                        }
+                        width: Theme.itemSizeExtraSmall
+                        height: Theme.itemSizeExtraSmall
+                        icon.source: "image://theme/icon-m-speaker-on"
+                        icon.sourceSize.width: Theme.iconSizeSmall
+                        icon.sourceSize.height: Theme.iconSizeSmall
+                        onClicked: app.speakMessage(modelData.text)
+                    }
                 }
 
                 Label {
@@ -80,12 +101,12 @@ Page {
 
         PullDownMenu {
             MenuItem {
-                text: qsTr("About")
-                onClicked: pageStack.push(app.aboutPage)
+                text: qsTr("Models & voice")
+                onClicked: pageStack.push(app.modelsPage)
             }
             MenuItem {
-                text: qsTr("Model settings")
-                onClicked: pageStack.push(app.settingsPage)
+                text: qsTr("About")
+                onClicked: pageStack.push(app.aboutPage)
             }
             MenuItem {
                 text: qsTr("New chat")
@@ -96,9 +117,7 @@ Page {
         ViewPlaceholder {
             enabled: app.messages.length === 0
             text: qsTr("Your local assistant")
-            hintText: app.modelStatusText.indexOf("Dev model") >= 0
-                      ? qsTr("Try: timer 300 Tea break · note new Buy milk · notes")
-                      : qsTr("Ask in natural language or use built-in commands")
+            hintText: qsTr("Try: «поставь таймер на 5 минут» or download an assistant model in Models")
         }
 
         VerticalScrollDecorator {}
@@ -135,27 +154,60 @@ Page {
                 font.pixelSize: Theme.fontSizeExtraSmall
             }
 
+            Label {
+                width: parent.width
+                visible: app.listening || app.transcribing
+                text: app.listening
+                      ? qsTr("Listening… release to send")
+                      : qsTr("Recognizing speech…")
+                color: Theme.highlightColor
+                font.pixelSize: Theme.fontSizeExtraSmall
+            }
+
             Row {
                 width: parent.width
                 spacing: Theme.paddingSmall
 
+                IconButton {
+                    id: micButton
+                    width: Theme.itemSizeMedium
+                    height: Theme.itemSizeMedium
+                    anchors.verticalCenter: parent.verticalCenter
+                    enabled: !app.busy && !app.transcribing
+                    highlighted: app.listening
+                    icon.source: app.listening
+                                 ? "image://theme/icon-m-mic-mute"
+                                 : "image://theme/icon-m-mic"
+                    icon.sourceSize.width: Theme.iconSizeMedium
+                    icon.sourceSize.height: Theme.iconSizeMedium
+                    onPressed: app.startRecording()
+                    onReleased: app.stopRecording()
+                }
+
                 TextField {
                     id: input
-                    width: parent.width - sendButton.width - parent.spacing
+                    width: parent.width - micButton.width - sendButton.width - 2 * parent.spacing
                     anchors.verticalCenter: parent.verticalCenter
-                    placeholderText: app.busy ? qsTr("Thinking…") : qsTr("Message or command")
+                    placeholderText: app.busy
+                                     ? qsTr("Thinking…")
+                                     : (app.listening
+                                        ? qsTr("Listening…")
+                                        : (app.transcribing ? qsTr("Recognizing…") : qsTr("Message")))
                     enabled: !app.busy
                     EnterKey.enabled: text.trim().length > 0 && !app.busy
                     EnterKey.iconSource: "image://theme/icon-m-enter-accept"
                     EnterKey.onClicked: page.submit()
                 }
 
-                Button {
+                IconButton {
                     id: sendButton
+                    width: Theme.itemSizeMedium
+                    height: Theme.itemSizeMedium
                     anchors.verticalCenter: parent.verticalCenter
-                    preferredWidth: Theme.buttonWidthExtraSmall
-                    text: qsTr("Send")
-                    enabled: input.text.trim().length > 0 && !app.busy
+                    enabled: input.text.trim().length > 0 && !app.busy && !app.listening && !app.transcribing
+                    icon.source: "image://theme/icon-m-send"
+                    icon.sourceSize.width: Theme.iconSizeMedium
+                    icon.sourceSize.height: Theme.iconSizeMedium
                     onClicked: page.submit()
                 }
             }
@@ -163,8 +215,8 @@ Page {
             BusyIndicator {
                 anchors.horizontalCenter: parent.horizontalCenter
                 size: BusyIndicatorSize.Small
-                visible: running
-                running: app.busy
+                visible: app.busy || app.transcribing
+                running: app.busy || app.transcribing
             }
         }
     }

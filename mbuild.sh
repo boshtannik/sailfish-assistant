@@ -80,9 +80,39 @@ docker run --rm \
   tar -cf - \
     --exclude=./.git \
     --exclude=./target \
+    --exclude=./gui/target \
     --exclude=./examples/native-example-plugin/package/bin \
+    --exclude=./sailfish-assistant-*.rpm \
     . | tar -xf - -C ~/sailfish-assistant-build
   cd ~/sailfish-assistant-build
+  # whisper.cpp (STT) source cache + FUTO --audio-ctx patch.
+  WHISPER_DIR="$HOME/cargo-cache/whisper.cpp-aarch64"
+  if [ ! -d "$WHISPER_DIR" ]; then
+    rm -rf /tmp/whisper-sa
+    mkdir -p /tmp/whisper-sa
+    curl -fsSL -o /tmp/whisper-sa.tar.gz \
+      "https://github.com/ggml-org/whisper.cpp/archive/refs/tags/v1.5.4.tar.gz"
+    tar -xzf /tmp/whisper-sa.tar.gz -C /tmp/whisper-sa
+    rm -rf "$WHISPER_DIR"
+    mv /tmp/whisper-sa/whisper.cpp-1.5.4 "$WHISPER_DIR"
+    rm -rf /tmp/whisper-sa /tmp/whisper-sa.tar.gz
+  fi
+  mkdir -p third_party
+  ln -sfn "$WHISPER_DIR" third_party/whisper.cpp
+  if ! grep -qF -- "--audio-ctx" third_party/whisper.cpp/examples/main/main.cpp; then
+    patch -p1 -d third_party/whisper.cpp < /src/packaging/whisper-cli-audio-ctx.patch
+  fi
+  # Piper (TTS): prebuilt static aarch64 release.
+  PIPER_DIR="$HOME/cargo-cache/piper-aarch64"
+  if [ ! -e "$PIPER_DIR/piper/piper" ]; then
+    curl -fsSL -o /tmp/piper-aarch64.tar.gz \
+      "https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_linux_aarch64.tar.gz"
+    rm -rf "$PIPER_DIR"
+    mkdir -p "$PIPER_DIR"
+    tar -xzf /tmp/piper-aarch64.tar.gz -C "$PIPER_DIR"
+    rm -f /tmp/piper-aarch64.tar.gz
+  fi
+  test -x "$PIPER_DIR/piper/piper"
   mb2 -n -t '"$TARGET"' --no-snapshot=force build
   echo "=== RPM ($MBUILD_MODE) ==="
   ls -l RPMS/*.rpm

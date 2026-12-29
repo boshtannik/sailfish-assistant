@@ -23,9 +23,12 @@ anyhow = "1"
 assistant-capabilities = { path = "../crates/assistant-capabilities" }
 assistant-contract = { path = "../crates/assistant-contract" }
 assistant-core = { path = "../crates/assistant-core" }
-assistant-llm = { path = "../crates/assistant-llm" }
+assistant-intents = { path = "../crates/assistant-intents" }
+assistant-llm = { path = "../crates/assistant-llm", features = ["candle"] }
+assistant-models = { path = "../crates/assistant-models" }
 assistant-native = { path = "../crates/assistant-native" }
 assistant-plugins = { path = "../crates/assistant-plugins" }
+assistant-voice = { path = "../crates/assistant-voice" }
 assistant-wasm = { path = "../crates/assistant-wasm" }
 log = { version = "0.4", features = ["std"] }
 qmetaobject = { path = "../vendor/qmetaobject-sfos-rs/qmetaobject" }

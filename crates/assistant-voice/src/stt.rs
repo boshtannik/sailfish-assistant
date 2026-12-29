@@ -1,0 +1,174 @@
+//! Speech-to-text through the `whisper-cli` helper.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use thiserror::Error;
+
+use crate::wav;
+
+#[derive(Debug, Error)]
+pub enum SttError {
+    #[error("whisper-cli not found at {0}")]
+    NotFound(PathBuf),
+    #[error("whisper-cli failed: {0}")]
+    Run(String),
+    #[error("no speech detected")]
+    NoSpeech,
+}
+
+pub struct WhisperStt {
+    bin: PathBuf,
+    model: PathBuf,
+    lang: String,
+    threads: usize,
+}
+
+impl WhisperStt {
+    pub fn new(bin: impl Into<PathBuf>, model: impl Into<PathBuf>) -> Self {
+        let threads = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4)
+            .clamp(1, 8);
+        Self {
+            bin: bin.into(),
+            model: model.into(),
+            lang: "auto".into(),
+            threads,
+        }
+    }
+
+    pub fn with_lang(mut self, lang: impl Into<String>) -> Self {
+        self.lang = lang.into();
+        self
+    }
+
+    pub fn with_threads(mut self, threads: usize) -> Self {
+        self.threads = threads.max(1);
+        self
+    }
+
+    fn run(&self, wav: &Path, ctx: u32) -> Result<String, SttError> {
+        let mut cmd = Command::new(&self.bin);
+        cmd.arg("-m")
+            .arg(&self.model)
+            .arg("-f")
+            .arg(wav)
+            .arg("-l")
+            .arg(&self.lang)
+            .arg("-t")
+            .arg(self.threads.to_string())
+            .arg("-nt");
+        if ctx > 0 {
+            cmd.arg("-c").arg(ctx.to_string());
+        }
+        let out = cmd
+            .output()
+            .map_err(|e| SttError::Run(format!("{}: {e}", self.bin.display())))?;
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            return Err(SttError::Run(if err.is_empty() {
+                format!("whisper-cli exited with {}", out.status)
+            } else {
+                err
+            }));
+        }
+        Ok(clean_stdout(&String::from_utf8_lossy(&out.stdout)))
+    }
+
+    pub fn transcribe(&self, wav: &Path) -> Result<String, SttError> {
+        if !self.bin.exists() {
+            return Err(SttError::NotFound(self.bin.clone()));
+        }
+        let ctx = wav::audio_ctx_for(wav).unwrap_or(0);
+        let mut text = self.run(wav, ctx)?;
+        if text.trim().is_empty() {
+            let padded = std::env::temp_dir().join(format!(
+                "sailfish-assistant-stt-{}-{}.wav",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0)
+            ));
+            if matches!(wav::pad_to_min_duration(wav, &padded, 1.2), Ok(true)) {
+                let retry = self.run(&padded, ctx);
+                let _ = std::fs::remove_file(&padded);
+                text = retry?;
+            }
+        }
+        if text.trim().is_empty() {
+            text = self.run(wav, 0)?;
+        }
+        if is_no_speech(&text) {
+            return Err(SttError::NoSpeech);
+        }
+        Ok(text)
+    }
+}
+
+fn clean_stdout(raw: &str) -> String {
+    raw.lines()
+        .filter(|line| {
+            let line = line.trim_start();
+            !line.is_empty()
+                && !line.starts_with("whisper_")
+                && !line.starts_with("main:")
+                && !line.starts_with("system_info:")
+        })
+        .map(str::trim)
+        .collect::<Vec<_>>()
+        .join(" ")
+        .trim()
+        .to_string()
+}
+
+pub fn is_no_speech(text: &str) -> bool {
+    let t = text.trim();
+    if t.is_empty() {
+        return true;
+    }
+    const BARE: &[&str] = &[
+        "no speech",
+        "nospeech",
+        "no audio",
+        "[blank_audio]",
+        "(blank_audio)",
+    ];
+    if BARE.iter().any(|b| t.eq_ignore_ascii_case(b)) {
+        return true;
+    }
+    let mut outside = String::new();
+    let mut depth = 0u32;
+    let mut bracket = 0u32;
+    for ch in t.chars() {
+        match ch {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            '[' => bracket += 1,
+            ']' => bracket = bracket.saturating_sub(1),
+            _ if depth == 0 && bracket == 0 => outside.push(ch),
+            _ => {}
+        }
+    }
+    outside.trim().is_empty()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recognizes_empty_and_silence_markers() {
+        assert!(is_no_speech(""));
+        assert!(is_no_speech("[BLANK_AUDIO]"));
+        assert!(is_no_speech("(music)"));
+        assert!(!is_no_speech("поставь таймер на 5 секунд"));
+    }
+
+    #[test]
+    fn cleans_whisper_diagnostics() {
+        let raw = "whisper_init_from_file: loading\nmain: processing\n таймер на пять секунд\n";
+        assert_eq!(clean_stdout(raw), "таймер на пять секунд");
+    }
+}

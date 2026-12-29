@@ -24,11 +24,57 @@ impl Model for DevModel {
             Some(TranscriptItem::ToolResult { name, result }) => {
                 Ok(ModelAction::Reply(format_tool_result(name, result)))
             }
-            Some(TranscriptItem::User(text)) => Ok(parse_user_intent(text)),
+            Some(TranscriptItem::User(text)) => {
+                Ok(assistant_intents::parse(text).unwrap_or_else(|| parse_user_intent(text)))
+            }
             _ => Ok(ModelAction::Reply(
                 "I'm ready. Set a timer or write a note.".to_string(),
             )),
         }
+    }
+}
+
+/// Routes unambiguous commands directly to tools, then delegates free-form
+/// conversation to the selected on-device model (or the dev model).
+pub struct IntentModel {
+    inner: Box<dyn Model + Send>,
+}
+
+impl IntentModel {
+    pub fn wrap(inner: Box<dyn Model + Send>) -> Box<dyn Model + Send> {
+        Box::new(Self { inner })
+    }
+}
+
+impl Model for IntentModel {
+    fn next_action(&mut self, context: &ModelContext<'_>) -> Result<ModelAction, ModelError> {
+        match context.transcript.last() {
+            Some(TranscriptItem::User(text)) => {
+                if let Some(action) = assistant_intents::parse(text) {
+                    return Ok(action);
+                }
+            }
+            Some(TranscriptItem::ToolResult { name, result }) => {
+                // Deterministic commands are answered locally too: don't make a
+                // simple timer wait for an LLM to summarise the tool result.
+                let intent_command = context
+                    .transcript
+                    .iter()
+                    .rev()
+                    .find_map(|item| match item {
+                        TranscriptItem::User(text) => {
+                            Some(assistant_intents::parse(text).is_some())
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or(false);
+                if intent_command {
+                    return Ok(ModelAction::Reply(format_tool_result(name, result)));
+                }
+            }
+            _ => {}
+        }
+        self.inner.next_action(context)
     }
 }
 
@@ -113,7 +159,7 @@ fn parse_user_intent(text: &str) -> ModelAction {
         );
     }
     reply(
-        "I don't understand that command yet. Try `timer 300 Tea break`, `notes`, or `note new Buy milk`. Connect a local LLM in Model settings for natural language.",
+        "I don't understand that yet. Try «поставь таймер на 5 минут», «создай заметку Купить молоко» or download an assistant model in Models for free-form conversation.",
     )
 }
 
@@ -137,7 +183,7 @@ fn reply(text: &str) -> ModelAction {
     ModelAction::Reply(text.to_string())
 }
 
-fn format_tool_result(name: &str, result: &assistant_contract::ToolResult) -> String {
+pub fn format_tool_result(name: &str, result: &assistant_contract::ToolResult) -> String {
     let Some(tool) = BuiltinTool::parse(name) else {
         return format_generic(name, result);
     };

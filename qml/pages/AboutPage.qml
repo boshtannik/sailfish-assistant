@@ -30,7 +30,7 @@ Page {
                 x: Theme.horizontalPageMargin
                 width: parent.width - 2 * Theme.horizontalPageMargin
                 wrapMode: Text.Wrap
-                text: qsTr("Fully local assistant for Sailfish OS. Timers use the Sailfish Clock/timed service, notes use the Jolla Notes database, and plugins run through the assistant MCP runtime.")
+                text: qsTr("Fully local assistant for Sailfish OS. Timers use the Sailfish Clock/timed service, notes use the Jolla Notes database, and plugins run through the assistant MCP runtime. Assistant and voice models are downloaded on demand from Models & voice.")
                 color: Theme.primaryColor
             }
 
@@ -38,7 +38,16 @@ Page {
                 x: Theme.horizontalPageMargin
                 width: parent.width - 2 * Theme.horizontalPageMargin
                 wrapMode: Text.Wrap
-                text: qsTr("Built-in dev commands: timer <seconds> <title>, timers, timer cancel <id>, note new <text>, note append <id> | <text>, notes, notes search <query>, note get <id>, help timers, help notes.")
+                text: qsTr("Built-in commands (Russian or English): «поставь таймер на 5 минут», «таймеры», «отмени таймер <id>», «создай заметку <text>», «найди заметку <text>», «заметки».")
+                color: Theme.secondaryColor
+                font.pixelSize: Theme.fontSizeExtraSmall
+            }
+
+            Label {
+                x: Theme.horizontalPageMargin
+                width: parent.width - 2 * Theme.horizontalPageMargin
+                wrapMode: Text.Wrap
+                text: qsTr("Voice: hold the microphone button to dictate, tap the speaker icon to hear an answer, or enable automatic spoken replies in Models & voice.")
                 color: Theme.secondaryColor
                 font.pixelSize: Theme.fontSizeExtraSmall
             }

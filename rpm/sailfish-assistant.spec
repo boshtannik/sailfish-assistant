@@ -1,12 +1,13 @@
 Name:       sailfish-assistant
 Summary:    Local assistant app and CLI for Sailfish OS
 Version:    0.1.0
-Release:    46
+Release:    52
 Group:      Applications/System
 License:    MIT
 URL:        https://github.com/boshtannik/sailfish-assistant
 Source0:    %{name}-%{version}.tar.bz2
 Requires:   sailfishsilica-qt5 >= 0.10.9
+Requires:   qt5-qtmultimedia
 BuildRequires: rust
 BuildRequires: cargo
 BuildRequires: pkgconfig(Qt5Core)
@@ -35,8 +36,18 @@ export AR_aarch64_unknown_linux_gnu=aarch64-meego-linux-gnu-ar
 export QMAKE=/usr/lib64/qt5/bin/qmake
 export CARGO_TARGET_DIR=/home/mersdk/cargo-cache/cargo/release
 export RUSTFLAGS="-Clink-arg=-Wl,-z,relro,-z,now -Clink-arg=-Wl,--export-dynamic-symbol=main -Ccodegen-units=1"
-cargo build --release -p assistant-cli --bin assistant-cli -j 1
-cargo build --manifest-path gui/Cargo.toml --release -j 1
+cargo build --release -p assistant-cli --bin assistant-cli -j 2
+cargo build --manifest-path gui/Cargo.toml --release -j 2
+
+# whisper-cli (STT) with the --audio-ctx patch for faster short recordings.
+cd third_party/whisper.cpp
+make -j1 \
+  UNAME_M=generic \
+  CC=aarch64-meego-linux-gnu-gcc CXX=aarch64-meego-linux-gnu-g++ \
+  AR=aarch64-meego-linux-gnu-ar \
+  main || true
+test -x main
+ls -l main
 
 %install
 install -Dm755 /home/mersdk/cargo-cache/cargo/release/aarch64-unknown-linux-gnu/release/assistant-cli \
@@ -47,6 +58,11 @@ for size in 86x86 108x108 128x128 172x172; do
   install -Dm644 icons/$size/harbour-sailfish-assistant.png \
     %{buildroot}%{_datadir}/icons/hicolor/$size/apps/harbour-sailfish-assistant.png
 done
+install -Dm755 third_party/whisper.cpp/main \
+  %{buildroot}%{_libexecdir}/harbour-sailfish-assistant/whisper-cli
+mkdir -p %{buildroot}%{_libexecdir}/harbour-sailfish-assistant/piper
+cp -a /home/mersdk/cargo-cache/piper-aarch64/piper/. \
+  %{buildroot}%{_libexecdir}/harbour-sailfish-assistant/piper/
 install -Dm644 harbour-sailfish-assistant.desktop \
   %{buildroot}%{_datadir}/applications/harbour-sailfish-assistant.desktop
 install -d %{buildroot}%{_datadir}/harbour-sailfish-assistant
@@ -73,6 +89,7 @@ fi
 %{_bindir}/harbour-sailfish-assistant
 %{_datadir}/harbour-sailfish-assistant/qml
 %{_datadir}/harbour-sailfish-assistant/icon.png
+%{_libexecdir}/harbour-sailfish-assistant
 %{_datadir}/applications/harbour-sailfish-assistant.desktop
 %{_datadir}/icons/hicolor/86x86/apps/harbour-sailfish-assistant.png
 %{_datadir}/icons/hicolor/108x108/apps/harbour-sailfish-assistant.png
@@ -82,7 +99,7 @@ fi
 %{_datadir}/doc/%{name}/MCP_CONTRACT_0.1.md
 
 %changelog
-* Tue Dec 29 2026 boshtannik <boshtannik@gmail.com> - 0.1.0-46
+* Tue Dec 29 2026 boshtannik <boshtannik@gmail.com> - 0.1.0-52
 - Sailfish Silica GUI app, launcher icon and desktop entry; Jolla Notes backend
 * Tue Dec 29 2026 boshtannik <boshtannik@gmail.com> - 0.1.0-1
 - Initial headless CLI package for Sailfish OS

@@ -1,8 +1,11 @@
 //! Rust ↔ QML bridge for Sailfish Assistant.
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{anyhow, bail, Context, Result};
 use assistant_capabilities::{
@@ -12,33 +15,71 @@ use assistant_contract::{
     host_architecture, inspect_package, InstallRegistry, InstalledPackage, Runtime,
 };
 use assistant_core::{AutoConfirm, Core, Model, PluginRegistry, TranscriptItem};
-use assistant_llm::{OpenAiLocalConfig, OpenAiLocalModel};
+use assistant_llm::{CandleConfig, CandleModel};
+use assistant_models::{self as models, Kind};
 use assistant_native::{NativePlugin, NativePluginConfig};
 use assistant_plugins::{NotesPlugin, TimersPlugin};
+use assistant_voice::{PiperTts, Recorder, WhisperStt};
 use assistant_wasm::{WasmPlugin, WasmPluginConfig};
 use qmetaobject::*;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-#[cfg(feature = "embedded-llama")]
-use assistant_llm::{EmbeddedLlamaConfig, EmbeddedLlamaModel};
-
-use crate::dev_model::DevModel;
+use crate::dev_model::{DevModel, IntentModel};
 
 const APP_DATA_DIR: &str = ".local/share/sailfish-assistant";
 const CONFIG_FILE: &str = "gui-config.json";
 const PACKAGES_FILE: &str = "packages.json";
 const MODELS_DIR: &str = "models";
 const TIMED_APP_ID: &str = "sailfish_assistant";
+const LIBEXEC_DEFAULT: &str = "/usr/libexec/harbour-sailfish-assistant";
+const SHARED_MODELS_DIR: &str = ".local/share/harbour-opencode/models";
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-struct ModelConfig {
+fn default_auto_speak() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Config {
     #[serde(default)]
-    server_url: String,
+    assistant_model: String,
     #[serde(default)]
-    model_name: String,
+    stt_model: String,
     #[serde(default)]
-    gguf_path: String,
+    tts_model: String,
+    #[serde(default = "default_auto_speak")]
+    auto_speak: bool,
+    #[serde(default)]
+    stt_lang: String,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            assistant_model: String::new(),
+            stt_model: String::new(),
+            tts_model: String::new(),
+            auto_speak: default_auto_speak(),
+            stt_lang: String::new(),
+        }
+    }
+}
+
+struct DownloadEntry {
+    active: bool,
+    done: u64,
+    total: u64,
+    error: Option<String>,
+    cancel: Arc<AtomicBool>,
+}
+
+#[derive(Default)]
+struct RuntimeState {
+    pending_chat: Option<Result<String, String>>,
+    pending_stt: Option<Result<String, String>>,
+    pending_tts: Option<Result<String, String>>,
+    downloads: HashMap<String, DownloadEntry>,
+    completed_downloads: Vec<String>,
 }
 
 #[derive(Default, QObject)]
@@ -54,20 +95,38 @@ pub struct AppBridge {
     model_status: qt_property!(QString; NOTIFY model_status_changed),
     model_status_changed: qt_signal!(),
 
-    model_config: qt_property!(QString; NOTIFY model_config_changed),
-    model_config_changed: qt_signal!(),
-
-    embedded_supported: qt_property!(bool; NOTIFY embedded_supported_changed),
-    embedded_supported_changed: qt_signal!(),
+    models_json: qt_property!(QString; NOTIFY models_json_changed),
+    models_json_changed: qt_signal!(),
 
     app_version: qt_property!(QString; NOTIFY app_version_changed),
     app_version_changed: qt_signal!(),
 
-    core: Option<Core>,
-    model: Option<Box<dyn Model>>,
-    config: ModelConfig,
+    busy: qt_property!(bool; NOTIFY busy_changed),
+    busy_changed: qt_signal!(),
+
+    listening: qt_property!(bool; NOTIFY listening_changed),
+    listening_changed: qt_signal!(),
+
+    transcribing: qt_property!(bool; NOTIFY transcribing_changed),
+    transcribing_changed: qt_signal!(),
+
+    tts_file: qt_property!(QString; NOTIFY tts_file_changed),
+    tts_file_changed: qt_signal!(),
+
+    auto_speak: qt_property!(bool; NOTIFY auto_speak_changed),
+    auto_speak_changed: qt_signal!(),
+
+    core: Option<Arc<Mutex<Core>>>,
+    model: Option<Arc<Mutex<Box<dyn Model + Send>>>>,
+    config: Config,
     home_dir: PathBuf,
     state_dir: PathBuf,
+    models_root: PathBuf,
+    shared_models_root: PathBuf,
+    cache_dir: PathBuf,
+    libexec_dir: PathBuf,
+    runtime: Arc<Mutex<RuntimeState>>,
+    recorder: Recorder,
     initialized: bool,
 
     init: qt_method!(
@@ -80,62 +139,64 @@ pub struct AppBridge {
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from("/home/defaultuser"));
             self.state_dir = self.home_dir.join(APP_DATA_DIR);
+            self.models_root = self.state_dir.join(MODELS_DIR);
+            self.shared_models_root = self.home_dir.join(SHARED_MODELS_DIR);
+            self.cache_dir = self.home_dir.join(".cache/harbour-sailfish-assistant");
+            self.libexec_dir = std::env::var_os("SA_LIBEXEC")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from(LIBEXEC_DEFAULT));
             let _ = fs::create_dir_all(&self.state_dir);
-            self.config = load_config(&self.state_dir.join(CONFIG_FILE));
-            log::info!("bridge.init: state dir {}", self.state_dir.display());
-            log::info!("bridge.init: versions");
+            let _ = fs::create_dir_all(&self.models_root);
+            let _ = fs::create_dir_all(&self.cache_dir.join("tts"));
             self.app_version = QString::from(env!("CARGO_PKG_VERSION"));
             self.app_version_changed();
-            self.embedded_supported = cfg!(feature = "embedded-llama");
-            self.embedded_supported_changed();
 
-            log::info!("bridge.init: building core");
+            self.config = load_config(&self.state_dir.join(CONFIG_FILE));
+            let config_changed = self.fill_missing_selections();
+            if config_changed {
+                self.save_config_now();
+            }
+            log::info!(
+                "bridge.init: selected models assistant={} stt={} tts={}",
+                self.config.assistant_model,
+                self.config.stt_model,
+                self.config.tts_model
+            );
+            self.auto_speak = self.config.auto_speak;
+            self.auto_speak_changed();
+
+            log::info!("bridge.init: state dir {}", self.state_dir.display());
             match self.build_core() {
-                Ok(core) => self.core = Some(core),
+                Ok(core) => self.core = Some(Arc::new(Mutex::new(core))),
                 Err(error) => {
                     log::warn!("bridge: core init failed: {error:#}");
                     self.set_error(&format!("Backend error: {error:#}"));
-                    self.core = Some(Core::new(PluginRegistry::new()));
+                    self.core = Some(Arc::new(Mutex::new(Core::new(PluginRegistry::new()))));
                 }
             }
-            log::info!("bridge.init: core ready");
-            self.publish_config();
-            log::info!("bridge.init: config published");
             self.rebuild_model();
-            log::info!("bridge.init: model ready");
             self.refresh_messages();
+            self.refresh_models();
             log::info!("bridge.init: done");
         }
     ),
 
     send_message: qt_method!(
         pub fn send_message(&mut self, text: QString) {
-            let text = text.to_string();
-            let text = text.trim();
-            if text.is_empty() {
-                return;
-            }
-            self.set_error("");
-            let result: Result<(), String> = match (self.core.as_mut(), self.model.as_mut()) {
-                (Some(core), Some(model)) => {
-                    let mut confirmation = AutoConfirm::new(false);
-                    core.handle_user_message(model.as_mut(), text, &mut confirmation)
-                        .map(|_| ())
-                        .map_err(|error| error.to_string())
-                }
-                _ => Err("assistant backend is not initialized".to_string()),
-            };
-            if let Err(error) = result {
-                self.set_error(&error);
-            }
-            self.refresh_messages();
+            self.send_message_text(text.to_string());
         }
     ),
 
     clear_chat: qt_method!(
         pub fn clear_chat(&mut self) {
-            let result: Result<(), String> = match self.core.as_mut() {
-                Some(core) => core.clear_history().map_err(|error| error.to_string()),
+            if self.busy {
+                return;
+            }
+            let result: Result<(), String> = match &self.core {
+                Some(core) => core
+                    .lock()
+                    .map_err(|_| "backend lock poisoned".to_string())
+                    .and_then(|mut core| core.clear_history().map_err(|error| error.to_string())),
                 None => Ok(()),
             };
             match result {
@@ -146,56 +207,391 @@ pub struct AppBridge {
         }
     ),
 
-    set_model_config: qt_method!(
-        pub fn set_model_config(
-            &mut self,
-            url: QString,
-            model_name: QString,
-            gguf_path: QString,
-        ) -> QString {
-            let url = url.to_string().trim().to_string();
-            let model_name = model_name.to_string().trim().to_string();
-            let gguf_path = gguf_path.to_string().trim().to_string();
-
-            if url.is_empty() != model_name.is_empty() {
-                return QString::from("Enter both server URL and model name, or leave both empty.");
-            }
-            if !gguf_path.is_empty() && !cfg!(feature = "embedded-llama") {
-                return QString::from("Embedded llama.cpp is not compiled into this build.");
-            }
-            if !gguf_path.is_empty() && !Path::new(&gguf_path).is_file() {
-                return QString::from("GGUF model file was not found.");
-            }
-            if !url.is_empty() {
-                let mut candidate = OpenAiLocalConfig::new(model_name.clone());
-                candidate.base_url = url.clone();
-                if let Err(error) = OpenAiLocalModel::new(candidate) {
-                    return QString::from(format!("Invalid server configuration: {error}"));
-                }
-            }
-
-            self.config = ModelConfig {
-                server_url: url,
-                model_name,
-                gguf_path,
-            };
-            if let Err(error) = save_config(&self.state_dir.join(CONFIG_FILE), &self.config) {
-                return QString::from(format!("Could not save settings: {error}"));
-            }
-            self.publish_config();
-            self.rebuild_model();
-            QString::from("ok")
-        }
-    ),
-
     clear_error: qt_method!(
         pub fn clear_error(&mut self) {
             self.set_error("");
         }
     ),
+
+    start_recording: qt_method!(
+        pub fn start_recording(&mut self) {
+            if self.busy || self.transcribing || self.recorder.is_recording() {
+                return;
+            }
+            self.set_error("");
+            match self.recorder.start(self.cache_dir.join("rec.raw")) {
+                Ok(()) => {
+                    self.listening = true;
+                    self.listening_changed();
+                }
+                Err(error) => self.set_error(&error),
+            }
+        }
+    ),
+
+    stop_recording: qt_method!(
+        pub fn stop_recording(&mut self) {
+            if !self.recorder.is_recording() {
+                if self.listening {
+                    self.listening = false;
+                    self.listening_changed();
+                }
+                return;
+            }
+            self.listening = false;
+            self.listening_changed();
+            let wav = self.cache_dir.join("rec.wav");
+            let wav = match self.recorder.stop(&wav) {
+                Ok(path) => path,
+                Err(error) => {
+                    self.set_error(&error);
+                    return;
+                }
+            };
+            let Some(spec) = models::by_id(&self.config.stt_model) else {
+                let _ = fs::remove_file(&wav);
+                self.set_error("Download a speech recognition model in Models first.");
+                return;
+            };
+            let Some(location) = models::locate(spec, &self.models_root, &self.shared_models_root)
+            else {
+                let _ = fs::remove_file(&wav);
+                self.set_error("Download a speech recognition model in Models first.");
+                return;
+            };
+            let bin = self.libexec_dir.join("whisper-cli");
+            let model_path = location.main_file().to_path_buf();
+            let lang = if self.config.stt_lang.trim().is_empty() {
+                system_language().unwrap_or_else(|| "auto".to_string())
+            } else {
+                self.config.stt_lang.trim().to_string()
+            };
+            self.transcribing = true;
+            self.transcribing_changed();
+            self.set_error("");
+            let runtime = self.runtime.clone();
+            std::thread::spawn(move || {
+                let stt = WhisperStt::new(&bin, &model_path).with_lang(lang);
+                let result = stt.transcribe(&wav).map_err(|error| match error {
+                    assistant_voice::stt::SttError::NoSpeech => {
+                        "I didn't catch any speech. Try again.".to_string()
+                    }
+                    other => other.to_string(),
+                });
+                let _ = fs::remove_file(&wav);
+                if let Ok(mut runtime) = runtime.lock() {
+                    runtime.pending_stt = Some(result);
+                }
+            });
+        }
+    ),
+
+    speak_text: qt_method!(
+        pub fn speak_text(&mut self, text: QString) {
+            self.start_tts(&text.to_string());
+        }
+    ),
+
+    set_auto_speak: qt_method!(
+        pub fn set_auto_speak(&mut self, enabled: bool) {
+            if self.config.auto_speak == enabled {
+                return;
+            }
+            self.config.auto_speak = enabled;
+            self.auto_speak = enabled;
+            self.auto_speak_changed();
+            self.save_config_now();
+        }
+    ),
+
+    download_model: qt_method!(
+        pub fn download_model(&mut self, id: QString) {
+            let id = id.to_string();
+            let Some(spec) = models::by_id(&id) else {
+                self.set_error("Unknown model.");
+                return;
+            };
+            if models::locate(spec, &self.models_root, &self.shared_models_root).is_some() {
+                self.select_model(id.into());
+                return;
+            }
+            let cancel = Arc::new(AtomicBool::new(false));
+            {
+                let Ok(mut runtime) = self.runtime.lock() else {
+                    return;
+                };
+                if runtime
+                    .downloads
+                    .get(&id)
+                    .map(|entry| entry.active)
+                    .unwrap_or(false)
+                {
+                    return;
+                }
+                runtime.downloads.insert(
+                    id.clone(),
+                    DownloadEntry {
+                        active: true,
+                        done: 0,
+                        total: spec.approx_bytes,
+                        error: None,
+                        cancel: cancel.clone(),
+                    },
+                );
+            }
+            self.set_error("");
+            self.refresh_models();
+            let runtime = self.runtime.clone();
+            let models_root = self.models_root.clone();
+            std::thread::spawn(move || {
+                let result =
+                    models::download(spec, &models_root, cancel.as_ref(), |done, total| {
+                        if let Ok(mut runtime) = runtime.lock() {
+                            if let Some(entry) = runtime.downloads.get_mut(spec.id) {
+                                entry.done = done;
+                                entry.total = total;
+                            }
+                        }
+                    });
+                if let Ok(mut runtime) = runtime.lock() {
+                    match result {
+                        Ok(_) => {
+                            runtime.downloads.remove(spec.id);
+                            runtime.completed_downloads.push(spec.id.to_string());
+                        }
+                        Err(error) if error == "cancelled" => {
+                            runtime.downloads.remove(spec.id);
+                        }
+                        Err(error) => {
+                            if let Some(entry) = runtime.downloads.get_mut(spec.id) {
+                                entry.active = false;
+                                entry.error = Some(error);
+                            }
+                        }
+                    }
+                }
+            });
+        }
+    ),
+
+    cancel_download: qt_method!(
+        pub fn cancel_download(&mut self, id: QString) {
+            let id = id.to_string();
+            if let Ok(runtime) = self.runtime.lock() {
+                if let Some(entry) = runtime.downloads.get(&id) {
+                    entry.cancel.store(true, Ordering::Relaxed);
+                }
+            }
+        }
+    ),
+
+    select_model: qt_method!(
+        pub fn select_model(&mut self, id: QString) {
+            let id = id.to_string();
+            let Some(spec) = models::by_id(&id) else {
+                self.set_error("Unknown model.");
+                return;
+            };
+            if models::locate(spec, &self.models_root, &self.shared_models_root).is_none() {
+                self.set_error("Download this model first.");
+                return;
+            }
+            let mut reload = false;
+            match spec.kind {
+                Kind::Assistant => {
+                    self.config.assistant_model = id;
+                    reload = true;
+                }
+                Kind::Stt => self.config.stt_model = id,
+                Kind::Tts => self.config.tts_model = id,
+            }
+            self.save_config_now();
+            if reload {
+                self.rebuild_model();
+            }
+            self.set_error("");
+            self.refresh_models();
+        }
+    ),
+
+    delete_model: qt_method!(
+        pub fn delete_model(&mut self, id: QString) {
+            let id = id.to_string();
+            let Some(spec) = models::by_id(&id) else {
+                return;
+            };
+            if let Some(location) =
+                models::locate(spec, &self.models_root, &self.shared_models_root)
+            {
+                if !location.owned {
+                    self.set_error("This model is shared by harbour-opencode and is read-only.");
+                    return;
+                }
+            }
+            if let Err(error) = models::delete_owned(spec, &self.models_root) {
+                self.set_error(&error);
+                return;
+            }
+            let selected = match spec.kind {
+                Kind::Assistant => &self.config.assistant_model == spec.id,
+                Kind::Stt => &self.config.stt_model == spec.id,
+                Kind::Tts => &self.config.tts_model == spec.id,
+            };
+            if selected {
+                match spec.kind {
+                    Kind::Assistant => self.config.assistant_model.clear(),
+                    Kind::Stt => self.config.stt_model.clear(),
+                    Kind::Tts => self.config.tts_model.clear(),
+                }
+                self.fill_missing_selection(spec.kind);
+                self.save_config_now();
+                if spec.kind == Kind::Assistant {
+                    self.rebuild_model();
+                }
+            }
+            self.refresh_models();
+        }
+    ),
+
+    poll: qt_method!(
+        pub fn poll(&mut self) {
+            let (pending_chat, pending_stt, pending_tts, completed) = {
+                let Ok(mut runtime) = self.runtime.lock() else {
+                    return;
+                };
+                (
+                    runtime.pending_chat.take(),
+                    runtime.pending_stt.take(),
+                    runtime.pending_tts.take(),
+                    std::mem::take(&mut runtime.completed_downloads),
+                )
+            };
+
+            if let Some(result) = pending_chat {
+                if self.busy {
+                    self.busy = false;
+                    self.busy_changed();
+                }
+                match result {
+                    Ok(reply) => {
+                        self.set_error("");
+                        if self.auto_speak && !reply.trim().is_empty() {
+                            self.start_tts(&reply);
+                        }
+                    }
+                    Err(error) => self.set_error(&error),
+                }
+                self.refresh_messages();
+            }
+
+            if let Some(result) = pending_stt {
+                if self.transcribing {
+                    self.transcribing = false;
+                    self.transcribing_changed();
+                }
+                match result {
+                    Ok(text) => {
+                        let text = text.trim().to_string();
+                        if text.is_empty() {
+                            self.set_error("I didn't catch any speech. Try again.");
+                        } else {
+                            self.send_message_text(text);
+                        }
+                    }
+                    Err(error) => self.set_error(&error),
+                }
+            }
+
+            if let Some(result) = pending_tts {
+                match result {
+                    Ok(path) => {
+                        self.tts_file = QString::from(path);
+                        self.tts_file_changed();
+                        self.set_error("");
+                    }
+                    Err(error) => self.set_error(&error),
+                }
+            }
+
+            if !completed.is_empty() {
+                let mut reload_model = false;
+                for id in completed {
+                    let Some(spec) = models::by_id(&id) else {
+                        continue;
+                    };
+                    if models::locate(spec, &self.models_root, &self.shared_models_root).is_none() {
+                        continue;
+                    }
+                    match spec.kind {
+                        Kind::Assistant => {
+                            self.config.assistant_model = id;
+                            reload_model = true;
+                        }
+                        Kind::Stt => self.config.stt_model = id,
+                        Kind::Tts => self.config.tts_model = id,
+                    }
+                }
+                self.save_config_now();
+                if reload_model {
+                    self.rebuild_model();
+                }
+            }
+
+            self.refresh_models();
+        }
+    ),
 }
 
 impl AppBridge {
+    fn save_config_now(&self) {
+        if let Err(error) = save_config(&self.state_dir.join(CONFIG_FILE), &self.config) {
+            log::warn!("bridge: could not save config: {error}");
+        }
+    }
+
+    fn fill_missing_selections(&mut self) -> bool {
+        let mut changed = false;
+        for kind in Kind::ALL {
+            changed |= self.fill_missing_selection(kind);
+        }
+        changed
+    }
+
+    /// Pick a sensible default only when the current choice is empty or no
+    /// longer present on disk. Preferences made by the user are preserved.
+    fn fill_missing_selection(&mut self, kind: Kind) -> bool {
+        let current = match kind {
+            Kind::Assistant => self.config.assistant_model.clone(),
+            Kind::Stt => self.config.stt_model.clone(),
+            Kind::Tts => self.config.tts_model.clone(),
+        };
+        if !current.is_empty() {
+            if let Some(spec) = models::by_id(&current) {
+                if spec.kind == kind
+                    && models::locate(spec, &self.models_root, &self.shared_models_root).is_some()
+                {
+                    return false;
+                }
+            }
+        }
+        let mut chosen = String::new();
+        for spec in models::CATALOG.iter().filter(|spec| spec.kind == kind) {
+            if models::locate(spec, &self.models_root, &self.shared_models_root).is_some() {
+                chosen = spec.id.to_string();
+                break;
+            }
+        }
+        if chosen == current {
+            return false;
+        }
+        match kind {
+            Kind::Assistant => self.config.assistant_model = chosen,
+            Kind::Stt => self.config.stt_model = chosen,
+            Kind::Tts => self.config.tts_model = chosen,
+        }
+        true
+    }
+
     fn build_core(&self) -> Result<Core> {
         let notes_db = jolla_notes_db_path(&self.home_dir);
         log::info!("bridge: opening timers backend");
@@ -207,21 +603,17 @@ impl AppBridge {
             NotesStore::open(&notes_db)
                 .with_context(|| format!("opening {}", notes_db.display()))?,
         ));
-        log::info!("bridge: notes opened");
         let capabilities = Arc::new(Mutex::new(HostCapabilities::from_parts(
             timers_store.clone(),
             notes_store.clone(),
         )));
         let mut registry = PluginRegistry::new();
-        log::info!("bridge: registering timers plugin");
         registry
             .register_with_all_permissions(Box::new(TimersPlugin::from_store(timers_store)))
             .map_err(|error| anyhow!("registering timers plugin: {error}"))?;
-        log::info!("bridge: registering notes plugin");
         registry
             .register_with_all_permissions(Box::new(NotesPlugin::from_store(notes_store)))
             .map_err(|error| anyhow!("registering notes plugin: {error}"))?;
-        log::info!("bridge: builtins registered");
 
         let packages_path = self.state_dir.join(PACKAGES_FILE);
         if let Ok(installed_registry) = InstallRegistry::load(&packages_path) {
@@ -237,105 +629,133 @@ impl AppBridge {
             }
         }
 
-        log::info!("bridge: loading persisted core");
         let core = Core::new(registry)
             .with_persistence(&self.state_dir)
             .map_err(|error| anyhow!("loading persisted state: {error}"))?;
-        log::info!("bridge: core built");
         Ok(core)
     }
 
     fn rebuild_model(&mut self) {
-        let server_url = self.config.server_url.trim().to_string();
-        let model_name = self.config.model_name.trim().to_string();
-        if !server_url.is_empty() && !model_name.is_empty() {
-            let mut config = OpenAiLocalConfig::new(model_name.clone());
-            config.base_url = server_url.clone();
-            match OpenAiLocalModel::new(config) {
-                Ok(llm) => {
-                    self.model = Some(Box::new(llm));
-                    self.set_model_status(&format!("Server: {model_name} @ {server_url}"));
-                    return;
-                }
-                Err(error) => {
-                    self.model = Some(Box::new(DevModel));
-                    self.set_model_status(&format!("Server error: {error} — using dev commands"));
-                    return;
-                }
-            }
-        }
-
-        if let Some(path) = self.resolve_embedded_model() {
-            #[cfg(feature = "embedded-llama")]
+        let mut inner: Box<dyn Model + Send> = Box::new(DevModel);
+        let mut status =
+            "Offline commands ready — open Models to download an assistant model".to_string();
+        if let Some(spec) = models::by_id(&self.config.assistant_model) {
+            if let Some(location) =
+                models::locate(spec, &self.models_root, &self.shared_models_root)
             {
-                let mut config = EmbeddedLlamaConfig::new(&path);
-                config.n_ctx = 2048;
-                config.max_tokens = 128;
-                config.n_threads = std::thread::available_parallelism()
-                    .ok()
-                    .map(|threads| threads.get().min(4) as i32);
-                match EmbeddedLlamaModel::new(config) {
-                    Ok(llm) => {
-                        self.model = Some(Box::new(llm));
-                        self.set_model_status(&format!("Embedded: {}", path.display()));
-                        return;
+                let mut config = CandleConfig::new(location.main_file());
+                config.n_ctx = 4096;
+                config.max_tokens = 96;
+                match CandleModel::new(config) {
+                    Ok(model) => {
+                        inner = Box::new(model);
+                        status = format!("On-device: {}", spec.name);
                     }
                     Err(error) => {
-                        log::warn!("bridge: embedded model failed: {error}");
-                        self.set_model_status(&format!(
-                            "Embedded model error: {error} — using dev commands"
-                        ));
-                        self.model = Some(Box::new(DevModel));
-                        return;
+                        log::warn!("bridge: model load failed: {error}");
+                        status = format!("Model unavailable: {error} — using offline commands");
+                        self.set_error(&format!("Could not load {}: {error}", spec.name));
                     }
                 }
             }
-            #[cfg(not(feature = "embedded-llama"))]
-            {
-                let _ = path;
-            }
         }
-
-        self.model = Some(Box::new(DevModel));
-        self.set_model_status(
-            "Dev model · timer 300 Tea · note new Buy milk · notes · help timers",
-        );
+        log::info!("bridge: model ready: {status}");
+        self.model = Some(Arc::new(Mutex::new(IntentModel::wrap(inner))));
+        self.set_model_status(&status);
     }
 
-    fn resolve_embedded_model(&self) -> Option<PathBuf> {
-        if !cfg!(feature = "embedded-llama") {
-            return None;
+    fn send_message_text(&mut self, text: String) {
+        let text = text.trim().to_string();
+        if text.is_empty() || self.busy {
+            return;
         }
-        let configured = self.config.gguf_path.trim();
-        if !configured.is_empty() {
-            let path = PathBuf::from(configured);
-            return path.is_file().then_some(path);
+        let Some(core) = self.core.clone() else {
+            self.set_error("assistant backend is not initialized");
+            return;
+        };
+        let Some(model) = self.model.clone() else {
+            self.set_error("assistant backend is not initialized");
+            return;
+        };
+        self.set_error("");
+        self.busy = true;
+        self.busy_changed();
+        let runtime = self.runtime.clone();
+        std::thread::spawn(move || {
+            let result = match (core.lock(), model.lock()) {
+                (Ok(mut core), Ok(mut model)) => {
+                    let mut confirmation = AutoConfirm::new(false);
+                    let model_ref: &mut dyn Model = model.as_mut();
+                    core.handle_user_message(model_ref, &text, &mut confirmation)
+                        .map_err(|error| error.to_string())
+                }
+                _ => Err("assistant backend lock failed".to_string()),
+            };
+            if let Ok(mut runtime) = runtime.lock() {
+                runtime.pending_chat = Some(result);
+            }
+        });
+    }
+
+    fn start_tts(&mut self, text: &str) {
+        let text = text.trim().to_string();
+        if text.is_empty() {
+            return;
         }
-        let dir = self.state_dir.join(MODELS_DIR);
-        let mut models: Vec<PathBuf> = fs::read_dir(&dir)
-            .ok()?
-            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-            .filter(|path| {
-                path.is_file() && path.extension().and_then(|ext| ext.to_str()) == Some("gguf")
-            })
-            .collect();
-        models.sort();
-        models.into_iter().next()
+        let Some(spec) = models::by_id(&self.config.tts_model) else {
+            self.set_error("Download a voice model in Models first.");
+            return;
+        };
+        let Some(location) = models::locate(spec, &self.models_root, &self.shared_models_root)
+        else {
+            self.set_error("Download a voice model in Models first.");
+            return;
+        };
+        if location.files.len() < 2 {
+            self.set_error("Voice model is incomplete — download it again in Models.");
+            return;
+        }
+        let home = self.libexec_dir.join("piper");
+        let model_path = location.files[0].clone();
+        let config_path = location.files[1].clone();
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let out = self
+            .cache_dir
+            .join("tts")
+            .join(format!("tts-{}-{stamp}.wav", std::process::id()));
+        let runtime = self.runtime.clone();
+        std::thread::spawn(move || {
+            let tts = PiperTts::new(home, model_path, config_path);
+            let result = tts
+                .synthesize(&text, &out)
+                .map(|path| path.display().to_string())
+                .map_err(|error| error.to_string());
+            if let Ok(mut runtime) = runtime.lock() {
+                runtime.pending_tts = Some(result);
+            }
+        });
     }
 
     fn refresh_messages(&mut self) {
         let mut messages = Vec::new();
         if let Some(core) = &self.core {
-            for item in core.transcript() {
-                match item {
-                    TranscriptItem::User(text) => {
-                        messages.push(json!({"role": "user", "text": text}));
+            if let Ok(core) = core.try_lock() {
+                for item in core.transcript() {
+                    match item {
+                        TranscriptItem::User(text) => {
+                            messages.push(json!({"role": "user", "text": text}));
+                        }
+                        TranscriptItem::Assistant(text) => {
+                            messages.push(json!({"role": "assistant", "text": text}));
+                        }
+                        TranscriptItem::ToolCall { .. } | TranscriptItem::ToolResult { .. } => {}
                     }
-                    TranscriptItem::Assistant(text) => {
-                        messages.push(json!({"role": "assistant", "text": text}));
-                    }
-                    TranscriptItem::ToolCall { .. } | TranscriptItem::ToolResult { .. } => {}
                 }
+            } else {
+                return; // keep the previous list while a background turn runs
             }
         }
         let value = QString::from(serde_json::to_string(&messages).unwrap_or_else(|_| "[]".into()));
@@ -345,12 +765,70 @@ impl AppBridge {
         }
     }
 
-    fn publish_config(&mut self) {
-        let value =
-            QString::from(serde_json::to_string(&self.config).unwrap_or_else(|_| "{}".into()));
-        if self.model_config != value {
-            self.model_config = value;
-            self.model_config_changed();
+    fn refresh_models(&mut self) {
+        let downloads: HashMap<String, (bool, u64, u64, Option<String>)> = {
+            let Ok(runtime) = self.runtime.lock() else {
+                return;
+            };
+            runtime
+                .downloads
+                .iter()
+                .map(|(id, entry)| {
+                    (
+                        id.clone(),
+                        (entry.active, entry.done, entry.total, entry.error.clone()),
+                    )
+                })
+                .collect()
+        };
+        let mut list = Vec::new();
+        for spec in models::CATALOG {
+            let location = models::locate(spec, &self.models_root, &self.shared_models_root);
+            let downloaded = location.is_some();
+            let owned = location.as_ref().map(|loc| loc.owned).unwrap_or(false);
+            let actual_size = location
+                .as_ref()
+                .map(models::location_size)
+                .filter(|size| *size > 0);
+            let selected = match spec.kind {
+                Kind::Assistant => self.config.assistant_model == spec.id,
+                Kind::Stt => self.config.stt_model == spec.id,
+                Kind::Tts => self.config.tts_model == spec.id,
+            };
+            let dl = downloads.get(spec.id);
+            let downloading = dl.map(|entry| entry.0).unwrap_or(false);
+            let progress = dl
+                .filter(|entry| entry.0)
+                .map(|entry| {
+                    if entry.2 > 0 {
+                        ((entry.1.min(entry.2) * 100) / entry.2) as u64
+                    } else {
+                        0
+                    }
+                })
+                .unwrap_or(0);
+            let error = dl.and_then(|entry| entry.3.clone());
+            list.push(json!({
+                "id": spec.id,
+                "kind": spec.kind.as_str(),
+                "kind_title": spec.kind.title(),
+                "name": spec.name,
+                "description": spec.description,
+                "size": actual_size.map(models::human_size).unwrap_or_else(|| spec.approx_size.to_string()),
+                "recommended": spec.recommended,
+                "downloaded": downloaded,
+                "owned": owned,
+                "shared": downloaded && !owned,
+                "selected": selected,
+                "downloading": downloading,
+                "progress": progress,
+                "error": error,
+            }));
+        }
+        let value = QString::from(serde_json::to_string(&list).unwrap_or_else(|_| "[]".into()));
+        if self.models_json != value {
+            self.models_json = value;
+            self.models_json_changed();
         }
     }
 
@@ -371,14 +849,30 @@ impl AppBridge {
     }
 }
 
-fn load_config(path: &Path) -> ModelConfig {
+fn system_language() -> Option<String> {
+    let locale = ["LC_ALL", "LC_LANG", "LANG"]
+        .iter()
+        .find_map(|key| std::env::var(key).ok().filter(|value| !value.is_empty()))?;
+    let code = locale
+        .split(|c: char| c == '.' || c == '_' || c == '-' || c == ':')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if code.is_empty() || code == "c" || code == "posix" {
+        None
+    } else {
+        Some(code)
+    }
+}
+
+fn load_config(path: &Path) -> Config {
     fs::read_to_string(path)
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
         .unwrap_or_default()
 }
 
-fn save_config(path: &Path, config: &ModelConfig) -> Result<()> {
+fn save_config(path: &Path, config: &Config) -> Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
