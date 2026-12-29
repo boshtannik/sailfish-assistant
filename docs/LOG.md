@@ -115,3 +115,11 @@ Reviewed the docs as a new project member and adjusted:
   - native fallback packages are refused for now (clear message)
 - Added CLI tests for automated grant and interactive per-permission prompt (deny read, grant write).
 - Full workspace: **46 tests passing**, clippy clean, fmt clean. Updated docs/README/roadmap/decisions (D-027)/TODO.
+
+## 2026-12-29 — Shared capability state, session persistence, prompt-injection test
+
+- Refactored `HostCapabilities` to hold `Arc<Mutex<TimerStore>>` and `Arc<Mutex<NotesStore>>`; built-in `TimersPlugin::from_store` / `NotesPlugin::from_store` share the exact stores used by the WASM capability bridge. CLI now wires timers and notes stores into both built-ins and the host bridge.
+- Added `Core::with_persistence(dir)` + `Core::persist()` (atomic JSON files `transcript.json` and `audit.json`), auto-persist on successful turns, reload history on startup; CLI flag `--state-dir`.
+- Added prompt-injection regression test: malicious tool output followed by `demo_delete` proposal is still blocked by confirmation denial.
+- Added shared-state test (built-in timer created then listed/cancelled via host capability dispatch).
+- Updated docs/README/TODO/roadmap. Workspace tests now 49 passing (verified below).

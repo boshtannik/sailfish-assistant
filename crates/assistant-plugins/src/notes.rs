@@ -1,5 +1,6 @@
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 
 use assistant_capabilities::{
     NotesAppendArgs, NotesCreateArgs, NotesGetArgs, NotesListArgs, NotesSearchArgs, NotesStore,
@@ -20,20 +21,27 @@ struct HelpArgs {
 }
 
 pub struct NotesPlugin {
-    store: NotesStore,
+    store: Arc<Mutex<NotesStore>>,
     metadata: PackageMetadata,
 }
 
 impl NotesPlugin {
     pub fn open(root: impl Into<PathBuf>) -> io::Result<Self> {
-        Ok(Self {
-            store: NotesStore::open(root)?,
-            metadata: notes_metadata(),
-        })
+        Ok(Self::from_store(Arc::new(Mutex::new(NotesStore::open(
+            root,
+        )?))))
     }
 
-    pub fn root(&self) -> &Path {
-        self.store.root()
+    /// Use a shared notes store (same state as the WASM host capability bridge).
+    pub fn from_store(store: Arc<Mutex<NotesStore>>) -> Self {
+        Self {
+            store,
+            metadata: notes_metadata(),
+        }
+    }
+
+    pub fn root(&self) -> PathBuf {
+        lock(&self.store).root().to_path_buf()
     }
 
     fn help(&self, args: HelpArgs) -> ToolResult {
@@ -52,22 +60,22 @@ impl Plugin for NotesPlugin {
         match tool {
             "notes_help" => parse_args(arguments).map_or_else(failure, |args| self.help(args)),
             "notes_list" => parse_args(arguments).map_or_else(failure, |args: NotesListArgs| {
-                to_result(self.store.list(args))
+                to_result(lock(&self.store).list(args))
             }),
             "notes_search" => parse_args(arguments)
                 .map_or_else(failure, |args: NotesSearchArgs| {
-                    to_result(self.store.search(args))
+                    to_result(lock(&self.store).search(args))
                 }),
             "notes_get" => parse_args(arguments).map_or_else(failure, |args: NotesGetArgs| {
-                to_result(self.store.get(args))
+                to_result(lock(&self.store).get(args))
             }),
             "notes_create" => parse_args(arguments)
                 .map_or_else(failure, |args: NotesCreateArgs| {
-                    to_result(self.store.create(args))
+                    to_result(lock(&self.store).create(args))
                 }),
             "notes_append" => parse_args(arguments)
                 .map_or_else(failure, |args: NotesAppendArgs| {
-                    to_result(self.store.append(args))
+                    to_result(lock(&self.store).append(args))
                 }),
             _ => failure(
                 ToolError::new(ErrorCode::NotFound, format!("unknown notes tool `{tool}`"))
@@ -75,6 +83,12 @@ impl Plugin for NotesPlugin {
             ),
         }
     }
+}
+
+fn lock(store: &Mutex<NotesStore>) -> std::sync::MutexGuard<'_, NotesStore> {
+    store
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 fn to_result(result: Result<Value, ToolError>) -> ToolResult {

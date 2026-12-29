@@ -24,8 +24,8 @@ Status: 2026-12-29. Legend: `[x]` done, `[~]` in progress / partial, `[ ]` plann
 - [x] Dev text model + scripted end-to-end demo
 - [x] Local OpenAI-compatible HTTP LLM adapter (loopback-only, function tools, tool-result transcript mapping)
 - [ ] Benchmark/tune a real local model server with timers + notes
-- [ ] Persist transcript/audit to disk
-- [ ] Explicit prompt-injection regression test (tool output cannot bypass policy)
+- [x] Persist transcript/audit to disk (`transcript.json`/`audit.json`, CLI `--state-dir`)
+- [x] Explicit prompt-injection regression test (tool output cannot bypass policy)
 - [x] CLI/package install flow validating a downloaded package, showing badge/hash, prompting permissions and registering the WASM plugin
 
 ## Stage 2 — WASM plugin runtime and tooling  ← in progress
@@ -37,7 +37,7 @@ Status: 2026-12-29. Legend: `[x]` done, `[~]` in progress / partial, `[ ]` plann
 - [x] Real compiled Rust→WASM example plugin package (`examples/wasm-example-plugin`, 353 KB wasm + metadata + `mcp.toml`)
 - [x] `mcp-lint check/docs/badge` supports package directories (`mcp.toml` + `metadata.json` + artifact; mismatch/missing artifact rejected)
 - [x] Host/CLI package install flow: load package dir, validate with same checks, show badge/hash, grant permissions, register plugin
-- [ ] Share capability state between built-in plugins and WASM host bridge (notes files are shared; in-memory timers currently are separate instances)
+- [x] Share capability state between built-in plugins and WASM host bridge (`Arc<Mutex<TimerStore/NotesStore>>`)
 - [ ] Persistent install registry / saved grants on disk
 - [ ] Proc-macro/derive SDK to reduce manual metadata boilerplate
 - [ ] Native fallback loader (per-architecture binaries)

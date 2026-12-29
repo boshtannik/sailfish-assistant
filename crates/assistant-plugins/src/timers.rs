@@ -1,3 +1,5 @@
+use std::sync::{Arc, Mutex};
+
 use assistant_capabilities::{EmptyArgs, TimerCreateArgs, TimerIdArgs, TimerStore};
 use assistant_contract::{
     parse_args, render_help, strict_schema, tool_metadata, ErrorCode, Manifest, PackageMetadata,
@@ -16,7 +18,7 @@ struct HelpArgs {
 
 pub struct TimersPlugin {
     metadata: PackageMetadata,
-    store: TimerStore,
+    store: Arc<Mutex<TimerStore>>,
 }
 
 impl Default for TimersPlugin {
@@ -27,9 +29,14 @@ impl Default for TimersPlugin {
 
 impl TimersPlugin {
     pub fn new() -> Self {
+        Self::from_store(Arc::new(Mutex::new(TimerStore::new())))
+    }
+
+    /// Use a shared timer store (same state as the WASM host capability bridge).
+    pub fn from_store(store: Arc<Mutex<TimerStore>>) -> Self {
         Self {
             metadata: timers_metadata(),
-            store: TimerStore::new(),
+            store,
         }
     }
 
@@ -50,15 +57,16 @@ impl Plugin for TimersPlugin {
             "timers_help" => parse_args(arguments).map_or_else(failure, |args| self.help(args)),
             "timers_create" => parse_args(arguments)
                 .map_or_else(failure, |args: TimerCreateArgs| {
-                    to_result(self.store.create(args))
+                    to_result(lock(&self.store).create(args))
                 }),
             "timers_list" => parse_args(arguments).map_or_else(failure, |_args: EmptyArgs| {
-                ToolResult::success(self.store.list())
+                ToolResult::success(lock(&self.store).list())
             }),
-            "timers_get" => parse_args(arguments)
-                .map_or_else(failure, |args: TimerIdArgs| to_result(self.store.get(args))),
+            "timers_get" => parse_args(arguments).map_or_else(failure, |args: TimerIdArgs| {
+                to_result(lock(&self.store).get(args))
+            }),
             "timers_cancel" => parse_args(arguments).map_or_else(failure, |args: TimerIdArgs| {
-                to_result(self.store.cancel(args))
+                to_result(lock(&self.store).cancel(args))
             }),
             _ => failure(
                 ToolError::new(ErrorCode::NotFound, format!("unknown timers tool `{tool}`"))
@@ -66,6 +74,12 @@ impl Plugin for TimersPlugin {
             ),
         }
     }
+}
+
+fn lock(store: &Mutex<TimerStore>) -> std::sync::MutexGuard<'_, TimerStore> {
+    store
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 fn to_result(result: Result<Value, ToolError>) -> ToolResult {

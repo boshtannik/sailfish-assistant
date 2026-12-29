@@ -1,11 +1,12 @@
 use std::collections::VecDeque;
 
 use assistant_contract::ToolResult;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
 
 /// Tool description passed to the model. Risk/policy metadata stays in the host.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ToolSpec {
     pub name: String,
     pub description: String,
@@ -13,7 +14,7 @@ pub struct ToolSpec {
 }
 
 /// One item in the persisted conversation/tool transcript.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum TranscriptItem {
     User(String),
     Assistant(String),

@@ -40,12 +40,12 @@
   - [x] malformed arguments → structured error → limited retry
   - [x] confirmation required / denied
   - [x] destructive action blocked without host confirmation
-  - [ ] prompt-injection content in tool output cannot bypass policy/confirmation (add explicit test; policy already external)
+  - [x] prompt-injection content in tool output cannot bypass policy/confirmation
 - [x] End-to-end scripted demo on PC: timers + notes flow
 - [x] Local OpenAI-compatible HTTP adapter (`assistant-llm`) with loopback-only endpoint, tool-call parsing and transcript/tool-result mapping
 - [ ] Run/benchmark a real local model server (llama.cpp/Ollama-compatible) with `timers`/`notes` and tune system prompt/model choice
 - [ ] Consider streaming responses and/or embedded runtime later (not needed for first tests)
-- [ ] Persist transcript/session history and audit log to disk (currently in-memory only)
+- [x] Persist transcript/session history and audit log to disk (`Core::with_persistence`, CLI `--state-dir`)
 - [ ] Wire `mcp-lint` validation into `PluginRegistry`/host install path (currently registry validates metadata internally; CLI needs install/load validation)
 
 ## Stage 2 — Plugin tooling
@@ -61,7 +61,7 @@
 - [x] Real compiled Rust→WASM example plugin (`examples/wasm-example-plugin`) with package + build script
 - [x] Package-dir loading (`mcp.toml` + metadata + artifact checks) in `mcp-lint`
 - [x] Host/CLI package install flow: load package dir, run same validation, show badge/hash, prompt/auto permissions, register WASM plugin
-- [ ] Share `HostCapabilities` state between built-in plugins and WASM bridge for timers (notes are file-backed and already shared)
+- [x] Share `HostCapabilities` state between built-in plugins and WASM bridge (timers + notes `Arc<Mutex<...>>`)
 - [ ] Persist installed packages/grants (currently `--install-package` is per-session)
 - [ ] Derive/proc-macro SDK for metadata/tool schemas (reduce manual boilerplate)
 - [ ] Native fallback manifest/runtime support

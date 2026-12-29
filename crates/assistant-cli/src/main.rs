@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{bail, Context, Result};
-use assistant_capabilities::HostCapabilities;
+use assistant_capabilities::{HostCapabilities, NotesStore, TimerStore};
 use assistant_contract::{
     host_architecture, inspect_package, Manifest, Runtime, Severity, ToolResult,
 };
@@ -38,18 +38,29 @@ struct Args {
     /// Grant all requested permissions for --install-package packages without prompting
     #[arg(long)]
     yes: bool,
+    /// Directory for persisted transcript.json and audit.json (loaded on startup)
+    #[arg(long)]
+    state_dir: Option<PathBuf>,
 }
 
 fn main() -> Result<()> {
     let args = Args::parse();
-    let capabilities = Arc::new(Mutex::new(HostCapabilities::new(&args.notes_dir)?));
+    let timers_store = Arc::new(Mutex::new(TimerStore::new()));
+    let notes_store = Arc::new(Mutex::new(NotesStore::open(&args.notes_dir)?));
+    let capabilities = Arc::new(Mutex::new(HostCapabilities::from_parts(
+        timers_store.clone(),
+        notes_store.clone(),
+    )));
     let mut registry = PluginRegistry::new();
-    registry.register_with_all_permissions(Box::new(TimersPlugin::new()))?;
-    registry.register_with_all_permissions(Box::new(NotesPlugin::open(&args.notes_dir)?))?;
+    registry.register_with_all_permissions(Box::new(TimersPlugin::from_store(timers_store)))?;
+    registry.register_with_all_permissions(Box::new(NotesPlugin::from_store(notes_store)))?;
     for package_dir in &args.install_packages {
         install_wasm_package(&mut registry, package_dir, capabilities.clone(), args.yes)?;
     }
     let mut core = Core::new(registry);
+    if let Some(state_dir) = &args.state_dir {
+        core = core.with_persistence(state_dir)?;
+    }
 
     if args.demo {
         let mut model = DevModel;

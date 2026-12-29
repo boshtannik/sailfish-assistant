@@ -71,6 +71,9 @@ cargo run -p assistant-cli -- --notes-dir /tmp/sa-notes \
 cargo run -p assistant-cli -- --notes-dir /tmp/sa-notes \
   --install-package examples/wasm-example-plugin/package --yes --demo
 
+# Persist transcript + audit log across runs
+cargo run -p assistant-cli -- --notes-dir /tmp/sa-notes --state-dir /tmp/sa-state
+
 # Export generated package metadata for the built-in reference plugins
 cargo run -p assistant-plugins --bin export_metadata -- target/metadata
 

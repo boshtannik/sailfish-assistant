@@ -1,4 +1,8 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+
 use assistant_contract::{ErrorCode, RiskClass, ToolError, ToolResult};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
 
@@ -40,7 +44,7 @@ impl ConfirmationHandler for AutoConfirm {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum AuditEvent {
     UserMessage(String),
     AssistantReply(String),
@@ -56,6 +60,8 @@ pub enum CoreError {
     Model(String),
     #[error("turn exceeded the maximum of {0} model steps")]
     StepLimit(usize),
+    #[error("storage error: {0}")]
+    Storage(String),
 }
 
 pub struct Core {
@@ -63,6 +69,8 @@ pub struct Core {
     transcript: Vec<TranscriptItem>,
     audit: Vec<AuditEvent>,
     max_steps: usize,
+    transcript_path: Option<PathBuf>,
+    audit_path: Option<PathBuf>,
 }
 
 impl Core {
@@ -72,12 +80,49 @@ impl Core {
             transcript: Vec::new(),
             audit: Vec::new(),
             max_steps: 8,
+            transcript_path: None,
+            audit_path: None,
         }
     }
 
     pub fn with_max_steps(mut self, max_steps: usize) -> Self {
         self.max_steps = max_steps;
         self
+    }
+
+    /// Persist transcript and audit log as JSON files in `dir`, loading existing
+    /// history first if it is already present.
+    pub fn with_persistence(mut self, dir: impl AsRef<Path>) -> Result<Self, CoreError> {
+        let dir = dir.as_ref();
+        fs::create_dir_all(dir).map_err(|error| CoreError::Storage(error.to_string()))?;
+        let transcript_path = dir.join("transcript.json");
+        let audit_path = dir.join("audit.json");
+        if transcript_path.exists() {
+            let text = fs::read_to_string(&transcript_path)
+                .map_err(|error| CoreError::Storage(error.to_string()))?;
+            self.transcript = serde_json::from_str(&text)
+                .map_err(|error| CoreError::Storage(format!("transcript.json: {error}")))?;
+        }
+        if audit_path.exists() {
+            let text = fs::read_to_string(&audit_path)
+                .map_err(|error| CoreError::Storage(error.to_string()))?;
+            self.audit = serde_json::from_str(&text)
+                .map_err(|error| CoreError::Storage(format!("audit.json: {error}")))?;
+        }
+        self.transcript_path = Some(transcript_path);
+        self.audit_path = Some(audit_path);
+        Ok(self)
+    }
+
+    /// Write the current transcript and audit log to disk if persistence is enabled.
+    pub fn persist(&self) -> Result<(), CoreError> {
+        if let Some(path) = &self.transcript_path {
+            write_json_atomic(path, &self.transcript)?;
+        }
+        if let Some(path) = &self.audit_path {
+            write_json_atomic(path, &self.audit)?;
+        }
+        Ok(())
     }
 
     pub fn registry(&self) -> &PluginRegistry {
@@ -115,9 +160,13 @@ impl Core {
                     transcript: &self.transcript,
                     tools: &tools,
                 };
-                model
-                    .next_action(&context)
-                    .map_err(|error| CoreError::Model(error.to_string()))?
+                match model.next_action(&context) {
+                    Ok(action) => action,
+                    Err(error) => {
+                        let _ = self.persist();
+                        return Err(CoreError::Model(error.to_string()));
+                    }
+                }
             };
 
             match action {
@@ -125,6 +174,7 @@ impl Core {
                     self.transcript
                         .push(TranscriptItem::Assistant(text.clone()));
                     self.audit.push(AuditEvent::AssistantReply(text.clone()));
+                    self.persist()?;
                     return Ok(text);
                 }
                 ModelAction::CallTool { name, arguments } => {
@@ -148,6 +198,7 @@ impl Core {
             }
         }
 
+        let _ = self.persist();
         Err(CoreError::StepLimit(self.max_steps))
     }
 
@@ -206,4 +257,16 @@ impl Core {
         // 3. Plugin validates and executes.
         self.registry.call(name, arguments)
     }
+}
+
+fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> Result<(), CoreError> {
+    let bytes =
+        serde_json::to_vec_pretty(value).map_err(|error| CoreError::Storage(error.to_string()))?;
+    let tmp = path.with_extension(format!(
+        "{}.tmp",
+        path.extension().and_then(|e| e.to_str()).unwrap_or("json")
+    ));
+    fs::write(&tmp, bytes).map_err(|error| CoreError::Storage(error.to_string()))?;
+    fs::rename(&tmp, path).map_err(|error| CoreError::Storage(error.to_string()))?;
+    Ok(())
 }
