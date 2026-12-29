@@ -77,9 +77,17 @@ error in matching or package install.
       `[features]` in packs and merged into `rules_ast`/`CompiledRules`.
       Built-in timers/notes now include `[features]` for `timer/timers`,
       `alarm/alarms`, `note/notes`, `line/lines`, etc.
-- [ ] Add a constrained sentence generator that applies these checks and
-      compare its output with `/tmp/generated_sentences.txt`.
-- [ ] Add `rulesc grammar` / generator preview CLI for authoring previews.
+- [x] Add constrained sentence generator applying these checks
+      (`src/generator.rs`): expands ASTs with group provenance, filters article
+      sound, determiner/number, auxiliary agreement, `did`+`is/are` ASR-repair
+      combos, and timer_title/timer_list/wake_up frames; real timer id sample.
+      `rulesc generate --stats` reports 3,153 -> after wake-up prep frame
+      **2,943** valid sentences (down from 13,120 raw expansions).
+- [x] Add `rulesc generate [--stats] <commands.en.toml>` preview CLI (unfiltered
+      reference remains `/tmp/generated_sentences.txt`; filtered output is
+      `/tmp/generated_sentences2.txt`).
+- [ ] Add `rulesc grammar`/check diagnostics warnings for templates (without
+      rejecting permissive runtime matching).
 - [ ] Model agreement/conflict diagnostics in AST/compiler without rejecting
       existing permissive templates by default.
 - [ ] Expand frame specs (`timer_title`, `timer_list`, note title/body frames)
@@ -90,7 +98,10 @@ error in matching or package install.
 
 - `crates/assistant-extensions/src/grammar.rs` — feature/agreement/collocation
   prototype + tests (`WordFeatures`, `FeatureTable`, `standard_word_features`,
-  `[features]` merge helpers).
+  `[features]` merge helpers, `FRAME_WAKE_UP`).
+- `crates/assistant-extensions/src/generator.rs` — constrained AST sentence
+  generator + tests.
+- `crates/assistant-extensions/src/bin/rulesc.rs` — `rulesc generate [--stats]`.
 - `crates/assistant-extensions/src/rules.rs` — `RulePack.features`.
 - `crates/assistant-extensions/src/lib.rs` — exposes `pub mod grammar`,
   re-exports feature types/checks, exposes features in `RulePackAst` and

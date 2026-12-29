@@ -283,6 +283,10 @@ struct DeterminerInfo {
     number: NumberRequirement,
 }
 
+pub fn is_determiner(word: &str) -> bool {
+    determiner_info(word).is_some()
+}
+
 fn determiner_info(word: &str) -> Option<DeterminerInfo> {
     let word = word.trim().to_lowercase();
     let info = match word.as_str() {
@@ -470,10 +474,17 @@ pub const FRAME_TIMER_LIST: FrameConstraint = FrameConstraint {
     allowed_verbs: &["show", "list", "display", "give", "tell"],
 };
 
+pub const FRAME_WAKE_UP: FrameConstraint = FrameConstraint {
+    name: "wake_up",
+    allowed_prepositions: &["at", "in", "after", "for"],
+    allowed_verbs: &[],
+};
+
 pub fn frame_constraint(name: &str) -> Option<FrameConstraint> {
     match name {
         "timer_title" => Some(FRAME_TIMER_TITLE),
         "timer_list" => Some(FRAME_TIMER_LIST),
+        "wake_up" => Some(FRAME_WAKE_UP),
         _ => None,
     }
 }
@@ -648,6 +659,12 @@ mod tests {
                 check_frame_preposition("timer_title", prep).is_err(),
                 "{prep}"
             );
+        }
+        for prep in ["at", "in", "after", "for"] {
+            assert!(check_frame_preposition("wake_up", prep).is_ok(), "{prep}");
+        }
+        for prep in ["on", "until", "since", "from"] {
+            assert!(check_frame_preposition("wake_up", prep).is_err(), "{prep}");
         }
         for verb in ["show", "list", "display", "give", "tell"] {
             assert!(check_frame_verb("timer_list", verb).is_ok(), "{verb}");

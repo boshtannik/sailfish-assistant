@@ -6,6 +6,7 @@
 //! WASM extension action binary. No LLM or MCP tool-calling prompt is involved.
 
 mod datetime;
+pub mod generator;
 pub mod grammar;
 mod lexicon;
 mod predicate;
@@ -28,6 +29,7 @@ use assistant_contract::{parse_tool_args, ErrorCode, ToolError, ToolResult};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+pub use crate::generator::{generate_constrained_sentences, GeneratedSentence};
 pub use crate::grammar::{
     check_article_agreement, check_article_agreement_with_features, check_determiner_phrase,
     check_determiner_phrase_with_features, check_frame_preposition, check_frame_verb,

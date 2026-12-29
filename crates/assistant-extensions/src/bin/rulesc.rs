@@ -3,8 +3,8 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use assistant_extensions::{
-    check_extension_dir, check_rules_source, rules_ast, CompiledRules, HostPredicateProvider,
-    MIN_RULE_LANGUAGE_VERSION, RULE_LANGUAGE_VERSION,
+    check_extension_dir, check_rules_source, generate_constrained_sentences, rules_ast,
+    CompiledRules, HostPredicateProvider, MIN_RULE_LANGUAGE_VERSION, RULE_LANGUAGE_VERSION,
 };
 use serde_json::{json, Value};
 
@@ -61,6 +61,43 @@ fn main() -> ExitCode {
             }
             Err(error) => {
                 print_error(json_errors, path, &error);
+                return ExitCode::from(1);
+            }
+        }
+    }
+    if args[0] == "generate" {
+        let stats = args.iter().any(|arg| arg == "--stats");
+        let Some(path) = args[1..].iter().find(|arg| !arg.starts_with("--")) else {
+            eprintln!("rulesc: `generate` needs a commands.en.toml file");
+            return ExitCode::from(2);
+        };
+        let source = match std::fs::read_to_string(path) {
+            Ok(source) => source,
+            Err(error) => {
+                eprintln!("ERROR {path}: read file: {error}");
+                return ExitCode::from(1);
+            }
+        };
+        match generate_constrained_sentences(&source) {
+            Ok(sentences) => {
+                if stats {
+                    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+                    for sentence in &sentences {
+                        *counts.entry(sentence.command.clone()).or_default() += 1;
+                    }
+                    for (command, count) in counts {
+                        println!("{command} {count}");
+                    }
+                    println!("total {}", sentences.len());
+                } else {
+                    for sentence in sentences {
+                        println!("{}", sentence.text);
+                    }
+                }
+                return ExitCode::SUCCESS;
+            }
+            Err(error) => {
+                print_error(false, path, &error);
                 return ExitCode::from(1);
             }
         }
@@ -372,6 +409,7 @@ fn print_usage() {
            rulesc check [--json] <commands.en.toml | extension-dir> [...]\n  \
            rulesc ast [--compact] [--json] <commands.en.toml>\n  \
            rulesc match [--json] [--exact-only] [--fact name=value]... <commands.en.toml | extension-dir> [sentence...]\n  \
+           rulesc generate [--stats] <commands.en.toml>\n  \
            rulesc language\n  \
            rulesc --version\n\n\
          `check` validates a standalone rules file or a full extension directory\n\
@@ -379,6 +417,8 @@ fn print_usage() {
          `ast` prints the expanded JSON AST (lexicons/macros/definitions resolved).\n\
          `match` tests raw sentences/lists and reports branch/guard results;\n\
          `--fact name=value` supplies runtime facts to guard predicates (JSON value\n\
-         when valid, otherwise a string)."
+         when valid, otherwise a string).\n\
+         `generate` expands templates through the constrained grammar filter\n\
+         (`--stats` prints per-command counts)."
     );
 }

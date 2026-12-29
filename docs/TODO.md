@@ -7,8 +7,9 @@ Branched from `master` at `0.1.0-93`; not merged/released while experimental.
 
 - [x] Start branch + initial `grammar.rs` prototype: article sound agreement, number/determiner compatibility, subject–auxiliary agreement, frame prepositions/verbs, tests.
 - [x] Attach feature annotations (`number`, `vowel_sound`, `animacy`) to standard/host feature overrides and local nouns via optional TOML `[features]`; expose merged feature table in `rules_ast` and `CompiledRules::features()`; annotate built-in timers/notes nouns.
-- [ ] Add constrained sentence generator applying feature/agreement checks; compare filtered output with `/tmp/generated_sentences.txt`.
-- [ ] Add `rulesc grammar` / generator preview CLI for authoring previews.
+- [x] Add constrained sentence generator applying feature/agreement checks; compare filtered output with `/tmp/generated_sentences.txt` (13,120 raw expansions → 2,943 filtered; `/tmp/generated_sentences2.txt`). `generator.rs` filters article/determiner/number/auxiliary agreement, did+is/are ASR repair combinations, and timer_title/timer_list/wake_up frame constraints.
+- [x] Add `rulesc generate [--stats] <commands.en.toml>` generator preview CLI.
+- [ ] Add `rulesc grammar` warnings/diagnostics for templates without rejecting permissive runtime matching.
 - [ ] Model agreement/conflict diagnostics in AST/compiler without rejecting permissive runtime matching by default.
 - [ ] Expand frame specs (`timer_title`, `timer_list`, notes frames) and collocation metadata.
 - [ ] Build regression corpus of accepted/rejected generated examples.
