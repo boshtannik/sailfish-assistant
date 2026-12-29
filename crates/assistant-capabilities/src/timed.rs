@@ -4,6 +4,20 @@ use assistant_contract::{ErrorCode, ToolError};
 
 use crate::timers::{Timer, TimerBackend};
 
+const TIMED_ID_PREFIX: &str = "timed:";
+const INFO_FLAG: &str = "--info";
+const BUTTON_FLAG_PREFIX: &str = "-b";
+const EVENT_FLAG_PREFIX: &str = "-e";
+const CANCEL_FLAG_PREFIX: &str = "-c";
+const DISMISS_BUTTON: &str = "TITLE=Dismiss";
+const APPLICATION_ATTR: &str = "APPLICATION";
+const TITLE_ATTR: &str = "TITLE";
+const TICKER_ATTR: &str = "ticker";
+const COOKIE_LINE_PREFIX: &str = "Cookie ";
+const TICK_LINE_PREFIX: &str = "Tick:";
+const TICK_REMAINING_PREFIX: &str = "(T-";
+const DELETED_MARKER: &str = "deleted = true";
+
 /// Abstraction over `timedclient-qt5` execution for testability.
 pub trait CommandRunner: Send {
     fn run(&self, program: &str, args: &[String]) -> Result<String, String>;
@@ -66,7 +80,7 @@ impl TimedBackend {
 
     fn info_output(&self) -> Result<String, ToolError> {
         self.runner
-            .run(&self.program, &["--info".to_string()])
+            .run(&self.program, &[INFO_FLAG.to_string()])
             .map_err(|error| {
                 ToolError::new(
                     ErrorCode::Unavailable,
@@ -91,12 +105,15 @@ impl TimerBackend for TimedBackend {
             .with_field("title")
             .retryable(true));
         }
-        let dismiss = "TITLE=Dismiss".to_string();
+        let dismiss = DISMISS_BUTTON.to_string();
         let event = format!(
-            "APPLICATION={};TITLE={};ticker={}",
+            "{APPLICATION_ATTR}={};{TITLE_ATTR}={};{TICKER_ATTR}={}",
             self.application, title, duration_seconds
         );
-        let args = vec![format!("-b{dismiss}"), format!("-e{event}")];
+        let args = vec![
+            format!("{BUTTON_FLAG_PREFIX}{dismiss}"),
+            format!("{EVENT_FLAG_PREFIX}{event}"),
+        ];
         let output = self.runner.run(&self.program, &args).map_err(|error| {
             ToolError::new(
                 ErrorCode::Unavailable,
@@ -110,7 +127,7 @@ impl TimerBackend for TimedBackend {
             )
         })?;
         Ok(Timer {
-            id: format!("timed:{cookie}"),
+            id: format!("{TIMED_ID_PREFIX}{cookie}"),
             title: title.to_string(),
             duration_seconds,
             state: "active".to_string(),
@@ -125,7 +142,7 @@ impl TimerBackend for TimedBackend {
         let cookie = parse_timed_id(id)?;
         self.events()?
             .into_iter()
-            .find(|timer| timer.id == format!("timed:{cookie}"))
+            .find(|timer| timer.id == format!("{TIMED_ID_PREFIX}{cookie}"))
             .ok_or_else(|| {
                 ToolError::new(ErrorCode::NotFound, format!("timer `{id}` was not found"))
                     .with_field("id")
@@ -136,14 +153,14 @@ impl TimerBackend for TimedBackend {
         let cookie = parse_timed_id(id)?;
         let output = self
             .runner
-            .run(&self.program, &[format!("-c{cookie}")])
+            .run(&self.program, &[format!("{CANCEL_FLAG_PREFIX}{cookie}")])
             .map_err(|error| {
                 ToolError::new(
                     ErrorCode::Unavailable,
                     format!("timed cancel failed: {error}"),
                 )
             })?;
-        if output.contains("deleted = true") {
+        if output.contains(DELETED_MARKER) {
             Ok(())
         } else {
             Err(
@@ -155,7 +172,7 @@ impl TimerBackend for TimedBackend {
 }
 
 fn parse_timed_id(id: &str) -> Result<&str, ToolError> {
-    let Some(cookie) = id.strip_prefix("timed:") else {
+    let Some(cookie) = id.strip_prefix(TIMED_ID_PREFIX) else {
         return Err(
             ToolError::new(ErrorCode::NotFound, format!("timer `{id}` was not found"))
                 .with_field("id"),
@@ -199,7 +216,7 @@ fn parse_timed_info(output: &str, application: &str) -> Vec<Timer> {
             return;
         };
         out.push(Timer {
-            id: format!("timed:{cookie}"),
+            id: format!("{TIMED_ID_PREFIX}{cookie}"),
             title,
             duration_seconds: block.remaining.unwrap_or(0),
             state: "active".to_string(),
@@ -210,19 +227,19 @@ fn parse_timed_info(output: &str, application: &str) -> Vec<Timer> {
     let mut block = Block::default();
     for line in output.lines() {
         let trimmed = line.trim();
-        if let Some(cookie) = trimmed.strip_prefix("Cookie ") {
+        if let Some(cookie) = trimmed.strip_prefix(COOKIE_LINE_PREFIX) {
             flush(block, application, &mut out);
             block = Block {
                 cookie: Some(cookie.trim().to_string()),
                 ..Block::default()
             };
         } else if block.cookie.is_some() {
-            if let Some(value) = attribute_value(trimmed, "APPLICATION") {
+            if let Some(value) = attribute_value(trimmed, APPLICATION_ATTR) {
                 block.application = Some(value);
-            } else if let Some(value) = attribute_value(trimmed, "TITLE") {
+            } else if let Some(value) = attribute_value(trimmed, TITLE_ATTR) {
                 block.title = Some(value);
-            } else if let Some(rest) = trimmed.strip_prefix("Tick:") {
-                if let Some((_, after)) = rest.split_once("(T-") {
+            } else if let Some(rest) = trimmed.strip_prefix(TICK_LINE_PREFIX) {
+                if let Some((_, after)) = rest.split_once(TICK_REMAINING_PREFIX) {
                     let digits: String = after.chars().take_while(|c| c.is_ascii_digit()).collect();
                     if let Ok(value) = digits.parse::<u64>() {
                         block.remaining = Some(value);

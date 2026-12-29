@@ -4,6 +4,16 @@ use assistant_core::{Model, ModelAction, ModelContext, ModelError, TranscriptIte
 use serde_json::{json, Value};
 use thiserror::Error;
 
+const FIELD_ERROR: &str = "error";
+const FIELD_MESSAGE: &str = "message";
+const FIELD_CHOICES: &str = "choices";
+const FIELD_TOOL_CALLS: &str = "tool_calls";
+const FIELD_FUNCTION: &str = "function";
+const FIELD_NAME: &str = "name";
+const FIELD_ARGUMENTS: &str = "arguments";
+const FIELD_CONTENT: &str = "content";
+const FIELD_TEXT: &str = "text";
+
 #[cfg(feature = "embedded-llama")]
 pub mod embedded;
 #[cfg(feature = "embedded-llama")]
@@ -202,9 +212,9 @@ fn build_messages(system_prompt: &str, transcript: &[TranscriptItem]) -> Vec<Val
 }
 
 fn parse_action(body: Value) -> Result<ModelAction, ModelError> {
-    if let Some(error) = body.get("error") {
+    if let Some(error) = body.get(FIELD_ERROR) {
         let message = error
-            .get("message")
+            .get(FIELD_MESSAGE)
             .and_then(Value::as_str)
             .map(str::to_string)
             .unwrap_or_else(|| error.to_string());
@@ -212,25 +222,25 @@ fn parse_action(body: Value) -> Result<ModelAction, ModelError> {
     }
 
     let choice = body
-        .get("choices")
+        .get(FIELD_CHOICES)
         .and_then(Value::as_array)
         .and_then(|choices| choices.first())
         .ok_or_else(|| ModelError::Other("local LLM response has no choices".to_string()))?;
     let message = choice
-        .get("message")
+        .get(FIELD_MESSAGE)
         .ok_or_else(|| ModelError::Other("local LLM response has no message".to_string()))?;
 
-    if let Some(tool_calls) = message.get("tool_calls").and_then(Value::as_array) {
+    if let Some(tool_calls) = message.get(FIELD_TOOL_CALLS).and_then(Value::as_array) {
         if let Some(tool_call) = tool_calls.first() {
             let function = tool_call
-                .get("function")
+                .get(FIELD_FUNCTION)
                 .ok_or_else(|| ModelError::Other("tool call has no function".to_string()))?;
             let name = function
-                .get("name")
+                .get(FIELD_NAME)
                 .and_then(Value::as_str)
                 .ok_or_else(|| ModelError::Other("tool call has no name".to_string()))?;
             let raw_arguments = function
-                .get("arguments")
+                .get(FIELD_ARGUMENTS)
                 .and_then(Value::as_str)
                 .unwrap_or("{}");
             let arguments = if raw_arguments.trim().is_empty() {
@@ -249,7 +259,7 @@ fn parse_action(body: Value) -> Result<ModelAction, ModelError> {
     }
 
     Ok(ModelAction::Reply(content_text(
-        message.get("content").unwrap_or(&Value::Null),
+        message.get(FIELD_CONTENT).unwrap_or(&Value::Null),
     )))
 }
 
@@ -259,7 +269,7 @@ fn content_text(value: &Value) -> String {
         Value::Null => String::new(),
         Value::Array(parts) => parts
             .iter()
-            .filter_map(|part| part.get("text").and_then(Value::as_str))
+            .filter_map(|part| part.get(FIELD_TEXT).and_then(Value::as_str))
             .collect::<Vec<_>>()
             .join(""),
         other => other.to_string(),

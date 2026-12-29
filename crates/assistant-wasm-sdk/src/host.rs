@@ -1,4 +1,5 @@
-use assistant_contract::{ErrorCode, ToolError, ToolResult};
+use assistant_contract::protocol::{FIELD_ARGUMENTS, FIELD_CAPABILITY};
+use assistant_contract::{Capability, ErrorCode, ToolError, ToolResult};
 use serde_json::{json, Value};
 
 /// Default output buffer for host capability responses. Covers the 1 MiB max
@@ -16,15 +17,15 @@ extern "C" {
 /// Returns the host's `ToolResult` envelope. Host-level protocol failures are
 /// returned as a structured `failed`/`unavailable` ToolResult so plugin code can
 /// simply pass the result through.
-pub fn call(capability: &str, arguments: Value) -> ToolResult {
-    call_with_capacity(capability, arguments, DEFAULT_RESPONSE_CAPACITY)
+pub fn call(target: Capability, arguments: Value) -> ToolResult {
+    call_with_capacity(target, arguments, DEFAULT_RESPONSE_CAPACITY)
 }
 
 /// Like [`call`], but with a custom output buffer capacity.
-pub fn call_with_capacity(capability_name: &str, arguments: Value, capacity: usize) -> ToolResult {
+pub fn call_with_capacity(target: Capability, arguments: Value, capacity: usize) -> ToolResult {
     let request = json!({
-        "capability": capability_name,
-        "arguments": arguments,
+        (FIELD_CAPABILITY): target.as_str(),
+        (FIELD_ARGUMENTS): arguments,
     });
     let request_bytes = match serde_json::to_vec(&request) {
         Ok(bytes) => bytes,

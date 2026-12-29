@@ -54,7 +54,7 @@ It uses timed timers, `~/Documents/AssistantNotes`, and persisted state automati
 - `--timer-backend timed`: create produced `timed:209`, list showed it, cancel removed it, and `timedclient-qt5 --info` showed 0 remaining test events.
 - Notes: `note new PhoneNote | hello from sailfish` wrote `/tmp/sa-phone-notes/PhoneNote.txt` with the expected text.
 - Package install: the compiled `examples/wasm-example-plugin/package` passed `mcp-lint` and installed with `notes.read, notes.write` grants; persisted `packages.json` record matched the hash shown at install.
-- Installed `sailfish-assistant-0.1.0-5.aarch64` via `devel-su rpm -Uvh`; copied the example plugin package to `~/Documents/sailfish-assistant/plugins/example` and installed it with persisted grants.
+- Installed `sailfish-assistant-0.1.0-6.aarch64` via `devel-su rpm -Uvh`; copied the rebuilt example plugin package to `~/Documents/sailfish-assistant/plugins/example` and installed it with persisted grants (package hash `e1023a859fff`).
 - Embedded llama.cpp model is **not** part of the Sailfish RPM yet (the optional `embedded-llama` feature is PC-tested); the HTTP adapter to a local server is available on Sailfish.
 
 ## Timed event details

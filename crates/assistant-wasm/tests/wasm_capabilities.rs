@@ -2,7 +2,8 @@ use std::sync::{Arc, Mutex};
 
 use assistant_capabilities::HostCapabilities;
 use assistant_contract::{
-    strict_schema, tool_metadata, ErrorCode, Manifest, PackageMetadata, Plugin, RiskClass, Runtime,
+    strict_schema, tool_metadata, Capability, ErrorCode, Manifest, PackageMetadata, Permission,
+    Plugin, RiskClass, Runtime,
 };
 use assistant_core::{
     AutoConfirm, Core, ModelAction, PluginRegistry, ScriptedModel, TranscriptItem,
@@ -23,7 +24,7 @@ fn demo_metadata() -> PackageMetadata {
         "Demo",
         Runtime::Wasm,
         ["wasm32"],
-        ["notes.read", "notes.write"],
+        [Permission::NotesRead, Permission::NotesWrite],
     );
     manifest.entry = Some("demo.wasm".to_string());
     let tools = vec![
@@ -43,7 +44,7 @@ fn demo_metadata() -> PackageMetadata {
             "Get a note through the host capability bridge",
             strict_schema::<EmptyArgs>(),
             RiskClass::Read,
-            &["notes.read"],
+            &[Permission::NotesRead],
             true,
             false,
             true,
@@ -88,7 +89,7 @@ fn capability_wat(request: Value) -> String {
 fn capabilities_with_shopping_note(root: &std::path::Path) -> Arc<Mutex<HostCapabilities>> {
     let capabilities = Arc::new(Mutex::new(HostCapabilities::new(root).unwrap()));
     let result = capabilities.lock().unwrap().dispatch(
-        "notes.create",
+        Capability::NotesCreate,
         json!({"title": "Shopping", "body": "milk and bread"}),
     );
     assert!(result.ok, "{:?}", result.error);

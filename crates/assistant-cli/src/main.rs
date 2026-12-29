@@ -17,10 +17,48 @@ use assistant_core::{
 use assistant_llm::{EmbeddedLlamaConfig, EmbeddedLlamaModel};
 use assistant_llm::{OpenAiLocalConfig, OpenAiLocalModel};
 use assistant_native::{NativePlugin, NativePluginConfig};
-use assistant_plugins::{NotesPlugin, TimersPlugin};
+use assistant_plugins::{BuiltinTool, NotesPlugin, TimersPlugin};
 use assistant_wasm::{WasmPlugin, WasmPluginConfig};
-use clap::Parser;
+use clap::{Parser, ValueEnum};
 use serde_json::{json, Value};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+enum TimerBackendArg {
+    Auto,
+    Memory,
+    Timed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TimerBackendKind {
+    Memory,
+    Timed,
+}
+
+impl TimerBackendArg {
+    fn resolve(self, on_sailfish: bool) -> TimerBackendKind {
+        match self {
+            TimerBackendArg::Auto => {
+                if on_sailfish {
+                    TimerBackendKind::Timed
+                } else {
+                    TimerBackendKind::Memory
+                }
+            }
+            TimerBackendArg::Memory => TimerBackendKind::Memory,
+            TimerBackendArg::Timed => TimerBackendKind::Timed,
+        }
+    }
+}
+
+impl TimerBackendKind {
+    const fn as_str(self) -> &'static str {
+        match self {
+            TimerBackendKind::Memory => "memory",
+            TimerBackendKind::Timed => "timed",
+        }
+    }
+}
 
 #[derive(Parser, Debug)]
 #[command(about = "Text-first PC prototype for Sailfish Assistant")]
@@ -54,8 +92,8 @@ struct Args {
     #[arg(long = "uninstall-package", value_name = "ID")]
     uninstall_packages: Vec<String>,
     /// Timer backend: `auto` (default: timed on Sailfish, memory on PC), `memory`, or `timed`
-    #[arg(long, default_value = "auto")]
-    timer_backend: String,
+    #[arg(long, value_enum, default_value_t = TimerBackendArg::Auto)]
+    timer_backend: TimerBackendArg,
     /// Application id used for Sailfish timed events (must not contain hyphens)
     #[arg(long, default_value = "sailfish_assistant")]
     timed_app_id: String,
@@ -86,16 +124,7 @@ fn main() -> Result<()> {
             PathBuf::from("notes-data")
         }
     });
-    let timer_backend = match args.timer_backend.as_str() {
-        "auto" => {
-            if on_sailfish {
-                "timed".to_string()
-            } else {
-                "memory".to_string()
-            }
-        }
-        other => other.to_string(),
-    };
+    let timer_backend = args.timer_backend.resolve(on_sailfish);
     let state_dir = args.state_dir.clone().or_else(|| {
         if on_sailfish {
             Some(home_dir.join(".local/share/sailfish-assistant"))
@@ -138,10 +167,11 @@ fn main() -> Result<()> {
         }
     }
 
-    let timers_store = Arc::new(Mutex::new(match timer_backend.as_str() {
-        "memory" => TimerStore::new(),
-        "timed" => TimerStore::with_backend(Box::new(TimedBackend::new(args.timed_app_id.clone()))),
-        other => bail!("unknown --timer-backend `{other}` (expected `auto`, `memory` or `timed`)"),
+    let timers_store = Arc::new(Mutex::new(match timer_backend {
+        TimerBackendKind::Memory => TimerStore::new(),
+        TimerBackendKind::Timed => {
+            TimerStore::with_backend(Box::new(TimedBackend::new(args.timed_app_id.clone())))
+        }
     }));
     let notes_store = Arc::new(Mutex::new(NotesStore::open(&notes_dir)?));
     let capabilities = Arc::new(Mutex::new(HostCapabilities::from_parts(
@@ -249,7 +279,7 @@ fn main() -> Result<()> {
     println!("Notes directory: {}", notes_dir.display());
     println!(
         "Timer backend: {} · state dir: {}",
-        timer_backend,
+        timer_backend.as_str(),
         state_dir
             .as_ref()
             .map(|dir| dir.display().to_string())
@@ -545,22 +575,31 @@ fn parse_user_intent(text: &str) -> ModelAction {
     let lower = trimmed.to_lowercase();
 
     if lower == "help timers" {
-        return call("timers_help", json!({}));
+        return call(BuiltinTool::TimersHelp.as_str(), json!({}));
     }
     if lower == "help notes" {
-        return call("notes_help", json!({}));
+        return call(BuiltinTool::NotesHelp.as_str(), json!({}));
     }
     if lower == "timers" || lower == "list timers" {
-        return call("timers_list", json!({}));
+        return call(BuiltinTool::TimersList.as_str(), json!({}));
     }
     if let Some(rest) = trimmed.strip_prefix("timer cancel ") {
-        return call("timers_cancel", json!({ "id": rest.trim() }));
+        return call(
+            BuiltinTool::TimersCancel.as_str(),
+            json!({ "id": rest.trim() }),
+        );
     }
     if let Some(rest) = trimmed.strip_prefix("cancel timer ") {
-        return call("timers_cancel", json!({ "id": rest.trim() }));
+        return call(
+            BuiltinTool::TimersCancel.as_str(),
+            json!({ "id": rest.trim() }),
+        );
     }
     if let Some(rest) = trimmed.strip_prefix("timer get ") {
-        return call("timers_get", json!({ "id": rest.trim() }));
+        return call(
+            BuiltinTool::TimersGet.as_str(),
+            json!({ "id": rest.trim() }),
+        );
     }
     if let Some(rest) = trimmed.strip_prefix("timer ") {
         let mut parts = rest.splitn(2, char::is_whitespace);
@@ -569,7 +608,7 @@ fn parse_user_intent(text: &str) -> ModelAction {
         if let Some(seconds) = seconds {
             if !title.is_empty() {
                 return call(
-                    "timers_create",
+                    BuiltinTool::TimersCreate.as_str(),
                     json!({ "title": title, "duration_seconds": seconds }),
                 );
             }
@@ -577,23 +616,36 @@ fn parse_user_intent(text: &str) -> ModelAction {
         return reply("Usage: timer <seconds> <title>");
     }
     if lower == "notes" || lower == "list notes" {
-        return call("notes_list", json!({}));
+        return call(BuiltinTool::NotesList.as_str(), json!({}));
     }
     if let Some(rest) = trimmed.strip_prefix("notes search ") {
-        return call("notes_search", json!({ "query": rest.trim() }));
+        return call(
+            BuiltinTool::NotesSearch.as_str(),
+            json!({ "query": rest.trim() }),
+        );
     }
     if let Some(rest) = trimmed.strip_prefix("note new ") {
         return split_note_parts(rest)
-            .map(|(title, body)| call("notes_create", json!({ "title": title, "body": body })))
+            .map(|(title, body)| {
+                call(
+                    BuiltinTool::NotesCreate.as_str(),
+                    json!({ "title": title, "body": body }),
+                )
+            })
             .unwrap_or_else(|| reply("Usage: note new <title> | <body>"));
     }
     if let Some(rest) = trimmed.strip_prefix("note append ") {
         return split_note_parts(rest)
-            .map(|(id, body)| call("notes_append", json!({ "id": id, "body": body })))
+            .map(|(id, body)| {
+                call(
+                    BuiltinTool::NotesAppend.as_str(),
+                    json!({ "id": id, "body": body }),
+                )
+            })
             .unwrap_or_else(|| reply("Usage: note append <id> | <text>"));
     }
     if let Some(rest) = trimmed.strip_prefix("note get ") {
-        return call("notes_get", json!({ "id": rest.trim() }));
+        return call(BuiltinTool::NotesGet.as_str(), json!({ "id": rest.trim() }));
     }
     reply(
         "I don't understand that dev command. Type `help timers`, `help notes`, or `exit` to quit.",

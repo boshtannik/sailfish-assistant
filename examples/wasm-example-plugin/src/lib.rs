@@ -1,4 +1,4 @@
-use assistant_wasm_sdk::{assistant_plugin, host, ToolResult};
+use assistant_wasm_sdk::{assistant_plugin, host, Capability, ToolResult};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -34,13 +34,16 @@ mod plugin {
     /// Read a note by id through the host `notes.get` capability.
     #[tool(risk = "read", permissions = ["notes.read"])]
     fn get(args: GetArgs) -> ToolResult {
-        host::call("notes.get", json!({ "id": args.id }))
+        host::call(Capability::NotesGet, json!({ "id": args.id }))
     }
 
     /// Append text to a note through the host `notes.append` capability.
     #[tool(risk = "write", permissions = ["notes.write"])]
     fn append(args: AppendArgs) -> ToolResult {
-        host::call("notes.append", json!({ "id": args.id, "body": args.text }))
+        host::call(
+            Capability::NotesAppend,
+            json!({ "id": args.id, "body": args.text }),
+        )
     }
 }
 

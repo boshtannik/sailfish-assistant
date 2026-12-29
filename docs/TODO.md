@@ -66,7 +66,7 @@
 
 - [ ] Sailfish frontend (QML/Silica or chosen UI) — GUI, out of current non-GUI scope
 - [x] Sailfish timed backend for timers (live-tested on phone)
-- [x] RPM packaging / `mbuild` script (`sailfish-assistant-0.1.0-5.aarch64.rpm`, installed on phone)
+- [x] RPM packaging / `mbuild` script (`sailfish-assistant-0.1.0-6.aarch64.rpm`, installed on phone)
 - [x] Test headless binary on Xperia 10 IV (timed, notes, WASM package install)
 - [ ] On-device embedded LLM packaging/cross-build (PC feature works; HTTP adapter on Sailfish works)
 - [ ] Permissions/confirmation UI and settings — GUI, out of current scope

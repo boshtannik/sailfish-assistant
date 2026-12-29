@@ -4,9 +4,10 @@ use std::path::{Component, Path};
 use std::sync::{Arc, Mutex};
 
 use assistant_capabilities::HostCapabilities;
+use assistant_contract::protocol::{FIELD_ARGUMENTS, FIELD_CAPABILITY, FIELD_TOOL};
 use assistant_contract::{
-    has_errors, validate_package, ErrorCode, PackageMetadata, Plugin, Runtime, Severity, ToolError,
-    ToolResult,
+    has_errors, validate_package, Capability, ErrorCode, PackageMetadata, Permission, Plugin,
+    Runtime, Severity, ToolError, ToolResult,
 };
 use serde_json::{json, Value};
 use thiserror::Error;
@@ -59,7 +60,7 @@ pub enum WasmPluginError {
 
 struct HostState {
     capabilities: Option<Arc<Mutex<HostCapabilities>>>,
-    granted_permissions: HashSet<String>,
+    granted_permissions: HashSet<Permission>,
 }
 
 /// WASM plugin ABI v0 with optional host capability imports.
@@ -211,46 +212,54 @@ impl WasmPlugin {
         })
     }
 
-    fn call_impl(&mut self, tool: &str, arguments: Value) -> Result<ToolResult, String> {
+    fn call_impl(&mut self, tool: &str, arguments: Value) -> Result<ToolResult, ToolError> {
         if !self.metadata.tools.iter().any(|item| item.name == tool) {
-            return Err(format!("unknown tool `{tool}`"));
+            return Err(
+                ToolError::new(ErrorCode::NotFound, format!("unknown tool `{tool}`"))
+                    .retryable(false),
+            );
         }
 
-        let request = json!({ "tool": tool, "arguments": arguments });
-        let request_bytes =
-            serde_json::to_vec(&request).map_err(|error| format!("request encode: {error}"))?;
+        let request = json!({
+            (FIELD_TOOL): tool,
+            (FIELD_ARGUMENTS): arguments,
+        });
+        let request_bytes = serde_json::to_vec(&request)
+            .map_err(|error| failed_error(format!("request encode: {error}")))?;
         if request_bytes.len() > self.config.max_request_bytes {
-            return Err(format!(
+            return Err(failed_error(format!(
                 "request is {} bytes, exceeding limit {}",
                 request_bytes.len(),
                 self.config.max_request_bytes
-            ));
+            )));
         }
         let request_len = i32::try_from(request_bytes.len())
-            .map_err(|_| "request length does not fit i32".to_string())?;
+            .map_err(|_| failed_error("request length does not fit i32"))?;
 
         self.store
             .set_fuel(self.config.fuel_per_call)
-            .map_err(|error| format!("set fuel: {error}"))?;
+            .map_err(|error| failed_error(format!("set fuel: {error}")))?;
 
         let request_ptr = self
             .alloc
             .call(&mut self.store, request_len)
-            .map_err(|error| format!("alloc trapped: {error}"))?;
+            .map_err(|error| failed_error(format!("alloc trapped: {error}")))?;
         if request_ptr < 0 {
-            return Err(format!("alloc returned negative pointer {request_ptr}"));
+            return Err(failed_error(format!(
+                "alloc returned negative pointer {request_ptr}"
+            )));
         }
         let request_start = request_ptr as usize;
         let request_end = request_start
             .checked_add(request_bytes.len())
-            .ok_or_else(|| "request buffer pointer overflow".to_string())?;
+            .ok_or_else(|| failed_error("request buffer pointer overflow"))?;
         {
             let memory = self.memory.data_mut(&mut self.store);
             if request_end > memory.len() {
-                return Err(format!(
+                return Err(failed_error(format!(
                     "alloc returned out-of-bounds buffer {request_start}..{request_end} (memory {})",
                     memory.len()
-                ));
+                )));
             }
             memory[request_start..request_end].copy_from_slice(&request_bytes);
         }
@@ -258,27 +267,27 @@ impl WasmPlugin {
         let packed = self
             .call_tool
             .call(&mut self.store, (request_ptr, request_len))
-            .map_err(|error| format!("call_tool trapped: {error}"))?;
+            .map_err(|error| failed_error(format!("call_tool trapped: {error}")))?;
         let packed = packed as u64;
         let response_ptr = (packed >> 32) as u32;
         let response_len = (packed & 0xffff_ffff) as u32;
         if response_len as usize > self.config.max_response_bytes {
-            return Err(format!(
+            return Err(failed_error(format!(
                 "response is {} bytes, exceeding limit {}",
                 response_len, self.config.max_response_bytes
-            ));
+            )));
         }
         let response_start = response_ptr as usize;
         let response_end = response_start
             .checked_add(response_len as usize)
-            .ok_or_else(|| "response buffer pointer overflow".to_string())?;
+            .ok_or_else(|| failed_error("response buffer pointer overflow"))?;
         let response_bytes = {
             let memory = self.memory.data(&self.store);
             if response_end > memory.len() {
-                return Err(format!(
+                return Err(failed_error(format!(
                     "call_tool returned out-of-bounds buffer {response_start}..{response_end} (memory {})",
                     memory.len()
-                ));
+                )));
             }
             memory[response_start..response_end].to_vec()
         };
@@ -292,8 +301,8 @@ impl WasmPlugin {
             .call(&mut self.store, (request_ptr, request_len));
 
         let result: ToolResult = serde_json::from_slice(&response_bytes)
-            .map_err(|error| format!("invalid ToolResult JSON: {error}"))?;
-        validate_tool_result(&result)?;
+            .map_err(|error| failed_error(format!("invalid ToolResult JSON: {error}")))?;
+        validate_tool_result(&result).map_err(failed_error)?;
         Ok(result)
     }
 }
@@ -306,19 +315,15 @@ impl Plugin for WasmPlugin {
     fn call(&mut self, tool: &str, arguments: Value) -> ToolResult {
         match self.call_impl(tool, arguments) {
             Ok(result) => result,
-            Err(message) => {
-                let code = if message.starts_with("unknown tool") {
-                    ErrorCode::NotFound
-                } else {
-                    ErrorCode::Failed
-                };
-                ToolResult::failure(ToolError::new(code, message))
-            }
+            Err(error) => ToolResult::failure(error),
         }
     }
 
     fn set_granted_permissions(&mut self, permissions: &[String]) {
-        self.store.data_mut().granted_permissions = permissions.iter().cloned().collect();
+        self.store.data_mut().granted_permissions = permissions
+            .iter()
+            .filter_map(|permission| Permission::parse(permission))
+            .collect();
     }
 }
 
@@ -348,12 +353,12 @@ fn host_capability(
     };
 
     let parsed: Result<Value, _> = serde_json::from_slice(&request_bytes);
-    let (capability, arguments, request_error) = match parsed {
+    let (capability_name, arguments, request_error) = match parsed {
         Ok(Value::Object(mut object)) => {
             let capability = object
-                .remove("capability")
+                .remove(FIELD_CAPABILITY)
                 .and_then(|value| value.as_str().map(str::to_string));
-            let arguments = object.remove("arguments").unwrap_or_else(|| json!({}));
+            let arguments = object.remove(FIELD_ARGUMENTS).unwrap_or_else(|| json!({}));
             match capability {
                 Some(capability) => (capability, arguments, None),
                 None => (
@@ -378,7 +383,7 @@ fn host_capability(
     let result = if let Some(message) = request_error {
         ToolResult::failure(ToolError::new(ErrorCode::InvalidArgument, message).retryable(false))
     } else {
-        let Some(permission) = HostCapabilities::required_permission(&capability) else {
+        let Some(capability) = Capability::parse(&capability_name) else {
             return write_capability_response(
                 memory,
                 caller,
@@ -387,13 +392,14 @@ fn host_capability(
                 &ToolResult::failure(
                     ToolError::new(
                         ErrorCode::NotFound,
-                        format!("unknown capability `{capability}`"),
+                        format!("unknown capability `{capability_name}`"),
                     )
                     .retryable(false),
                 ),
             );
         };
-        if !caller.data().granted_permissions.contains(permission) {
+        let permission = capability.required_permission();
+        if !caller.data().granted_permissions.contains(&permission) {
             return write_capability_response(
                 memory,
                 caller,
@@ -408,7 +414,7 @@ fn host_capability(
                 ),
             );
         }
-        if HostCapabilities::is_write_capability(&capability)
+        if capability.is_write()
             && (out_cap < 0 || (out_cap as usize) < MIN_WRITE_RESPONSE_CAPACITY)
         {
             return -2;
@@ -429,7 +435,7 @@ fn host_capability(
             );
         };
         let dispatch_result = match capabilities.lock() {
-            Ok(mut guard) => guard.dispatch(&capability, arguments),
+            Ok(mut guard) => guard.dispatch(capability, arguments),
             Err(_) => ToolResult::failure(
                 ToolError::new(ErrorCode::Unavailable, "host capability lock poisoned")
                     .retryable(false),
@@ -484,6 +490,10 @@ fn validate_metadata(metadata: &PackageMetadata) -> Result<(), WasmPluginError> 
         return Err(WasmPluginError::NotWasm);
     }
     Ok(())
+}
+
+fn failed_error(message: impl Into<String>) -> ToolError {
+    ToolError::new(ErrorCode::Failed, message).retryable(false)
 }
 
 fn validate_tool_result(result: &ToolResult) -> Result<(), String> {

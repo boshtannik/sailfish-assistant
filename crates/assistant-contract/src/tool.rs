@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::manifest::Manifest;
+use crate::names::Permission;
 
 /// Risk class used by host policy. Confirmations are risk-based, not blanket.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -201,7 +202,7 @@ pub fn tool_metadata(
     description: impl Into<String>,
     input_schema: Value,
     risk: RiskClass,
-    permissions: &[&str],
+    permissions: &[Permission],
     read_only: bool,
     destructive: bool,
     idempotent: bool,
@@ -212,7 +213,7 @@ pub fn tool_metadata(
         description: description.into(),
         input_schema,
         risk,
-        permissions: permissions.iter().map(|p| p.to_string()).collect(),
+        permissions: permissions.iter().map(|p| p.as_str().to_string()).collect(),
         read_only,
         destructive,
         idempotent,

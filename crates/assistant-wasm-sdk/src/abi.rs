@@ -1,3 +1,4 @@
+use assistant_contract::protocol::{FIELD_ARGUMENTS, FIELD_TOOL};
 use assistant_contract::{ErrorCode, ToolError, ToolResult};
 use serde_json::Value;
 
@@ -36,10 +37,10 @@ pub fn call_handler(req_ptr: i32, req_len: i32, handler: fn(&str, Value) -> Tool
         // Safety: the host passes a valid buffer of req_len bytes from alloc_buffer.
         let bytes = unsafe { std::slice::from_raw_parts(req_ptr as *const u8, req_len as usize) };
         match serde_json::from_slice::<Value>(bytes) {
-            Ok(request) => match request.get("tool").and_then(Value::as_str) {
+            Ok(request) => match request.get(FIELD_TOOL).and_then(Value::as_str) {
                 Some(tool) => {
                     let arguments = request
-                        .get("arguments")
+                        .get(FIELD_ARGUMENTS)
                         .cloned()
                         .unwrap_or_else(|| Value::Object(Default::default()));
                     handler(tool, arguments)

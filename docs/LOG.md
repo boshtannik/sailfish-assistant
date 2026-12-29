@@ -170,3 +170,12 @@ Reviewed the docs as a new project member and adjusted:
 - Added `docs/PLUGIN_AUTHORING.md` and linked it from README; Stage 5 authoring/conformance tooling marked done.
 - Verified both RPM release 4 and headless binary on Xperia 10 IV; cleaned up test files/events from phone afterwards.
 - Commit `d968d17` pushed (timed backend, RPM packaging, embedded llama.cpp, docs).
+
+## 2026-12-29 — Typed contract names and protocol constants (RPM 0.1.0-6)
+
+- Added `Permission`, `Verb`, `Capability` enums in `assistant-contract::names` with `as_str`/`parse`, serde renames, capability→permission mapping, and round-trip tests (this caught `Verb` serde serializing as `Help` instead of `help`; fixed with `rename_all = "lowercase"`).
+- Added `BuiltinTool` enum for built-in plugin tool dispatch and CLI dev model calls; `TimerBackendArg`/`TimerBackendKind` enums in CLI (clap `ValueEnum` rejects raw invalid values); `OutputFormat` enum in `mcp-lint`.
+- Added shared `assistant_contract::protocol` field constants (`tool`, `arguments`, `capability`) for WASM/native ABI envelopes; extracted constants for Sailfish `timedclient-qt5` output, embedded llama action JSON keys, OpenAI adapter response fields, and strict-schema field names. Validation now uses `Verb` for dangerous/help tool checks instead of suffix literals.
+- Built WASM example package against the new SDK, which surfaced a shadowed host import in `assistant-wasm-sdk` (`capability` parameter vs extern fn); renamed parameter and added wasm32-target clippy check.
+- Rebuilt example package (`example_plugin.wasm`, hash `e1023a859fff`) and `sailfish-assistant-0.1.0-6.aarch64.rpm`; installed release 6 on Xperia 10 IV and refreshed the persisted example package record on phone.
+- Tests: **66 passing** default; 7 embedded-llm tests with feature; clippy clean default, wasm32 target, and embedded feature.

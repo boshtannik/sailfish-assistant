@@ -180,3 +180,8 @@ Chronological decision log for the new Sailfish Assistant project. Status values
 - **Status:** Accepted
 - **Decision:** `mbuild.sh` + `rpm/sailfish-assistant.spec` build an aarch64 RPM with the sailo-rs Sailfish 5.2.0.15 Docker image, installing `/usr/bin/sailfish-assistant` and docs. Release grows per build. Verified by installing/extracting the binary on Xperia 10 IV and exercising timed backend, notes, and WASM package install; full instructions in `docs/SAILFISH.md`.
 - **Why:** Makes the non-GUI assistant runnable and testable on real Sailfish hardware without waiting for a GUI app shell.
+
+## D-036 — Typed contract names and protocol constants
+- **Status:** Accepted
+- **Decision:** Replace raw string matches and protocol field keys with typed values centrally: `Permission`, `Verb` and `Capability` enums in `assistant-contract::names` (with `as_str`/`parse`/serde round-trip tests and capability→permission mapping), `BuiltinTool` enum in `assistant-plugins`, `TimerBackendArg`/`TimerBackendKind` enums in the CLI (clap `ValueEnum`), `OutputFormat` enum in `mcp-lint`, shared `protocol` field constants for plugin request envelopes, and local constants for Sailfish timed output, embedded action JSON keys and OpenAI response fields. Validation uses `Verb` for tool-name checks instead of suffix literals.
+- **Why:** Makes the Rust compiler enforce exhaustiveness and catches typos in contract/protocol names at compile time; round-trip tests keep `as_str`/`parse`/serde in sync. Building the WASM target caught a shadowed host import (`capability` parameter vs extern fn) that host-only checks missed.

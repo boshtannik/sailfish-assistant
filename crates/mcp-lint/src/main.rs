@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use assistant_contract::{
     host_architecture, inspect_package, render_markdown_docs, Diagnostic, Severity,
 };
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 use serde_json::json;
 
 #[derive(Parser, Debug)]
@@ -19,6 +19,12 @@ struct Cli {
     command: Command,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+enum OutputFormat {
+    Text,
+    Json,
+}
+
 #[derive(Subcommand, Debug)]
 enum Command {
     /// Validate a package metadata JSON file or package directory (mcp.toml + metadata.json + artifact)
@@ -28,8 +34,8 @@ enum Command {
         #[arg(long)]
         contract: Option<String>,
         /// Output format: text or json
-        #[arg(long, default_value = "text")]
-        format: String,
+        #[arg(long, value_enum, default_value_t = OutputFormat::Text)]
+        format: OutputFormat,
     },
     /// Generate Markdown documentation from package metadata
     Docs {
@@ -64,21 +70,24 @@ fn run() -> Result<bool> {
         } => {
             let inspection = inspect_package(&package, host_arch, contract.as_deref())?;
             let ok = inspection.lint_ok;
-            if format == "json" {
-                let payload = json!({
-                    "ok": ok,
-                    "badge": inspection.badge,
-                    "host_arch": inspection.host_arch,
-                    "architecture_supported": inspection.architecture_supported,
-                    "package_hash": inspection.package_hash,
-                    "diagnostics": diagnostics_to_json(&inspection.diagnostics),
-                });
-                println!("{}", serde_json::to_string_pretty(&payload)?);
-            } else {
-                print_diagnostics(&inspection.diagnostics);
-                println!("{}", inspection.badge);
-                if ok && !inspection.diagnostics.is_empty() {
-                    println!("warnings: {}", inspection.diagnostics.len());
+            match format {
+                OutputFormat::Json => {
+                    let payload = json!({
+                        "ok": ok,
+                        "badge": inspection.badge,
+                        "host_arch": inspection.host_arch,
+                        "architecture_supported": inspection.architecture_supported,
+                        "package_hash": inspection.package_hash,
+                        "diagnostics": diagnostics_to_json(&inspection.diagnostics),
+                    });
+                    println!("{}", serde_json::to_string_pretty(&payload)?);
+                }
+                OutputFormat::Text => {
+                    print_diagnostics(&inspection.diagnostics);
+                    println!("{}", inspection.badge);
+                    if ok && !inspection.diagnostics.is_empty() {
+                        println!("warnings: {}", inspection.diagnostics.len());
+                    }
                 }
             }
             Ok(ok)

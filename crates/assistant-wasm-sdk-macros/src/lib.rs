@@ -51,6 +51,20 @@ fn expr_bool(expr: &Expr) -> syn::Result<bool> {
     }
 }
 
+fn permission_path(value: &str) -> syn::Result<proc_macro2::TokenStream> {
+    use assistant_contract::Permission;
+    match Permission::parse(value) {
+        Some(Permission::TimersRead) => Ok(quote!(::assistant_wasm_sdk::Permission::TimersRead)),
+        Some(Permission::TimersWrite) => Ok(quote!(::assistant_wasm_sdk::Permission::TimersWrite)),
+        Some(Permission::NotesRead) => Ok(quote!(::assistant_wasm_sdk::Permission::NotesRead)),
+        Some(Permission::NotesWrite) => Ok(quote!(::assistant_wasm_sdk::Permission::NotesWrite)),
+        None => Err(Error::new(
+            proc_macro2::Span::call_site(),
+            format!("unknown permission `{value}`"),
+        )),
+    }
+}
+
 fn expr_string_array(expr: &Expr) -> syn::Result<Vec<String>> {
     let Expr::Array(ExprArray { elems, .. }) = expr else {
         return Err(Error::new_spanned(
@@ -214,7 +228,15 @@ fn build_plugin(
         .clone()
         .unwrap_or_else(|| vec!["wasm32".to_string()]);
     let permissions = plugin.permissions.clone().unwrap_or_default();
-    let permission_lits: Vec<_> = permissions.iter().map(|p| quote!(#p)).collect();
+    let permission_tokens: Vec<_> = permissions
+        .iter()
+        .map(|p| permission_path(p))
+        .collect::<syn::Result<_>>()?;
+    let permissions_expr = if permission_tokens.is_empty() {
+        quote!(::std::iter::empty::<::assistant_wasm_sdk::Permission>())
+    } else {
+        quote!([#(#permission_tokens),*])
+    };
     let arch_lits: Vec<_> = architectures.iter().map(|a| quote!(#a)).collect();
 
     let mut tool_metadata_tokens = Vec::new();
@@ -235,9 +257,22 @@ fn build_plugin(
             .name
             .clone()
             .unwrap_or_else(|| format!("{id}_{}", fn_ident));
+        let prefix = format!("{id}_");
+        let Some(verb) = tool_name.strip_prefix(&prefix) else {
+            return Err(Error::new_spanned(
+                &*function,
+                format!("tool name `{tool_name}` must start with `{prefix}`"),
+            ));
+        };
+        if assistant_contract::Verb::parse(verb).is_none() {
+            return Err(Error::new_spanned(
+                &*function,
+                format!("tool verb `{verb}` is not in the contract vocabulary"),
+            ));
+        }
         if !seen_tool_names.insert(tool_name.clone()) {
             return Err(Error::new_spanned(
-                function,
+                &*function,
                 format!("duplicate tool name `{tool_name}`"),
             ));
         }
@@ -261,7 +296,10 @@ fn build_plugin(
         let idempotent = tool.idempotent.unwrap_or(default_idempotent);
         let open_world = tool.open_world.unwrap_or(false);
         let tool_permissions = tool.permissions.unwrap_or_default();
-        let tool_permission_lits: Vec<_> = tool_permissions.iter().map(|p| quote!(#p)).collect();
+        let tool_permission_tokens: Vec<_> = tool_permissions
+            .iter()
+            .map(|p| permission_path(p))
+            .collect::<syn::Result<_>>()?;
 
         let arg_type = handler_arg_type(function)?;
         tool_metadata_tokens.push(quote! {
@@ -270,7 +308,7 @@ fn build_plugin(
                 #description,
                 ::assistant_wasm_sdk::strict_schema::<#arg_type>(),
                 #risk_tokens,
-                &[#(#tool_permission_lits),*],
+                &[#(#tool_permission_tokens),*],
                 #read_only,
                 #destructive,
                 #idempotent,
@@ -308,7 +346,7 @@ fn build_plugin(
                 #name,
                 ::assistant_wasm_sdk::Runtime::Wasm,
                 [#(#arch_lits),*],
-                [#(#permission_lits),*],
+                #permissions_expr,
             );
             manifest.version = #version.to_string();
             manifest.description = #description.to_string();
@@ -453,7 +491,7 @@ mod tests {
                 /// Read a note by id.
                 #[tool(risk = "read", permissions = ["notes.read"])]
                 fn get(args: GetArgs) -> ToolResult {
-                    host::call("notes.get", json!({ "id": args.id }))
+                    host::call(Capability::NotesGet, json!({ "id": args.id }))
                 }
             }
         );

@@ -4,7 +4,14 @@ use std::sync::OnceLock;
 use serde_json::Value;
 
 use crate::manifest::Runtime;
+use crate::names::{Permission, Verb};
 use crate::tool::{PackageMetadata, RiskClass};
+
+const SCHEMA_TYPE: &str = "type";
+const SCHEMA_TYPE_OBJECT: &str = "object";
+const SCHEMA_ADDITIONAL_PROPERTIES: &str = "additionalProperties";
+const SCHEMA_PROPERTIES: &str = "properties";
+const SCHEMA_REQUIRED: &str = "required";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Severity {
@@ -69,24 +76,8 @@ fn is_lower_snake_ident(value: &str) -> bool {
     chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
 }
 
-fn is_verb(verb: &str) -> bool {
-    matches!(
-        verb,
-        "help"
-            | "list"
-            | "get"
-            | "search"
-            | "create"
-            | "update"
-            | "append"
-            | "delete"
-            | "cancel"
-            | "send"
-    )
-}
-
 pub fn is_known_permission(permission: &str) -> bool {
-    crate::KNOWN_PERMISSIONS.contains(&permission)
+    Permission::parse(permission).is_some()
 }
 
 /// Version-specific package validator.
@@ -319,22 +310,24 @@ fn validate_v0_1(metadata: &PackageMetadata, target_contract: Option<&str>) -> V
         }
 
         let prefix = format!("{}_", manifest.id);
-        if !tool.name.starts_with(&prefix) {
+        let verb = if let Some(verb_text) = tool.name.strip_prefix(&prefix) {
+            let parsed = Verb::parse(verb_text);
+            if parsed.is_none() {
+                diagnostics.push(Diagnostic::error(
+                    "unknown_verb",
+                    format!("{at}.name"),
+                    format!("`{verb_text}` is not in the v0.1 verb vocabulary"),
+                ));
+            }
+            parsed
+        } else {
             diagnostics.push(Diagnostic::error(
                 "tool_prefix",
                 format!("{at}.name"),
                 format!("tool name `{}` must start with `{prefix}`", tool.name),
             ));
-        } else {
-            let verb = &tool.name[prefix.len()..];
-            if !is_verb(verb) {
-                diagnostics.push(Diagnostic::error(
-                    "unknown_verb",
-                    format!("{at}.name"),
-                    format!("`{verb}` is not in the v0.1 verb vocabulary"),
-                ));
-            }
-        }
+            None
+        };
 
         if tool.description.trim().is_empty() {
             diagnostics.push(Diagnostic::error(
@@ -411,7 +404,7 @@ fn validate_v0_1(metadata: &PackageMetadata, target_contract: Option<&str>) -> V
             }
         }
 
-        if tool.name.ends_with("_delete") || tool.name.ends_with("_send") {
+        if matches!(verb, Some(Verb::Delete | Verb::Send)) {
             if tool.risk != RiskClass::Dangerous {
                 diagnostics.push(Diagnostic::error(
                     "dangerous_verb_risk",
@@ -428,7 +421,7 @@ fn validate_v0_1(metadata: &PackageMetadata, target_contract: Option<&str>) -> V
             }
         }
 
-        if tool.name == format!("{}_help", manifest.id) {
+        if verb == Some(Verb::Help) {
             if tool.risk != RiskClass::Read || !tool.read_only || tool.destructive {
                 diagnostics.push(Diagnostic::error(
                     "help_tool_contract",
@@ -468,29 +461,29 @@ fn validate_schema(schema: &Value, path: &str, diagnostics: &mut Vec<Diagnostic>
         return;
     };
 
-    if object.get("type").and_then(Value::as_str) != Some("object") {
+    if object.get(SCHEMA_TYPE).and_then(Value::as_str) != Some(SCHEMA_TYPE_OBJECT) {
         diagnostics.push(Diagnostic::error(
             "schema_type",
-            format!("{path}.type"),
+            format!("{path}.{SCHEMA_TYPE}"),
             "input schema type must be `object`",
         ));
     }
-    if object.get("additionalProperties") != Some(&Value::Bool(false)) {
+    if object.get(SCHEMA_ADDITIONAL_PROPERTIES) != Some(&Value::Bool(false)) {
         diagnostics.push(Diagnostic::error(
             "schema_not_strict",
-            format!("{path}.additionalProperties"),
+            format!("{path}.{SCHEMA_ADDITIONAL_PROPERTIES}"),
             "input schema must set additionalProperties: false",
         ));
     }
-    let Some(properties) = object.get("properties").and_then(Value::as_object) else {
+    let Some(properties) = object.get(SCHEMA_PROPERTIES).and_then(Value::as_object) else {
         diagnostics.push(Diagnostic::error(
             "schema_properties",
-            format!("{path}.properties"),
+            format!("{path}.{SCHEMA_PROPERTIES}"),
             "input schema must contain a properties object",
         ));
         return;
     };
-    if let Some(required) = object.get("required") {
+    if let Some(required) = object.get(SCHEMA_REQUIRED) {
         match required.as_array() {
             Some(fields) => {
                 for field in fields {
@@ -498,12 +491,12 @@ fn validate_schema(schema: &Value, path: &str, diagnostics: &mut Vec<Diagnostic>
                         Some(name) if properties.contains_key(name) => {}
                         Some(name) => diagnostics.push(Diagnostic::error(
                             "schema_required_unknown",
-                            format!("{path}.required"),
+                            format!("{path}.{SCHEMA_REQUIRED}"),
                             format!("required field `{name}` is not defined in properties"),
                         )),
                         None => diagnostics.push(Diagnostic::error(
                             "schema_required_type",
-                            format!("{path}.required"),
+                            format!("{path}.{SCHEMA_REQUIRED}"),
                             "required entries must be strings",
                         )),
                     }
@@ -511,7 +504,7 @@ fn validate_schema(schema: &Value, path: &str, diagnostics: &mut Vec<Diagnostic>
             }
             None => diagnostics.push(Diagnostic::error(
                 "schema_required_type",
-                format!("{path}.required"),
+                format!("{path}.{SCHEMA_REQUIRED}"),
                 "required must be an array of field names",
             )),
         }

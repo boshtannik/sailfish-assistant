@@ -6,6 +6,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use assistant_contract::package::safe_relative_path;
+use assistant_contract::protocol::{FIELD_ARGUMENTS, FIELD_TOOL};
 use assistant_contract::{
     has_errors, validate_package, ErrorCode, PackageMetadata, Plugin, Runtime, Severity, ToolError,
     ToolResult,
@@ -107,34 +108,40 @@ impl NativePlugin {
         &self.binary
     }
 
-    fn call_impl(&mut self, tool: &str, arguments: Value) -> Result<ToolResult, String> {
+    fn call_impl(&mut self, tool: &str, arguments: Value) -> Result<ToolResult, ToolError> {
         if !self.metadata.tools.iter().any(|item| item.name == tool) {
-            return Err(format!("unknown tool `{tool}`"));
+            return Err(
+                ToolError::new(ErrorCode::NotFound, format!("unknown tool `{tool}`"))
+                    .retryable(false),
+            );
         }
-        let request = serde_json::to_vec(&json!({ "tool": tool, "arguments": arguments }))
-            .map_err(|error| format!("request encode: {error}"))?;
+        let request = serde_json::to_vec(&json!({
+            (FIELD_TOOL): tool,
+            (FIELD_ARGUMENTS): arguments,
+        }))
+        .map_err(|error| failed_error(format!("request encode: {error}")))?;
 
         let mut child = Command::new(&self.binary)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .map_err(|error| format!("spawn `{}`: {error}", self.binary.display()))?;
+            .map_err(|error| failed_error(format!("spawn `{}`: {error}", self.binary.display())))?;
 
         if let Some(mut stdin) = child.stdin.take() {
             stdin
                 .write_all(&request)
-                .map_err(|error| format!("write request: {error}"))?;
+                .map_err(|error| failed_error(format!("write request: {error}")))?;
         }
 
         let stdout = child
             .stdout
             .take()
-            .ok_or_else(|| "native plugin stdout unavailable".to_string())?;
+            .ok_or_else(|| failed_error("native plugin stdout unavailable"))?;
         let stderr = child
             .stderr
             .take()
-            .ok_or_else(|| "native plugin stderr unavailable".to_string())?;
+            .ok_or_else(|| failed_error("native plugin stderr unavailable"))?;
         let stdout_reader = thread::spawn(move || {
             let mut reader = stdout;
             let mut buf = Vec::new();
@@ -158,17 +165,17 @@ impl NativePlugin {
                         let _ = child.wait();
                         let _ = stdout_reader.join();
                         let _ = stderr_reader.join();
-                        return Err(format!(
+                        return Err(failed_error(format!(
                             "native plugin timed out after {} ms",
                             self.config.timeout.as_millis()
-                        ));
+                        )));
                     }
                     thread::sleep(Duration::from_millis(5));
                 }
                 Err(error) => {
                     let _ = child.kill();
                     let _ = child.wait();
-                    return Err(format!("wait for native plugin: {error}"));
+                    return Err(failed_error(format!("wait for native plugin: {error}")));
                 }
             }
         };
@@ -176,22 +183,22 @@ impl NativePlugin {
         let stdout = stdout_reader.join().unwrap_or_default();
         let stderr = stderr_reader.join().unwrap_or_default();
         if stdout.len() > self.config.max_response_bytes {
-            return Err(format!(
+            return Err(failed_error(format!(
                 "native plugin response is {} bytes, exceeding limit {}",
                 stdout.len(),
                 self.config.max_response_bytes
-            ));
+            )));
         }
         if !status.success() {
             let stderr_text = String::from_utf8_lossy(&stderr);
-            return Err(format!(
+            return Err(failed_error(format!(
                 "native plugin exited with {status}: {}",
                 truncate(stderr_text.trim(), 500)
-            ));
+            )));
         }
         let result: ToolResult = serde_json::from_slice(&stdout)
-            .map_err(|error| format!("invalid ToolResult JSON: {error}"))?;
-        validate_tool_result(&result)?;
+            .map_err(|error| failed_error(format!("invalid ToolResult JSON: {error}")))?;
+        validate_tool_result(&result).map_err(failed_error)?;
         Ok(result)
     }
 }
@@ -204,16 +211,13 @@ impl Plugin for NativePlugin {
     fn call(&mut self, tool: &str, arguments: Value) -> ToolResult {
         match self.call_impl(tool, arguments) {
             Ok(result) => result,
-            Err(message) => {
-                let code = if message.starts_with("unknown tool") {
-                    ErrorCode::NotFound
-                } else {
-                    ErrorCode::Failed
-                };
-                ToolResult::failure(ToolError::new(code, message))
-            }
+            Err(error) => ToolResult::failure(error),
         }
     }
+}
+
+fn failed_error(message: impl Into<String>) -> ToolError {
+    ToolError::new(ErrorCode::Failed, message).retryable(false)
 }
 
 fn validate_tool_result(result: &ToolResult) -> Result<(), String> {

@@ -2,12 +2,14 @@
 //!
 //! Typical plugin:
 //! ```ignore
-//! use assistant_wasm_sdk::{export_plugin, host, parse_args, ToolResult, ToolError, ErrorCode};
+//! use assistant_wasm_sdk::{
+//!     export_plugin, host, Capability, ErrorCode, ToolError, ToolResult,
+//! };
 //! use serde_json::{json, Value};
 //!
 //! fn handle(tool: &str, args: Value) -> ToolResult {
 //!     match tool {
-//!         "example_get" => host::call("notes.get", args),
+//!         "example_get" => host::call(Capability::NotesGet, args),
 //!         _ => ToolResult::failure(ToolError::new(ErrorCode::NotFound, "unknown tool")),
 //!     }
 //! }
@@ -16,8 +18,8 @@
 //! ```
 
 pub use assistant_contract::{
-    parse_args, render_help, strict_schema, tool_metadata, ErrorCode, Manifest, PackageMetadata,
-    RiskClass, Runtime, ToolError, ToolResult,
+    parse_args, render_help, strict_schema, tool_metadata, Capability, ErrorCode, Manifest,
+    PackageMetadata, Permission, RiskClass, Runtime, ToolError, ToolResult, Verb,
 };
 pub use assistant_wasm_sdk_macros::assistant_plugin;
 pub use serde_json::{json, Value};

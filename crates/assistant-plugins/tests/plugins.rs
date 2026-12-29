@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex};
 
 use assistant_capabilities::{HostCapabilities, NotesStore, TimerStore};
-use assistant_contract::{has_errors, validate_package, ErrorCode, Plugin, ToolResult};
+use assistant_contract::{has_errors, validate_package, Capability, ErrorCode, Plugin, ToolResult};
 use assistant_plugins::{
     builtin_metadata, notes_metadata, timers_metadata, NotesPlugin, TimersPlugin,
 };
@@ -180,12 +180,12 @@ fn builtin_timers_and_host_capability_bridge_share_state() {
     assert_eq!(created["timer"]["id"], "t1");
 
     let mut capabilities = HostCapabilities::from_parts(timers, notes);
-    let listed = capabilities.dispatch("timers.list", json!({}));
+    let listed = capabilities.dispatch(Capability::TimersList, json!({}));
     assert!(listed.ok, "{:?}", listed.error);
     let timers_list = listed.data.unwrap()["timers"].as_array().unwrap().len();
     assert_eq!(timers_list, 1);
 
-    let cancelled = capabilities.dispatch("timers.cancel", json!({"id": "t1"}));
+    let cancelled = capabilities.dispatch(Capability::TimersCancel, json!({"id": "t1"}));
     assert!(cancelled.ok, "{:?}", cancelled.error);
     // The built-in plugin observes the cancellation through the shared store.
     let missing = plugin.call("timers_get", json!({"id": "t1"}));

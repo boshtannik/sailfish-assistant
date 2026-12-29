@@ -56,7 +56,7 @@ Current state: local models run either in an **external local OpenAI-compatible 
 
 - [x] Sailfish `timed` backend for timers (`timedclient-qt5`, live-tested on Xperia 10 IV)
 - [x] Notes directory configuration (`--notes-dir`; live phone test passed)
-- [x] Headless RPM packaging and `mbuild.sh` (`sailfish-assistant-0.1.0-5.aarch64.rpm`, installed on Xperia 10 IV; Sailfish defaults auto-detected)
+- [x] Headless RPM packaging and `mbuild.sh` (`sailfish-assistant-0.1.0-6.aarch64.rpm`, installed on Xperia 10 IV; Sailfish defaults auto-detected)
 - [ ] On-device embedded LLM runtime packaging (PC feature works; aarch64 cross-build/packaging open; HTTP adapter works on Sailfish)
 - [ ] Sailfish GUI (QML/Silica) + permission/confirmation sheet (explicitly GUI, later)
 - [ ] Voice: local STT (whisper.cpp etc.) and TTS (piper etc.) (later feature)

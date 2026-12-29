@@ -14,7 +14,7 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use assistant_contract::{parse_args, ErrorCode, ToolError, ToolResult};
+use assistant_contract::{parse_args, Capability, ErrorCode, ToolError, ToolResult};
 use serde_json::Value;
 
 /// Shared capability implementations used by built-in plugins and the WASM host bridge.
@@ -36,49 +36,34 @@ impl HostCapabilities {
         Self { timers, notes }
     }
 
-    /// Required permission for a capability name, or `None` if the capability is unknown.
-    pub fn required_permission(capability: &str) -> Option<&'static str> {
-        match capability {
-            "timers.create" | "timers.cancel" => Some("timers.write"),
-            "timers.list" | "timers.get" => Some("timers.read"),
-            "notes.create" | "notes.append" => Some("notes.write"),
-            "notes.list" | "notes.search" | "notes.get" => Some("notes.read"),
-            _ => None,
-        }
-    }
-
-    pub fn is_write_capability(capability: &str) -> bool {
-        matches!(
-            Self::required_permission(capability),
-            Some(permission) if permission.ends_with(".write")
-        )
-    }
-
-    pub fn dispatch(&mut self, capability: &str, arguments: Value) -> ToolResult {
+    pub fn dispatch(&mut self, capability: Capability, arguments: Value) -> ToolResult {
         let result: Result<Value, ToolError> = match capability {
-            "timers.create" => {
+            Capability::TimersCreate => {
                 parse_args(arguments).and_then(|args| lock(&self.timers).create(args))
             }
-            "timers.list" => {
+            Capability::TimersList => {
                 parse_args(arguments).and_then(|_args: EmptyArgs| lock(&self.timers).list())
             }
-            "timers.get" => parse_args(arguments).and_then(|args| lock(&self.timers).get(args)),
-            "timers.cancel" => {
+            Capability::TimersGet => {
+                parse_args(arguments).and_then(|args| lock(&self.timers).get(args))
+            }
+            Capability::TimersCancel => {
                 parse_args(arguments).and_then(|args| lock(&self.timers).cancel(args))
             }
-            "notes.list" => parse_args(arguments).and_then(|args| lock(&self.notes).list(args)),
-            "notes.search" => parse_args(arguments).and_then(|args| lock(&self.notes).search(args)),
-            "notes.get" => parse_args(arguments).and_then(|args| lock(&self.notes).get(args)),
-            "notes.create" => parse_args(arguments).and_then(|args| lock(&self.notes).create(args)),
-            "notes.append" => parse_args(arguments).and_then(|args| lock(&self.notes).append(args)),
-            _ => {
-                return ToolResult::failure(
-                    ToolError::new(
-                        ErrorCode::NotFound,
-                        format!("unknown capability `{capability}`"),
-                    )
-                    .retryable(false),
-                );
+            Capability::NotesList => {
+                parse_args(arguments).and_then(|args| lock(&self.notes).list(args))
+            }
+            Capability::NotesSearch => {
+                parse_args(arguments).and_then(|args| lock(&self.notes).search(args))
+            }
+            Capability::NotesGet => {
+                parse_args(arguments).and_then(|args| lock(&self.notes).get(args))
+            }
+            Capability::NotesCreate => {
+                parse_args(arguments).and_then(|args| lock(&self.notes).create(args))
+            }
+            Capability::NotesAppend => {
+                parse_args(arguments).and_then(|args| lock(&self.notes).append(args))
             }
         };
         match result {
@@ -92,4 +77,13 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Error helper used by capability backends.
+pub fn unknown_capability_error(capability: &str) -> ToolError {
+    ToolError::new(
+        ErrorCode::NotFound,
+        format!("unknown capability `{capability}`"),
+    )
+    .retryable(false)
 }

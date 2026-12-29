@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use assistant_capabilities::HostCapabilities;
-use assistant_contract::{PackageMetadata, Plugin};
+use assistant_contract::{Capability, PackageMetadata, Plugin};
 use assistant_core::{
     AutoConfirm, Core, ModelAction, PluginRegistry, ScriptedModel, TranscriptItem,
 };
@@ -24,7 +24,7 @@ fn load_metadata() -> PackageMetadata {
 fn capabilities_with_shopping_note(root: &std::path::Path) -> Arc<Mutex<HostCapabilities>> {
     let capabilities = Arc::new(Mutex::new(HostCapabilities::new(root).unwrap()));
     let result = capabilities.lock().unwrap().dispatch(
-        "notes.create",
+        Capability::NotesCreate,
         json!({"title": "Shopping", "body": "milk and bread"}),
     );
     assert!(result.ok, "{:?}", result.error);
@@ -106,7 +106,7 @@ fn compiled_example_plugin_appends_and_help_is_generated() {
     let note = capabilities
         .lock()
         .unwrap()
-        .dispatch("notes.get", json!({"id": "Shopping"}));
+        .dispatch(Capability::NotesGet, json!({"id": "Shopping"}));
     assert!(note.ok, "{:?}", note.error);
     assert_eq!(note.data.unwrap()["note"]["body"], "milk and bread\neggs");
 

@@ -5,8 +5,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use assistant_contract::{
-    host_architecture, strict_schema, tool_metadata, ErrorCode, Manifest, PackageMetadata, Plugin,
-    RiskClass, Runtime,
+    host_architecture, strict_schema, tool_metadata, ErrorCode, Manifest, PackageMetadata,
+    Permission, Plugin, RiskClass, Runtime,
 };
 use assistant_native::{NativePlugin, NativePluginConfig, NativePluginError};
 use schemars::JsonSchema;
@@ -24,7 +24,7 @@ fn metadata_for(arch: &str, script_rel: &str) -> PackageMetadata {
         "Native Demo",
         Runtime::Native,
         [arch],
-        ["notes.read"],
+        [Permission::NotesRead],
     );
     let mut bins = BTreeMap::new();
     bins.insert(arch.to_string(), script_rel.to_string());
@@ -46,7 +46,7 @@ fn metadata_for(arch: &str, script_rel: &str) -> PackageMetadata {
             "Get",
             strict_schema::<EmptyArgs>(),
             RiskClass::Read,
-            &["notes.read"],
+            &[Permission::NotesRead],
             true,
             false,
             true,

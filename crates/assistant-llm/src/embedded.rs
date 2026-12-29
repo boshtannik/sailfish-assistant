@@ -14,6 +14,13 @@ use thiserror::Error;
 
 const DEFAULT_N_CTX: u32 = 4096;
 const DEFAULT_MAX_TOKENS: u32 = 256;
+const ACTION_KEY_TYPE: &str = "type";
+const ACTION_KEY_NAME: &str = "name";
+const ACTION_KEY_ARGUMENTS: &str = "arguments";
+const ACTION_KEY_TEXT: &str = "text";
+const ACTION_KEY_REPLY: &str = "reply";
+const ACTION_TOOL_CALL: &str = "tool_call";
+const ACTION_REPLY: &str = "reply";
 
 const DEFAULT_SYSTEM_INSTRUCTIONS: &str = "\
 You are a local assistant on Sailfish OS. Reply with ONLY one JSON object per turn.\n\
@@ -244,20 +251,26 @@ fn parse_action(output: &str) -> ModelAction {
         .and_then(|start| trimmed.rfind('}').map(|end| &trimmed[start..=end]));
     if let Some(candidate) = candidate {
         if let Ok(value) = serde_json::from_str::<Value>(candidate) {
-            let kind = value.get("type").and_then(Value::as_str);
-            let tool_name = value
-                .get("name")
-                .and_then(Value::as_str)
-                .or_else(|| match kind {
-                    // Tolerate a common small-model mistake: using the tool name as `type`.
-                    Some(kind) if kind != "reply" && kind != "tool_call" => Some(kind),
-                    _ => None,
-                });
-            if kind == Some("tool_call")
-                || (value.get("arguments").is_some() && tool_name.is_some())
+            let kind = value.get(ACTION_KEY_TYPE).and_then(Value::as_str);
+            let tool_name =
+                value
+                    .get(ACTION_KEY_NAME)
+                    .and_then(Value::as_str)
+                    .or_else(|| match kind {
+                        // Tolerate a common small-model mistake: using the tool name as `type`.
+                        Some(kind) if kind != ACTION_REPLY && kind != ACTION_TOOL_CALL => {
+                            Some(kind)
+                        }
+                        _ => None,
+                    });
+            if kind == Some(ACTION_TOOL_CALL)
+                || (value.get(ACTION_KEY_ARGUMENTS).is_some() && tool_name.is_some())
             {
                 if let Some(name) = tool_name {
-                    let arguments = value.get("arguments").cloned().unwrap_or_else(|| json!({}));
+                    let arguments = value
+                        .get(ACTION_KEY_ARGUMENTS)
+                        .cloned()
+                        .unwrap_or_else(|| json!({}));
                     let arguments = match arguments {
                         Value::String(raw) => {
                             serde_json::from_str(&raw).unwrap_or(Value::String(raw))
@@ -271,8 +284,8 @@ fn parse_action(output: &str) -> ModelAction {
                 }
             }
             if let Some(text) = value
-                .get("text")
-                .or_else(|| value.get("reply"))
+                .get(ACTION_KEY_TEXT)
+                .or_else(|| value.get(ACTION_KEY_REPLY))
                 .and_then(Value::as_str)
             {
                 return ModelAction::Reply(text.to_string());

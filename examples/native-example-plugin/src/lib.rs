@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use assistant_contract::{
-    strict_schema, tool_metadata, Manifest, PackageMetadata, RiskClass, Runtime,
+    strict_schema, tool_metadata, Manifest, PackageMetadata, Permission, RiskClass, Runtime,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -20,7 +20,7 @@ pub fn metadata() -> PackageMetadata {
         "Native Example Plugin",
         Runtime::Native,
         [arch],
-        ["notes.read"],
+        [Permission::NotesRead],
     );
     manifest.description =
         "Example native fallback plugin executable demonstrating the per-architecture binary protocol."
@@ -49,7 +49,7 @@ pub fn metadata() -> PackageMetadata {
             "Echo a message through the native plugin process.",
             strict_schema::<GetArgs>(),
             RiskClass::Read,
-            &["notes.read"],
+            &[Permission::NotesRead],
             true,
             false,
             true,

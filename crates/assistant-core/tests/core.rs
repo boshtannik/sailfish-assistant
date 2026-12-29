@@ -1,8 +1,8 @@
 use std::sync::{Arc, Mutex};
 
 use assistant_contract::{
-    strict_schema, tool_metadata, ErrorCode, Manifest, PackageMetadata, Plugin, RiskClass, Runtime,
-    ToolError, ToolMetadata, ToolResult,
+    strict_schema, tool_metadata, ErrorCode, Manifest, PackageMetadata, Permission, Plugin,
+    RiskClass, Runtime, ToolError, ToolMetadata, ToolResult,
 };
 use assistant_core::{
     AutoConfirm, ConfirmationHandler, ConfirmationRequest, Core, CoreError, Model, ModelAction,
@@ -34,7 +34,7 @@ impl TestPlugin {
             "Demo",
             Runtime::Wasm,
             ["wasm32"],
-            ["notes.read", "notes.write"],
+            [Permission::NotesRead, Permission::NotesWrite],
         );
         manifest.entry = Some("demo.wasm".to_string());
         let tools: Vec<ToolMetadata> = vec![
@@ -54,7 +54,7 @@ impl TestPlugin {
                 "Read",
                 strict_schema::<EmptyArgs>(),
                 RiskClass::Read,
-                &["notes.read"],
+                &[Permission::NotesRead],
                 true,
                 false,
                 true,
@@ -65,7 +65,7 @@ impl TestPlugin {
                 "Write",
                 strict_schema::<EmptyArgs>(),
                 RiskClass::Write,
-                &["notes.write"],
+                &[Permission::NotesWrite],
                 false,
                 false,
                 false,
@@ -76,7 +76,7 @@ impl TestPlugin {
                 "Delete something",
                 strict_schema::<EmptyArgs>(),
                 RiskClass::Dangerous,
-                &["notes.write"],
+                &[Permission::NotesWrite],
                 false,
                 true,
                 false,

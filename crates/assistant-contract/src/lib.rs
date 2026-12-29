@@ -1,11 +1,14 @@
 pub mod docs;
 pub mod manifest;
+pub mod names;
 pub mod package;
+pub mod protocol;
 pub mod tool;
 pub mod validate;
 
 pub use docs::{render_help, render_markdown_docs};
 pub use manifest::{Manifest, Runtime};
+pub use names::{Capability, Permission, Verb};
 pub use package::{
     format_badge, host_architecture, inspect_package, inspect_package_with_registry,
     InstallRegistry, InstalledPackage, PackageError, PackageInspection,
@@ -37,7 +40,3 @@ pub const CONTRACT_VERSION: &str = "0.1";
 
 /// Contract versions supported concurrently by this host/validator.
 pub const SUPPORTED_CONTRACTS: &[&str] = &["0.1"];
-
-/// Host capabilities and permissions known for contract v0.1.
-pub const KNOWN_PERMISSIONS: &[&str] =
-    &["timers.read", "timers.write", "notes.read", "notes.write"];

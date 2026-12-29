@@ -1,7 +1,7 @@
 use assistant_contract::{
     default_contract_registry, has_errors, parse_args, render_help, strict_schema, tool_metadata,
     validate_package, ContractRegistry, Diagnostic, ErrorCode, Manifest, PackageMetadata,
-    RiskClass, Runtime, ToolError, ToolResult,
+    Permission, RiskClass, Runtime, ToolError, ToolResult,
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -23,7 +23,7 @@ fn valid_package() -> PackageMetadata {
         "Demo",
         Runtime::Wasm,
         ["wasm32"],
-        ["notes.read", "notes.write"],
+        [Permission::NotesRead, Permission::NotesWrite],
     );
     manifest.entry = Some("demo.wasm".to_string());
     let tools = vec![
@@ -43,7 +43,7 @@ fn valid_package() -> PackageMetadata {
             "Read something",
             strict_schema::<EmptyArgs>(),
             RiskClass::Read,
-            &["notes.read"],
+            &[Permission::NotesRead],
             true,
             false,
             true,
@@ -54,7 +54,7 @@ fn valid_package() -> PackageMetadata {
             "Write something",
             strict_schema::<EchoArgs>(),
             RiskClass::Write,
-            &["notes.write"],
+            &[Permission::NotesWrite],
             false,
             false,
             false,
@@ -65,7 +65,7 @@ fn valid_package() -> PackageMetadata {
             "Delete something",
             strict_schema::<EmptyArgs>(),
             RiskClass::Dangerous,
-            &["notes.write"],
+            &[Permission::NotesWrite],
             false,
             true,
             false,

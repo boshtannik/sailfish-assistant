@@ -7,11 +7,13 @@ use assistant_capabilities::{
 };
 use assistant_contract::{
     parse_args, render_help, strict_schema, tool_metadata, ErrorCode, Manifest, PackageMetadata,
-    Plugin, RiskClass, Runtime, ToolError, ToolResult,
+    Permission, Plugin, RiskClass, Runtime, ToolError, ToolResult,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+
+use crate::BuiltinTool;
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -57,30 +59,34 @@ impl Plugin for NotesPlugin {
     }
 
     fn call(&mut self, tool: &str, arguments: Value) -> ToolResult {
-        match tool {
-            "notes_help" => parse_args(arguments).map_or_else(failure, |args| self.help(args)),
-            "notes_list" => parse_args(arguments).map_or_else(failure, |args: NotesListArgs| {
-                to_result(lock(&self.store).list(args))
-            }),
-            "notes_search" => parse_args(arguments)
+        let Some(parsed) = BuiltinTool::parse(tool) else {
+            return unknown_tool(tool);
+        };
+        match parsed {
+            BuiltinTool::NotesHelp => {
+                parse_args(arguments).map_or_else(failure, |args| self.help(args))
+            }
+            BuiltinTool::NotesList => parse_args(arguments)
+                .map_or_else(failure, |args: NotesListArgs| {
+                    to_result(lock(&self.store).list(args))
+                }),
+            BuiltinTool::NotesSearch => parse_args(arguments)
                 .map_or_else(failure, |args: NotesSearchArgs| {
                     to_result(lock(&self.store).search(args))
                 }),
-            "notes_get" => parse_args(arguments).map_or_else(failure, |args: NotesGetArgs| {
-                to_result(lock(&self.store).get(args))
-            }),
-            "notes_create" => parse_args(arguments)
+            BuiltinTool::NotesGet => parse_args(arguments)
+                .map_or_else(failure, |args: NotesGetArgs| {
+                    to_result(lock(&self.store).get(args))
+                }),
+            BuiltinTool::NotesCreate => parse_args(arguments)
                 .map_or_else(failure, |args: NotesCreateArgs| {
                     to_result(lock(&self.store).create(args))
                 }),
-            "notes_append" => parse_args(arguments)
+            BuiltinTool::NotesAppend => parse_args(arguments)
                 .map_or_else(failure, |args: NotesAppendArgs| {
                     to_result(lock(&self.store).append(args))
                 }),
-            _ => failure(
-                ToolError::new(ErrorCode::NotFound, format!("unknown notes tool `{tool}`"))
-                    .retryable(false),
-            ),
+            other => unknown_tool(other.as_str()),
         }
     }
 }
@@ -102,13 +108,20 @@ fn failure(error: ToolError) -> ToolResult {
     ToolResult::failure(error)
 }
 
+fn unknown_tool(tool: &str) -> ToolResult {
+    failure(
+        ToolError::new(ErrorCode::NotFound, format!("unknown notes tool `{tool}`"))
+            .retryable(false),
+    )
+}
+
 pub fn notes_metadata() -> PackageMetadata {
     let mut manifest = Manifest::new(
         "notes",
         "Notes",
         Runtime::Wasm,
         ["wasm32"],
-        ["notes.read", "notes.write"],
+        [Permission::NotesRead, Permission::NotesWrite],
     );
     manifest.description =
         "Read and write plain-text notes in a configured directory. No delete tool in v1."
@@ -117,7 +130,7 @@ pub fn notes_metadata() -> PackageMetadata {
 
     let tools = vec![
         tool_metadata(
-            "notes_help",
+            BuiltinTool::NotesHelp.as_str(),
             "Show detailed usage documentation for notes tools. Optionally filter to one tool.",
             strict_schema::<HelpArgs>(),
             RiskClass::Read,
@@ -128,55 +141,55 @@ pub fn notes_metadata() -> PackageMetadata {
             false,
         ),
         tool_metadata(
-            "notes_list",
+            BuiltinTool::NotesList.as_str(),
             "List plain-text notes, sorted by id, up to the given limit.",
             strict_schema::<NotesListArgs>(),
             RiskClass::Read,
-            &["notes.read"],
+            &[Permission::NotesRead],
             true,
             false,
             true,
             false,
         ),
         tool_metadata(
-            "notes_search",
+            BuiltinTool::NotesSearch.as_str(),
             "Search note titles and bodies for a query string.",
             strict_schema::<NotesSearchArgs>(),
             RiskClass::Read,
-            &["notes.read"],
+            &[Permission::NotesRead],
             true,
             false,
             true,
             false,
         ),
         tool_metadata(
-            "notes_get",
+            BuiltinTool::NotesGet.as_str(),
             "Get one note's title and body by id.",
             strict_schema::<NotesGetArgs>(),
             RiskClass::Read,
-            &["notes.read"],
+            &[Permission::NotesRead],
             true,
             false,
             true,
             false,
         ),
         tool_metadata(
-            "notes_create",
+            BuiltinTool::NotesCreate.as_str(),
             "Create a new plain-text note. Fails if a note with that title already exists.",
             strict_schema::<NotesCreateArgs>(),
             RiskClass::Write,
-            &["notes.write"],
+            &[Permission::NotesWrite],
             false,
             false,
             false,
             false,
         ),
         tool_metadata(
-            "notes_append",
+            BuiltinTool::NotesAppend.as_str(),
             "Append plain text to an existing note, adding a newline first if needed.",
             strict_schema::<NotesAppendArgs>(),
             RiskClass::Write,
-            &["notes.write"],
+            &[Permission::NotesWrite],
             false,
             false,
             false,

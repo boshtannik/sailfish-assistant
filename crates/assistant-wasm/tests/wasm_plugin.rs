@@ -1,5 +1,6 @@
 use assistant_contract::{
-    strict_schema, tool_metadata, ErrorCode, Manifest, PackageMetadata, Plugin, RiskClass, Runtime,
+    strict_schema, tool_metadata, ErrorCode, Manifest, PackageMetadata, Permission, Plugin,
+    RiskClass, Runtime,
 };
 use assistant_core::{
     AutoConfirm, Core, ModelAction, PluginRegistry, ScriptedModel, TranscriptItem,
@@ -14,7 +15,13 @@ use serde_json::{json, Value};
 struct EmptyArgs {}
 
 fn demo_metadata() -> PackageMetadata {
-    let mut manifest = Manifest::new("demo", "Demo", Runtime::Wasm, ["wasm32"], ["notes.read"]);
+    let mut manifest = Manifest::new(
+        "demo",
+        "Demo",
+        Runtime::Wasm,
+        ["wasm32"],
+        [Permission::NotesRead],
+    );
     manifest.entry = Some("demo.wasm".to_string());
     let tools = vec![
         tool_metadata(
@@ -33,7 +40,7 @@ fn demo_metadata() -> PackageMetadata {
             "Get something from the demo plugin",
             strict_schema::<EmptyArgs>(),
             RiskClass::Read,
-            &["notes.read"],
+            &[Permission::NotesRead],
             true,
             false,
             true,

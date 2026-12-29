@@ -59,7 +59,7 @@ mod plugin {
     /// Read a note by id through the host notes.get capability.
     #[tool(risk = "read", permissions = ["notes.read"])]
     fn get(args: GetArgs) -> ToolResult {
-        host::call("notes.get", json!({ "id": args.id }))
+        host::call(Capability::NotesGet, json!({ "id": args.id }))
     }
 }
 
@@ -105,7 +105,7 @@ With `--state-dir`, the install (canonical path, package hash, granted permissio
 - `timers.create`, `timers.list`, `timers.get`, `timers.cancel`
 - `notes.list`, `notes.search`, `notes.get`, `notes.create`, `notes.append`
 
-Call with `host::call("capability.name", json!({...}))`; the host checks effective granted permissions and returns a normal `ToolResult` envelope. See `docs/WASM_ABI.md` and `docs/contracts/0.1.md`.
+Call with `host::call(Capability::NotesGet, json!({...}))` (the `Capability` enum from `assistant_wasm_sdk`); the host checks effective granted permissions and returns a normal `ToolResult` envelope. See `docs/WASM_ABI.md` and `docs/contracts/0.1.md`.
 
 ## Full reference example
 
