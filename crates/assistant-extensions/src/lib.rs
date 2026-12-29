@@ -57,30 +57,28 @@ pub use crate::rules::{
     ElseBranchRule, RuleMatch, MIN_RULE_LANGUAGE_VERSION, RULE_LANGUAGE_VERSION,
 };
 pub use crate::template_builder::{CommandBuilder, RulePackBuilder};
-pub use crate::templates::timers_template;
+pub use crate::templates::{
+    hello_example_template, notes_template, time_template, timers_template,
+};
 use crate::wasm::WasmExtension;
 
 struct BuiltinPackage {
     id: &'static str,
     manifest: &'static str,
-    commands: &'static str,
 }
 
 const BUILTIN_PACKAGES: &[BuiltinPackage] = &[
     BuiltinPackage {
         id: "timers",
         manifest: include_str!("../rules/timers.extension.toml"),
-        commands: include_str!("../rules/timers.commands.en.toml"),
     },
     BuiltinPackage {
         id: "notes",
         manifest: include_str!("../rules/notes.extension.toml"),
-        commands: include_str!("../rules/notes.commands.en.toml"),
     },
     BuiltinPackage {
         id: "time",
         manifest: include_str!("../rules/time.extension.toml"),
-        commands: include_str!("../rules/time.commands.en.toml"),
     },
 ];
 
@@ -2288,12 +2286,19 @@ impl ExtensionRuntime {
 const BUILTIN_SEED_GENERATION: &str = "builtin-rules-16";
 
 fn builtin_commands_source(package: &BuiltinPackage) -> String {
-    if package.id == crate::templates::BUILTIN_TIMERS_ID {
-        toml::to_string(&crate::templates::timers_template())
-            .unwrap_or_else(|_| package.commands.to_string())
-    } else {
-        package.commands.to_string()
-    }
+    let template = match package.id {
+        crate::templates::BUILTIN_TIMERS_ID => crate::templates::timers_template(),
+        crate::templates::BUILTIN_NOTES_ID => crate::templates::notes_template(),
+        crate::templates::BUILTIN_TIME_ID => crate::templates::time_template(),
+        other => {
+            eprintln!("unknown built-in package `{other}`");
+            RulePack::default()
+        }
+    };
+    toml::to_string(&template).unwrap_or_else(|error| {
+        eprintln!("serialize built-in `{}`: {error}", package.id);
+        String::new()
+    })
 }
 
 fn seed_builtin_extensions(extensions_dir: &Path) {
@@ -4534,7 +4539,8 @@ patterns = ["widget"]
             Number::Plural
         );
 
-        let timers = rules_ast(include_str!("../rules/timers.commands.en.toml")).unwrap();
+        let timers_source = toml::to_string(&timers_template()).unwrap();
+        let timers = rules_ast(&timers_source).unwrap();
         let timer = noun_features_for_word("timer", &timers.features).unwrap();
         assert_eq!(timer.number, Number::Singular);
         assert_eq!(timer.animacy, Some(Animacy::Inanimate));

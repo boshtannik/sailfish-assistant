@@ -16,7 +16,7 @@ Branched from `master` at `0.1.0-93`; not merged/released while experimental.
 - [x] Replace raw string literals in new match/matches blocks with constants/enums (`grammar.rs` words/articles/aux/frames/prefixes, `generator.rs` commands/groups/slots/parsers, `FrameId` enum, `GrammarIssueKind` enum).
 - [x] Make grammar filtering optional: `GrammarMode::{Strict, Permissive}`, `generate_sentences(source, mode)`, `generate_permissive_sentences`, and `rulesc generate --permissive`; runtime matcher remains permissive and poor grammar still matches (e.g. `set an timer`, `what did the timer are?`).
 - [x] Add typed `RulePackBuilder`/`CommandBuilder` and migrate timers template into Rust (`templates::timers_template()`), structurally verified against the TOML file; built-in seeding now generates timers `commands.en.toml` from the Rust template (TOML as export format).
-- [ ] Migrate remaining built-in templates (notes, time) and example extension templates from raw TOML to the typed Rust template builder; remove TOML files once seeding/tests are fully on Rust templates.
+- [x] Migrate remaining built-in templates (notes, time) and example template to typed Rust builders (`notes_template`, `time_template`, `hello_example_template`); built-in seeding now exports all three from Rust and raw `rules/*.commands.en.toml` files were removed. Example package TOML remains as packaged external artifact verified identical to the Rust template.
 
 ## Documentation / contract
 

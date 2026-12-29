@@ -460,6 +460,26 @@ Predicate AST node kinds:
 
 `rulesc language` prints the host language version and supported range (`language_version = 2`, `supported_language_versions = 1..=2`).
 
+### Grammar diagnostics and constrained generation
+
+Built-in templates are now defined in Rust via typed `RulePackBuilder`/`CommandBuilder`
+and exported as `commands.en.toml` when seeded (TOML remains the external package
+format). Optional `[features]` annotations (`number`, `vowel_sound`, `animacy`) support
+non-rejecting grammar diagnostics and constrained generation:
+
+```bash
+rulesc grammar [--json] [--strict] path/to/commands.en.toml
+rulesc generate [--stats] [--permissive] path/to/commands.en.toml
+```
+
+- `grammar` reports aggregate warnings by kind (article/determiner/auxiliary
+  agreement, frame preposition/verb, quantifier target, ASR repair, incomplete
+  sentence) with examples/counts; default exit 0, `--strict` exits 1 when warnings exist.
+- `generate` filters raw AST expansions with those checks; `--permissive` turns the
+  grammar checks off and emits every raw expansion (old permissive behaviour).
+- Runtime matching remains permissive by default and still accepts poor grammar/ASR
+  variants; no settings toggle is required.
+
 ### Template tester: `rulesc match`
 
 ```bash

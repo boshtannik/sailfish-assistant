@@ -63,6 +63,13 @@ if = 'all($polite, not(equals($name, "nobody")))'
 else = { reply = "I won't greet that name." }   # `otherwise` is an accepted alias
 ```
 
+**Grammar diagnostics/generator:** `rulesc grammar [--json] [--strict] <file>` and
+`rulesc generate [--stats] [--permissive] <file>` preview grammar-aware warnings/generation;
+`--permissive` disables all grammar filtering. Runtime matching stays permissive by default,
+so poor-grammar/ASR templates continue to match. Built-in extension templates are authored
+in typed Rust (`assistant-extensions/src/templates.rs`) and exported to `commands.en.toml`
+when seeded.
+
 **Shared semantic groups:** every pack can use host standard lexicons such as `@article`, `@ownership`, `@prep_to`/`@prep_over`/`@prep_under`, `@verb_positive`/`@verb_negative`, `@verb_cancel`, `@verb_show`, `@verb_query`, etc. without redeclaring raw word lists; local `[lexicons]` override a standard group of the same name. AST output preserves the `group` name on lexicon alternatives. See `docs/LANGUAGE_NOTEBOOK.md` for the ontology notes and `docs/RULES_LANGUAGE.md` for the full list.
 
 Pattern syntax (shared Rust parser on the host):

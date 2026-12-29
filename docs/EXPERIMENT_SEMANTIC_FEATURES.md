@@ -110,8 +110,11 @@ error in matching or package install.
       into Rust (`templates::timers_template()`), verified structurally identical
       to the TOML source; built-in seeding now exports the timers template from
       Rust as TOML.
-- [ ] Migrate remaining built-in templates (notes, time) and example templates to
-      Rust; remove raw TOML files once seeding no longer depends on them.
+- [x] Migrate remaining built-in templates (notes, time) and example template to
+      typed Rust builders (`notes_template`, `time_template`,
+      `hello_example_template`); built-in seeding exports all three from Rust;
+      raw built-in `rules/*.commands.en.toml` files removed. External example
+      package keeps its TOML artifact, verified identical to the Rust template.
 
 ## Files touched on this branch
 
@@ -122,9 +125,10 @@ error in matching or package install.
   generator + grammar diagnostics + tests (`GrammarMode::{Strict, Permissive}`).
 - `crates/assistant-extensions/src/template_builder.rs` — typed Rust
   `RulePackBuilder` / `CommandBuilder`.
-- `crates/assistant-extensions/src/templates.rs` — Rust-defined timers template
-  (`timers_template()`), structurally tested against TOML; built-in seeding uses
-  Rust template exported to TOML for timers.
+- `crates/assistant-extensions/src/templates.rs` — Rust-defined templates
+  (`timers_template`, `notes_template`, `time_template`,
+  `hello_example_template`); built-in seeding exports all three built-ins from
+  Rust to extension TOML at runtime; raw built-in command TOML files removed.
 - `crates/assistant-extensions/src/bin/rulesc.rs` — `rulesc generate [--stats]`,
   `rulesc grammar [--json] [--strict]`.
 - `crates/assistant-extensions/tests/grammar_corpus.rs` — accepted/rejected

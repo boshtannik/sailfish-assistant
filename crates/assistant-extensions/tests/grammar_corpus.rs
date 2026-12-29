@@ -1,14 +1,18 @@
 use std::collections::BTreeSet;
 
 use assistant_extensions::{
-    analyze_grammar, generate_constrained_sentences, CompiledRules, GrammarIssueKind,
+    analyze_grammar, generate_constrained_sentences, timers_template, CompiledRules,
+    GrammarIssueKind,
 };
 
-const TIMERS: &str = include_str!("../rules/timers.commands.en.toml");
+fn timers_source() -> String {
+    toml::to_string(&timers_template()).unwrap()
+}
 
 #[test]
 fn timer_grammar_regression_corpus() {
-    let generated = generate_constrained_sentences(TIMERS).unwrap();
+    let timers = timers_source();
+    let generated = generate_constrained_sentences(&timers).unwrap();
     let valid: BTreeSet<String> = generated.into_iter().map(|item| item.text).collect();
 
     let accepted = [
@@ -59,7 +63,7 @@ fn timer_grammar_regression_corpus() {
         );
     }
 
-    let report = analyze_grammar(TIMERS).unwrap();
+    let report = analyze_grammar(&timers).unwrap();
     assert_eq!(report.valid_sentences, valid.len());
     assert!(report.raw_sentences > report.valid_sentences);
     for kind in [
@@ -80,7 +84,7 @@ fn timer_grammar_regression_corpus() {
 
     // The permissive runtime matcher still accepts tolerant/ASR-repair input;
     // diagnostics do not become hard rejections.
-    let compiled = CompiledRules::from_source(TIMERS).unwrap();
+    let compiled = CompiledRules::from_source(&timers).unwrap();
     assert!(compiled.find_match("set an timer for 5 minutes").is_some());
     assert!(compiled.find_match("what did the timer are?").is_some());
     assert!(compiled.find_match("show me all the timers").is_some());

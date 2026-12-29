@@ -1,6 +1,7 @@
 use std::fs;
 use std::process::Command;
 
+use assistant_extensions::timers_template;
 use serde_json::Value;
 use tempfile::tempdir;
 
@@ -206,7 +207,10 @@ if = "true"
 
 #[test]
 fn rulesc_generate_and_grammar_warnings() {
-    let timers = concat!(env!("CARGO_MANIFEST_DIR"), "/rules/timers.commands.en.toml");
+    let dir = tempdir().unwrap();
+    let timers_path = dir.path().join("timers.commands.en.toml");
+    fs::write(&timers_path, toml::to_string(&timers_template()).unwrap()).unwrap();
+    let timers = timers_path.to_str().unwrap();
 
     let output = rulesc()
         .args(["generate", "--stats", timers])

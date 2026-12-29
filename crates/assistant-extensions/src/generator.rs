@@ -509,11 +509,14 @@ fn sentence_violations(
 mod tests {
     use super::*;
 
+    fn timers_source() -> String {
+        toml::to_string(&crate::templates::timers_template()).unwrap()
+    }
+
     #[test]
     fn timer_generation_filters_ungrammatical_combinations() {
-        let sentences =
-            generate_constrained_sentences(include_str!("../rules/timers.commands.en.toml"))
-                .unwrap();
+        let source = timers_source();
+        let sentences = generate_constrained_sentences(&source).unwrap();
         let lines: Vec<String> = sentences.iter().map(|s| s.text.clone()).collect();
         assert!(lines.iter().any(|line| line == "set a timer for 5 minutes"));
         assert!(lines.iter().any(|line| line == "set an alarm in 5 minutes"));
@@ -539,10 +542,10 @@ mod tests {
 
     #[test]
     fn permissive_mode_keeps_poor_grammar_expansions() {
-        let source = include_str!("../rules/timers.commands.en.toml");
-        let strict = generate_sentences(source, GrammarMode::Strict).unwrap();
-        let permissive = generate_sentences(source, GrammarMode::Permissive).unwrap();
-        let report = analyze_grammar(source).unwrap();
+        let source = timers_source();
+        let strict = generate_sentences(&source, GrammarMode::Strict).unwrap();
+        let permissive = generate_sentences(&source, GrammarMode::Permissive).unwrap();
+        let report = analyze_grammar(&source).unwrap();
         assert_eq!(permissive.len(), report.raw_sentences);
         assert_eq!(strict.len(), report.valid_sentences);
         assert!(permissive.len() > strict.len());
@@ -560,9 +563,9 @@ mod tests {
 
     #[test]
     fn grammar_report_diagnoses_without_rejecting_permissive_matcher() {
-        let source = include_str!("../rules/timers.commands.en.toml");
-        let report = analyze_grammar(source).unwrap();
-        let generated = generate_constrained_sentences(source).unwrap();
+        let source = timers_source();
+        let report = analyze_grammar(&source).unwrap();
+        let generated = generate_constrained_sentences(&source).unwrap();
         assert_eq!(report.valid_sentences, generated.len());
         assert!(report.raw_sentences > report.valid_sentences);
         for kind in [
@@ -580,7 +583,7 @@ mod tests {
                 "missing diagnostic kind {kind:?}"
             );
         }
-        let compiled = crate::CompiledRules::from_source(source).unwrap();
+        let compiled = crate::CompiledRules::from_source(&source).unwrap();
         assert!(compiled.find_match("set an timer for 5 minutes").is_some());
         assert!(compiled.find_match("what did the timer are?").is_some());
     }
