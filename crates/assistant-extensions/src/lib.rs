@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::rules::{
-    compile_commands, find_match, normalize_phrase, parse_duration_text, render_arguments,
+    compile_pack, find_match, normalize_phrase, parse_duration_text, render_arguments,
     render_reply, RulePack,
 };
 use crate::wasm::WasmExtension;
@@ -1363,21 +1363,24 @@ impl ExtensionRuntime {
                 let now = local_date("+%H:%M:%S").ok_or_else(|| {
                     ToolError::new(ErrorCode::Unavailable, "could not read current time.")
                 })?;
-                let time = match arguments
-                    .get("when")
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|value| !value.is_empty())
-                {
-                    Some(phrase) => {
-                        let offset =
-                            datetime::parse_time_offset_phrase(phrase).ok_or_else(|| {
-                                ToolError::new(
-                                    ErrorCode::InvalidArgument,
-                                    "could not understand the relative time.",
-                                )
-                                .with_field("when")
-                            })?;
+                let time = match arguments.get("when") {
+                    None | Some(Value::Null) => now.chars().take(5).collect(),
+                    Some(value) => {
+                        let offset = match value {
+                            Value::Object(map) => map.get("seconds").and_then(Value::as_i64),
+                            Value::Number(number) => number.as_i64(),
+                            Value::String(phrase) if !phrase.trim().is_empty() => {
+                                datetime::parse_time_offset_phrase(phrase.trim())
+                            }
+                            _ => None,
+                        }
+                        .ok_or_else(|| {
+                            ToolError::new(
+                                ErrorCode::InvalidArgument,
+                                "could not understand the relative time.",
+                            )
+                            .with_field("when")
+                        })?;
                         datetime::local_time_plus(&now, offset).ok_or_else(|| {
                             ToolError::new(
                                 ErrorCode::InvalidArgument,
@@ -1386,7 +1389,6 @@ impl ExtensionRuntime {
                             .with_field("when")
                         })?
                     }
-                    None => now.chars().take(5).collect(),
                 };
                 Ok(json!({ "time": time }))
             })(),
@@ -1394,59 +1396,131 @@ impl ExtensionRuntime {
                 let today = local_date("+%Y-%m-%d").ok_or_else(|| {
                     ToolError::new(ErrorCode::Unavailable, "could not read current date.")
                 })?;
-                let phrase = arguments
-                    .get("when")
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|value| !value.is_empty())
-                    .unwrap_or("today");
-                let (date, label, verb) = datetime::resolve_date_phrase(&today, phrase)
-                    .ok_or_else(|| {
-                        ToolError::new(
-                            ErrorCode::InvalidArgument,
-                            "could not understand the relative date.",
-                        )
-                        .with_field("when")
-                    })?;
+                let resolved = match arguments.get("when") {
+                    None | Some(Value::Null) => datetime::resolve_date_offset(&today, 0, 0, 0),
+                    Some(Value::Object(map)) => {
+                        let days = map.get("days").and_then(Value::as_i64).unwrap_or(0);
+                        let months = map.get("months").and_then(Value::as_i64).unwrap_or(0);
+                        let years = map.get("years").and_then(Value::as_i64).unwrap_or(0);
+                        datetime::resolve_date_offset(&today, days, months, years)
+                    }
+                    Some(Value::String(phrase)) if !phrase.trim().is_empty() => {
+                        datetime::resolve_date_phrase(&today, phrase.trim())
+                    }
+                    _ => None,
+                }
+                .ok_or_else(|| {
+                    ToolError::new(
+                        ErrorCode::InvalidArgument,
+                        "could not understand the relative date.",
+                    )
+                    .with_field("when")
+                })?;
+                let (date, label, verb) = resolved;
                 Ok(json!({ "date": date, "label": label, "verb": verb }))
             })(),
             "timers_wake" => (|| -> Result<Value, ToolError> {
-                let when = arguments
-                    .get("when")
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|value| !value.is_empty())
-                    .ok_or_else(|| {
-                        ToolError::new(ErrorCode::InvalidArgument, "missing `when` for timer.")
-                            .with_field("when")
-                    })?;
+                let when_value = arguments.get("when").ok_or_else(|| {
+                    ToolError::new(ErrorCode::InvalidArgument, "missing `when` for alarm.")
+                        .with_field("when")
+                })?;
                 let title = arguments
                     .get("title")
                     .and_then(Value::as_str)
                     .map(str::trim)
                     .filter(|value| !value.is_empty())
                     .unwrap_or("Wake up");
-                let (created, seconds) = if let Some(seconds) = rules::parse_duration_text(when) {
-                    let created = lock(&self.timers).create(TimerCreateArgs {
-                        title: title.to_string(),
-                        duration_seconds: seconds,
-                    })?;
-                    (created, seconds)
-                } else {
-                    let now = local_date("+%H:%M:%S").ok_or_else(|| {
-                        ToolError::new(ErrorCode::Unavailable, "could not read current time.")
-                    })?;
-                    let (hour, minute, second, seconds) =
-                        datetime::clock_alarm_from_now(&now, when).ok_or_else(|| {
-                            ToolError::new(
-                                ErrorCode::InvalidArgument,
-                                "could not understand the wake-up time.",
-                            )
-                            .with_field("when")
+                let (created, seconds) = match when_value {
+                    Value::Object(map) if map.contains_key("seconds") => {
+                        let seconds = map
+                            .get("seconds")
+                            .and_then(Value::as_u64)
+                            .filter(|value| *value > 0)
+                            .ok_or_else(|| {
+                                ToolError::new(
+                                    ErrorCode::InvalidArgument,
+                                    "wake-up duration must be positive.",
+                                )
+                                .with_field("when")
+                            })?;
+                        let created = lock(&self.timers).create(TimerCreateArgs {
+                            title: title.to_string(),
+                            duration_seconds: seconds,
                         })?;
-                    let created =
-                        lock(&self.timers).create_alarm(title, hour, minute, second, seconds)?;
-                    (created, seconds)
+                        (created, seconds)
+                    }
+                    Value::Object(map) if map.contains_key("hour") => {
+                        let hour = map
+                            .get("hour")
+                            .and_then(Value::as_u64)
+                            .and_then(|value| u32::try_from(value).ok())
+                            .ok_or_else(|| {
+                                ToolError::new(ErrorCode::InvalidArgument, "invalid alarm hour.")
+                                    .with_field("when")
+                            })?;
+                        let minute = map.get("minute").and_then(Value::as_u64).unwrap_or(0) as u32;
+                        let second = map.get("second").and_then(Value::as_u64).unwrap_or(0) as u32;
+                        let period = map
+                            .get("period")
+                            .and_then(Value::as_str)
+                            .filter(|text| !text.is_empty());
+                        let now = local_date("+%H:%M:%S").ok_or_else(|| {
+                            ToolError::new(ErrorCode::Unavailable, "could not read current time.")
+                        })?;
+                        let (resolved_hour, resolved_minute, resolved_second, seconds) =
+                            datetime::clock_alarm_from_parts(&now, hour, minute, period)
+                                .ok_or_else(|| {
+                                    ToolError::new(
+                                        ErrorCode::InvalidArgument,
+                                        "could not understand the wake-up time.",
+                                    )
+                                    .with_field("when")
+                                })?;
+                        let created = lock(&self.timers).create_alarm(
+                            title,
+                            resolved_hour,
+                            resolved_minute,
+                            resolved_second,
+                            seconds,
+                        )?;
+                        let _ = second;
+                        (created, seconds)
+                    }
+                    Value::String(phrase) if !phrase.trim().is_empty() => {
+                        let when = phrase.trim();
+                        if let Some(seconds) = rules::parse_duration_text(when) {
+                            let created = lock(&self.timers).create(TimerCreateArgs {
+                                title: title.to_string(),
+                                duration_seconds: seconds,
+                            })?;
+                            (created, seconds)
+                        } else {
+                            let now = local_date("+%H:%M:%S").ok_or_else(|| {
+                                ToolError::new(
+                                    ErrorCode::Unavailable,
+                                    "could not read current time.",
+                                )
+                            })?;
+                            let (hour, minute, second, seconds) =
+                                datetime::clock_alarm_from_now(&now, when).ok_or_else(|| {
+                                    ToolError::new(
+                                        ErrorCode::InvalidArgument,
+                                        "could not understand the wake-up time.",
+                                    )
+                                    .with_field("when")
+                                })?;
+                            let created = lock(&self.timers)
+                                .create_alarm(title, hour, minute, second, seconds)?;
+                            (created, seconds)
+                        }
+                    }
+                    _ => {
+                        return Err(ToolError::new(
+                            ErrorCode::InvalidArgument,
+                            "could not understand the wake-up time.",
+                        )
+                        .with_field("when"));
+                    }
                 };
                 let timer = created.get("timer").cloned().unwrap_or(Value::Null);
                 Ok(json!({
@@ -1477,7 +1551,7 @@ impl ExtensionRuntime {
     }
 }
 
-const BUILTIN_SEED_GENERATION: &str = "builtin-rules-5";
+const BUILTIN_SEED_GENERATION: &str = "builtin-rules-6";
 
 fn seed_builtin_extensions(extensions_dir: &Path) {
     // Migrate release 65/66 monolithic core-en to the split built-ins once.
@@ -1552,16 +1626,14 @@ fn read_extension_dir(
         wasm = Some(module);
     }
     let rules_path = dir.join("commands.en.toml");
-    let commands = if rules_path.exists() {
+    let pack: RulePack = if rules_path.exists() {
         let text = fs::read_to_string(&rules_path)
             .map_err(|error| format!("read commands.en.toml: {error}"))?;
-        let pack: RulePack =
-            toml::from_str(&text).map_err(|error| format!("parse commands.en.toml: {error}"))?;
-        pack.commands
+        toml::from_str(&text).map_err(|error| format!("parse commands.en.toml: {error}"))?
     } else {
-        Vec::new()
+        RulePack::default()
     };
-    let compiled = compile_commands(&manifest.id, &commands)?;
+    let compiled = compile_pack(&manifest.id, &pack)?;
     Ok((manifest, compiled, wasm))
 }
 
@@ -2404,5 +2476,34 @@ mod tests {
                 .contains("couldn't understand that wake-up time"),
             "{bad_wake:?}"
         );
+    }
+
+    #[test]
+    fn invalid_extension_macros_are_rejected_before_install() {
+        let dir = tempdir().unwrap();
+        let mut runtime = test_runtime(dir.path());
+        let source = dir.path().join("bad-macro-source");
+        fs::create_dir_all(&source).unwrap();
+        fs::write(
+            source.join("extension.toml"),
+            "id = \"bad-macro\"\nname = \"Bad Macro\"\nversion = \"0.1.0\"\nruntime = \"rules\"\n",
+        )
+        .unwrap();
+        fs::write(
+            source.join("commands.en.toml"),
+            "locale = \"en\"\n[[commands]]\nname = \"bad\"\naction = \"notes_list\"\npatterns = [\"@missing word\"]\n",
+        )
+        .unwrap();
+        let error = runtime
+            .install_source(source.to_str().unwrap(), &dir.path().join("tmp"))
+            .unwrap_err();
+        assert!(
+            error.contains("unknown macro or lexicon `@missing`"),
+            "{error}"
+        );
+        assert!(runtime
+            .summaries()
+            .iter()
+            .all(|summary| summary.id != "bad-macro"));
     }
 }

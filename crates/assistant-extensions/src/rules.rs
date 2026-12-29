@@ -3,10 +3,18 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+use crate::datetime;
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct RulePack {
     #[serde(default)]
     pub locale: String,
+    /// Named reusable word/phrase classes referenced as `@name` in patterns.
+    #[serde(default)]
+    pub lexicons: BTreeMap<String, Vec<String>>,
+    /// Named reusable pattern fragments referenced as `@name` in patterns.
+    #[serde(default)]
+    pub macros: BTreeMap<String, String>,
     #[serde(default)]
     pub commands: Vec<CommandRule>,
 }
@@ -71,6 +79,9 @@ pub enum SlotKind {
     Rest,
     Duration,
     Number,
+    Date,
+    Clock,
+    TimeOffset,
 }
 
 #[derive(Debug, Clone)]
@@ -92,19 +103,42 @@ struct Token {
     raw: String,
 }
 
-pub fn compile_commands(
-    _extension_id: &str,
-    commands: &[CommandRule],
-) -> Result<Vec<CompiledRule>, String> {
+pub fn compile_pack(extension_id: &str, pack: &RulePack) -> Result<Vec<CompiledRule>, String> {
+    if let Some(name) = pack
+        .macros
+        .keys()
+        .find(|name| pack.lexicons.contains_key(*name))
+    {
+        return Err(format!(
+            "extension `{extension_id}`: `@{name}` is defined as both a lexicon and a macro"
+        ));
+    }
+    let context = TemplateContext {
+        lexicons: &pack.lexicons,
+        macros: &pack.macros,
+    };
     let mut out = Vec::new();
-    for command in commands {
+    let mut names = std::collections::BTreeSet::new();
+    for command in &pack.commands {
+        if !names.insert(command.name.as_str()) {
+            return Err(format!(
+                "extension `{extension_id}`: duplicate command `{}`",
+                command.name
+            ));
+        }
         if command.patterns.is_empty() {
-            return Err(format!("command `{}` has no patterns", command.name));
+            return Err(format!(
+                "extension `{extension_id}`: command `{}` has no patterns",
+                command.name
+            ));
         }
         let mut patterns = Vec::new();
         for source in &command.patterns {
-            let (parts, score) = parse_template(source).map_err(|error| {
-                format!("command `{}` pattern `{source}`: {error}", command.name)
+            let (parts, score) = parse_template(source, &context, &[]).map_err(|error| {
+                format!(
+                    "extension `{extension_id}`: command `{}` pattern `{source}`: {error}",
+                    command.name
+                )
             })?;
             let (program, start) = compile_program(&parts);
             patterns.push(CompiledPattern {
@@ -124,6 +158,34 @@ pub fn compile_commands(
         });
     }
     Ok(out)
+}
+
+fn parse_template(
+    source: &str,
+    context: &TemplateContext<'_>,
+    stack: &[String],
+) -> Result<(Vec<Part>, usize), String> {
+    let mut parser = TemplateParser {
+        chars: source.chars().collect(),
+        pos: 0,
+        context,
+        stack: stack.to_vec(),
+    };
+    let parts = parser.parse_sequence(&[])?;
+    parser.skip_space();
+    if parser.pos != parser.chars.len() {
+        return Err(format!(
+            "unexpected character `{}`",
+            parser.chars[parser.pos]
+        ));
+    }
+    let score = count_literals(&parts) * 10 + count_slots(&parts) + expanded_literal_chars(&parts);
+    Ok((parts, score))
+}
+
+struct TemplateContext<'a> {
+    lexicons: &'a BTreeMap<String, Vec<String>>,
+    macros: &'a BTreeMap<String, String>,
 }
 
 pub fn find_match(rules: &[CompiledRule], input: &str) -> Option<RuleMatch> {
@@ -428,6 +490,20 @@ fn fuzzy_match_program(pattern: &CompiledPattern, tokens: &[Token]) -> Option<Fu
                                 relax(&mut grid, target + end, next_path);
                             }
                         }
+                        SlotKind::Date | SlotKind::Clock | SlotKind::TimeOffset => {
+                            let max_end = n.min(i + 10);
+                            for end in (i + 1..=max_end).rev() {
+                                let texts: Vec<&str> = tokens[i..end]
+                                    .iter()
+                                    .map(|token| token.text.as_str())
+                                    .collect();
+                                if let Some(capture) = typed_slot_capture(*kind, &texts) {
+                                    let mut next_path = path.clone();
+                                    next_path.captures.insert(name.clone(), capture);
+                                    relax(&mut grid, target + end, next_path);
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -596,23 +672,6 @@ fn tokenize(input: &str) -> Vec<Token> {
     tokens
 }
 
-fn parse_template(source: &str) -> Result<(Vec<Part>, usize), String> {
-    let mut parser = TemplateParser {
-        chars: source.chars().collect(),
-        pos: 0,
-    };
-    let parts = parser.parse_sequence(&[])?;
-    parser.skip_space();
-    if parser.pos != parser.chars.len() {
-        return Err(format!(
-            "unexpected character `{}`",
-            parser.chars[parser.pos]
-        ));
-    }
-    let score = count_literals(&parts) * 10 + count_slots(&parts) + source.len();
-    Ok((parts, score))
-}
-
 fn count_literals(parts: &[Part]) -> usize {
     parts
         .iter()
@@ -629,6 +688,22 @@ fn count_literals(parts: &[Part]) -> usize {
         .sum()
 }
 
+fn expanded_literal_chars(parts: &[Part]) -> usize {
+    parts
+        .iter()
+        .map(|part| match part {
+            Part::Literal(word) => word.len(),
+            Part::Alt(branches) => branches
+                .iter()
+                .map(|branch| expanded_literal_chars(branch))
+                .max()
+                .unwrap_or(0),
+            Part::Optional(inner) => expanded_literal_chars(inner),
+            Part::Slot { .. } => 0,
+        })
+        .sum()
+}
+
 fn count_slots(parts: &[Part]) -> usize {
     parts
         .iter()
@@ -636,17 +711,27 @@ fn count_slots(parts: &[Part]) -> usize {
             Part::Literal(_) => 0,
             Part::Alt(branches) => branches.iter().map(|b| count_slots(b)).max().unwrap_or(0),
             Part::Optional(seq) => count_slots(seq),
-            Part::Slot { .. } => 1,
+            Part::Slot { kind, .. } => slot_weight(*kind),
         })
         .sum()
 }
 
-struct TemplateParser {
-    chars: Vec<char>,
-    pos: usize,
+fn slot_weight(kind: SlotKind) -> usize {
+    match kind {
+        SlotKind::Word | SlotKind::Rest => 1,
+        SlotKind::Number | SlotKind::Duration => 3,
+        SlotKind::Date | SlotKind::Clock | SlotKind::TimeOffset => 5,
+    }
 }
 
-impl TemplateParser {
+struct TemplateParser<'a> {
+    chars: Vec<char>,
+    pos: usize,
+    context: &'a TemplateContext<'a>,
+    stack: Vec<String>,
+}
+
+impl TemplateParser<'_> {
     fn skip_space(&mut self) {
         while self.pos < self.chars.len() && self.chars[self.pos].is_whitespace() {
             self.pos += 1;
@@ -718,7 +803,14 @@ impl TemplateParser {
                         Some((name, "rest")) => (name.trim(), SlotKind::Rest),
                         Some((name, "duration")) => (name.trim(), SlotKind::Duration),
                         Some((name, "number")) => (name.trim(), SlotKind::Number),
-                        Some((_name, other)) => return Err(format!("unknown slot type `{other}`")),
+                        Some((name, "date")) => (name.trim(), SlotKind::Date),
+                        Some((name, "clock")) => (name.trim(), SlotKind::Clock),
+                        Some((name, "time_offset")) => (name.trim(), SlotKind::TimeOffset),
+                        Some((_name, other)) => {
+                            return Err(format!(
+                                "unknown slot type `{other}` (expected word, rest, number, duration, date, clock, time_offset)"
+                            ))
+                        }
                         None => (content.trim(), SlotKind::Word),
                     };
                     if name.is_empty() {
@@ -728,6 +820,64 @@ impl TemplateParser {
                         name: name.to_string(),
                         kind,
                     });
+                }
+                '@' => {
+                    self.pos += 1;
+                    let start = self.pos;
+                    while self.pos < self.chars.len()
+                        && (self.chars[self.pos].is_alphanumeric()
+                            || matches!(self.chars[self.pos], '_' | '-'))
+                    {
+                        self.pos += 1;
+                    }
+                    if start == self.pos {
+                        return Err("expected a name after `@`".to_string());
+                    }
+                    let name: String = self.chars[start..self.pos].iter().collect();
+                    if self.stack.iter().any(|item| item == &name) {
+                        let mut chain = self.stack.clone();
+                        chain.push(name.clone());
+                        return Err(format!(
+                            "recursive macro/lexicon reference: {}",
+                            chain
+                                .iter()
+                                .map(|item| format!("@{item}"))
+                                .collect::<Vec<_>>()
+                                .join(" -> ")
+                        ));
+                    }
+                    let mut stack = self.stack.clone();
+                    stack.push(name.clone());
+                    if let Some(options) = self.context.lexicons.get(&name) {
+                        if options.is_empty() {
+                            return Err(format!("lexicon `@{name}` is empty"));
+                        }
+                        let mut branches = Vec::new();
+                        for option in options {
+                            let (branch, _) = parse_template(option, self.context, &stack)
+                                .map_err(|error| {
+                                    format!("lexicon `@{name}` option `{option}`: {error}")
+                                })?;
+                            if branch.is_empty() {
+                                return Err(format!("lexicon `@{name}` has an empty option"));
+                            }
+                            branches.push(branch);
+                        }
+                        if branches.len() == 1 {
+                            parts.extend(branches.pop().unwrap());
+                        } else {
+                            parts.push(Part::Alt(branches));
+                        }
+                    } else if let Some(fragment) = self.context.macros.get(&name) {
+                        let (expanded, _) = parse_template(fragment, self.context, &stack)
+                            .map_err(|error| format!("macro `@{name}`: {error}"))?;
+                        if expanded.is_empty() {
+                            return Err(format!("macro `@{name}` expands to nothing"));
+                        }
+                        parts.extend(expanded);
+                    } else {
+                        return Err(format!("unknown macro or lexicon `@{name}`"));
+                    }
                 }
                 ')' | ']' | '|' => return Err(format!("unexpected `{ch}`")),
                 _ if ch.is_alphanumeric() => {
@@ -852,6 +1002,47 @@ fn match_slot(
                 }
             }
         }
+        SlotKind::Date | SlotKind::Clock | SlotKind::TimeOffset => {
+            let max_end = tokens.len().min(pos + 10);
+            for end in (pos + 1..=max_end).rev() {
+                let texts: Vec<&str> = tokens[pos..end]
+                    .iter()
+                    .map(|token| token.text.as_str())
+                    .collect();
+                if let Some(capture) = typed_slot_capture(kind, &texts) {
+                    let mut next = captures.clone();
+                    next.insert(name.to_string(), capture);
+                    match_seq_into(rest, tokens, end, &next, out);
+                }
+            }
+        }
+    }
+}
+
+fn typed_slot_capture(kind: SlotKind, texts: &[&str]) -> Option<Value> {
+    match kind {
+        SlotKind::Date => {
+            let (days, months, years) = datetime::parse_date_delta_tokens(texts)?;
+            Some(json!({
+                "days": days,
+                "months": months,
+                "years": years
+            }))
+        }
+        SlotKind::Clock => {
+            let (hour, minute, period) = datetime::parse_clock_tokens(texts)?;
+            Some(json!({
+                "hour": hour,
+                "minute": minute,
+                "second": 0,
+                "period": period.unwrap_or("")
+            }))
+        }
+        SlotKind::TimeOffset => {
+            let seconds = datetime::parse_time_offset_tokens(texts)?;
+            Some(json!({ "seconds": seconds }))
+        }
+        _ => None,
     }
 }
 
@@ -1086,16 +1277,23 @@ fn stringify_value(value: &Value) -> String {
 mod tests {
     use super::*;
 
+    fn command(name: &str, action: &str, patterns: &[&str]) -> CommandRule {
+        CommandRule {
+            name: name.to_string(),
+            action: action.to_string(),
+            patterns: patterns.iter().map(|p| p.to_string()).collect(),
+            arguments: BTreeMap::new(),
+            reply: None,
+        }
+    }
+
     fn compile(patterns: &[&str]) -> Vec<CompiledRule> {
-        compile_commands(
+        compile_pack(
             "test",
-            &[CommandRule {
-                name: "cmd".to_string(),
-                action: "act".to_string(),
-                patterns: patterns.iter().map(|p| p.to_string()).collect(),
-                arguments: BTreeMap::new(),
-                reply: None,
-            }],
+            &RulePack {
+                commands: vec![command("cmd", "act", patterns)],
+                ..RulePack::default()
+            },
         )
         .unwrap()
     }
@@ -1126,24 +1324,15 @@ mod tests {
 
     #[test]
     fn prefers_more_specific_pattern() {
-        let rules = compile_commands(
+        let rules = compile_pack(
             "test",
-            &[
-                CommandRule {
-                    name: "generic".into(),
-                    action: "generic_action".into(),
-                    patterns: vec!["note {body:rest}".into()],
-                    arguments: BTreeMap::new(),
-                    reply: None,
-                },
-                CommandRule {
-                    name: "get".into(),
-                    action: "get_action".into(),
-                    patterns: vec!["note get {id:rest}".into()],
-                    arguments: BTreeMap::new(),
-                    reply: None,
-                },
-            ],
+            &RulePack {
+                commands: vec![
+                    command("generic", "generic_action", &["note {body:rest}"]),
+                    command("get", "get_action", &["note get {id:rest}"]),
+                ],
+                ..RulePack::default()
+            },
         )
         .unwrap();
         let matched = find_match(&rules, "note get 42").unwrap();
@@ -1205,5 +1394,89 @@ mod tests {
             );
         }
         assert!(find_match(&rules, "not something").is_none());
+    }
+
+    #[test]
+    fn lexicons_and_macros_expand_and_validate() {
+        let pack = RulePack {
+            lexicons: BTreeMap::from([
+                (
+                    "verb".to_string(),
+                    vec!["add".to_string(), "append".to_string()],
+                ),
+                (
+                    "article".to_string(),
+                    vec!["the".to_string(), "a".to_string()],
+                ),
+            ]),
+            macros: BTreeMap::from([("target".to_string(), "[@article] last note".to_string())]),
+            commands: vec![command("cmd", "act", &["@verb milk to @target"])],
+            ..RulePack::default()
+        };
+        let rules = compile_pack("test", &pack).unwrap();
+        let matched = find_match(&rules, "append milk to the last note").unwrap();
+        assert_eq!(matched.action, "act");
+
+        let undefined = RulePack {
+            commands: vec![command("bad", "act", &["@missing thing"])],
+            ..RulePack::default()
+        };
+        let error = compile_pack("test", &undefined).unwrap_err();
+        assert!(
+            error.contains("unknown macro or lexicon `@missing`"),
+            "{error}"
+        );
+
+        let cyclic = RulePack {
+            macros: BTreeMap::from([
+                ("a".to_string(), "@b".to_string()),
+                ("b".to_string(), "@a".to_string()),
+            ]),
+            commands: vec![command("bad", "act", &["@a"])],
+            ..RulePack::default()
+        };
+        let error = compile_pack("test", &cyclic).unwrap_err();
+        assert!(
+            error.contains("recursive macro/lexicon reference"),
+            "{error}"
+        );
+
+        let empty = RulePack {
+            lexicons: BTreeMap::from([("empty".to_string(), Vec::new())]),
+            commands: vec![command("bad", "act", &["@empty"])],
+            ..RulePack::default()
+        };
+        let error = compile_pack("test", &empty).unwrap_err();
+        assert!(error.contains("lexicon `@empty` is empty"), "{error}");
+    }
+
+    #[test]
+    fn typed_date_clock_and_time_offset_slots() {
+        let rules = compile_pack(
+            "test",
+            &RulePack {
+                commands: vec![
+                    command("date_typed", "date_typed", &["what date {when:date}"]),
+                    command("date_raw", "date_raw", &["what date {when:rest}"]),
+                    command("alarm", "alarm", &["wake me up {when:clock}"]),
+                    command("time", "time", &["what time {when:time_offset}"]),
+                ],
+                ..RulePack::default()
+            },
+        )
+        .unwrap();
+        let matched = find_match(&rules, "what date in two weeks").unwrap();
+        assert_eq!(matched.action, "date_typed");
+        assert_eq!(matched.captures["when"]["days"], 14);
+        let raw = find_match(&rules, "what date banana banana").unwrap();
+        assert_eq!(raw.action, "date_raw");
+        let alarm = find_match(&rules, "wake me up 6 in evening").unwrap();
+        assert_eq!(alarm.action, "alarm");
+        assert_eq!(alarm.captures["when"]["hour"], 6);
+        assert_eq!(alarm.captures["when"]["minute"], 0);
+        assert_eq!(alarm.captures["when"]["period"], "pm");
+        let time = find_match(&rules, "what time 30 minutes ago").unwrap();
+        assert_eq!(time.action, "time");
+        assert_eq!(time.captures["when"]["seconds"], -1800);
     }
 }

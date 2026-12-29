@@ -42,14 +42,43 @@ arguments = { name = "{name|world}" }
 reply = "{result.message}"
 ```
 
-Pattern syntax (shared parser):
+Pattern syntax (shared Rust parser on the host):
 
 - literal words, case-insensitive
 - alternatives: `(write|create|make)`
 - optional words/phrases: `[a|the]`, `[to {title:rest}]`
-- slots: `{name}` (one word), `{name:rest}` (one or more words; can appear mid-pattern, e.g. `add {body:rest} to note {id:rest}`), `{name:duration}` (`5 seconds`, `half an hour` → `{seconds: N}`), `{name:number}` (`10` or `ten`, plus common ASR homophones like `to`/`two`, `for`/`four`)
-- argument bindings map slots to action arguments: `"{duration.seconds}"`, `"{title|Timer}"` (fallback after `|`)
+- named **lexicons** (reusable word/phrase classes) and **macros** (reusable pattern fragments) defined once per `commands.en.toml` and referenced as `@name`:
+
+```toml
+locale = "en"
+
+[lexicons]
+article = ["a", "an", "the", "my"]
+append_verb = ["add", "append", "extend"]
+last_word = ["last", "latest", "newest"]
+
+[macros]
+last_note = "[@article] @last_word note"
+
+[[commands]]
+name = "note_append"
+action = "notes_append_latest"
+patterns = [
+  "@append_verb @last_note (with|by) {body:rest}",
+  "@append_verb {body:rest} (to|into) @last_note",
+]
+arguments = { body = "{body}" }
+reply = "Note {result.note.id} updated."
+```
+
+- slots: `{name}` (one word), `{name:rest}` (one or more words; can appear mid-pattern), `{name:number}`, `{name:duration}` (`5 seconds`, `half an hour` → `{seconds: N}`), plus **typed host parsers**:
+  - `{name:date}` — relative date phrase (`tomorrow`, `in a few months`, `a week ago`, `after a week`) → `{days, months, years}`
+  - `{name:clock}` — clock phrase (`6 am`, `6 in evening`, `6:30 pm`, `six thirty pm`, `noon`) → `{hour, minute, second, period}`
+  - `{name:time_offset}` — relative time (`in 2 hours`, `30 minutes ago`, `after half an hour`) → `{seconds}`
+- argument bindings map slots to action arguments: `"{duration.seconds}"`, `"{clock.hour}"`, `"{title|Timer}"` (fallback after `|`); an object slot can also be passed whole (`"{when}"`) for typed actions
 - reply template can use `{result....}` fields from action data; otherwise a built-in formatter is used for built-in actions
+
+**Host/skill boundary:** The parser, fuzzy fallback, typed parsers and built-in actions live in Rust on the host and are verified by the Rust compiler. Skills/extensions provide only declarative templates (lexicons/macros/patterns), optional WASM actions and manifest metadata; they do not ship parser code. When an extension is installed or loaded, the host validates it before accepting it: TOML syntax, unknown/recursive macros or lexicons, unknown slot types, duplicate commands, unknown actions, conflicting IDs/actions, and WASM/module errors all reject the install or show the extension in error state with the exact message in Extensions. Valid packages are plugged in immediately and reloaded live.
 
 Built-in actions available to any rule pack:
 

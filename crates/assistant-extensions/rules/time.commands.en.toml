@@ -1,10 +1,23 @@
 locale = "en"
 
+[macros]
+time_question = "what [is] [the] time"
+time_relative_question = "what [is|was] [the] time"
+date_question = "what [is|was] [the] date"
+date_will = "what will [the] date [be]"
+date_whats = "what's the date"
+date_what = "what date"
+date_day = "what day [is] [it]"
+date_day_of_week = "what day of [the] week [is] [it]"
+date_plain = "date"
+date_tell = "tell me [the] date"
+date_current = "current date"
+
 [[commands]]
 name = "time"
 action = "system_time"
 patterns = [
-  "what [is] [the] time [is] [it] [now]",
+  "@time_question [is] [it] [now]",
   "what's the time [now]",
   "what time is it [now]",
   "tell me [the] time [now]",
@@ -17,12 +30,12 @@ reply = "It is {result.time}."
 name = "time_relative"
 action = "system_time"
 patterns = [
-  "what [is|was] [the] time (in|after) {when:rest}",
-  "what's the time (in|after) {when:rest}",
-  "what time (is it|will it be|was it) (in|after) {when:rest}",
-  "what [is|was] [the] time {when:rest} ago",
-  "what time (is it|will it be|was it) {when:rest} ago",
-  "what time (is it|will it be|was it) {when:rest} from now",
+  "@time_relative_question {when:time_offset}",
+  "what's the time {when:time_offset}",
+  "what time {when:time_offset}",
+  "tell me [the] time {when:time_offset}",
+  "current time {when:time_offset}",
+  "time {when:time_offset}",
 ]
 arguments = { when = "{when}" }
 reply = "It is {result.time}."
@@ -31,7 +44,7 @@ reply = "It is {result.time}."
 name = "date"
 action = "system_date"
 patterns = [
-  "what [is|was] [the] date [is] [it] [now|today]",
+  "@date_question [is] [it] [now|today]",
   "what [is] [the] date [now|today] [will] [be]",
   "what's the date [now|today]",
   "what's today's date",
@@ -48,17 +61,28 @@ reply = "{result.label} {result.verb} {result.date}."
 name = "date_relative"
 action = "system_date"
 patterns = [
-  "what's {when} s date",
-  "what [is|was] [the] date {when:rest}",
-  "what will [the] date [be] {when:rest}",
-  "what's the date {when:rest}",
-  "what date {when:rest}",
-  "what day is [it] {when:rest}",
-  "what day [is] [it] {when:rest}",
-  "what day of [the] week [is] [it] {when:rest}",
-  "date {when:rest}",
-  "tell me [the] date {when:rest}",
-  "current date {when:rest}",
+  # Typed date parser: relative expressions are validated and normalized by the host.
+  "what's {when:date} s date",
+  "@date_question {when:date}",
+  "@date_will {when:date}",
+  "@date_whats {when:date}",
+  "@date_what {when:date}",
+  "@date_day {when:date}",
+  "@date_day_of_week {when:date}",
+  "@date_plain {when:date}",
+  "@date_tell {when:date}",
+  "@date_current {when:date}",
+  # Fallback captures unknown phrases so the action can ask for clarification.
+  "what's {when:rest} s date",
+  "@date_question {when:rest}",
+  "@date_will {when:rest}",
+  "@date_whats {when:rest}",
+  "@date_what {when:rest}",
+  "@date_day {when:rest}",
+  "@date_day_of_week {when:rest}",
+  "@date_plain {when:rest}",
+  "@date_tell {when:rest}",
+  "@date_current {when:rest}",
 ]
 arguments = { when = "{when}" }
 reply = "{result.label} {result.verb} {result.date}."

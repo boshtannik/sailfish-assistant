@@ -1,10 +1,23 @@
 locale = "en"
 
+[lexicons]
+duration_verb = ["set", "start"]
+alarm_phrase = [
+  "wake me up",
+  "wake me",
+  "wake up",
+  "wakeup",
+  "set [a|an] alarm",
+  "set [a|an] wake up alarm",
+  "set [a|an] wakeup alarm",
+  "alarm",
+]
+
 [[commands]]
 name = "timer_create"
 action = "timers_create"
 patterns = [
-  "(set|start) [a] timer for {duration:duration} [to {title:rest}]",
+  "@duration_verb [a] timer for {duration:duration} [to {title:rest}]",
   "remind me in {duration:duration} [to {title:rest}]",
   "timer for {duration:duration} [to {title:rest}]",
 ]
@@ -22,13 +35,11 @@ reply = "Timer set: {result.timer.title} ({result.timer.duration_seconds} s, id 
 name = "wake_up"
 action = "timers_wake"
 patterns = [
-  "wake me up [at|in|after|for] {when:rest}",
-  "wake me [at|in|after|for] {when:rest}",
-  "wakeup [at|in|after|for] {when:rest}",
-  "set [a|an] alarm [for|at|in|after] {when:rest}",
-  "set [a|an] wake up alarm [for|at|in|after] {when:rest}",
-  "set [a|an] wakeup alarm [for|at|in|after] {when:rest}",
-  "alarm [for|at|in|after] {when:rest}",
+  # Typed parsers: duration creates countdown timer, clock creates Clock alarm.
+  "@alarm_phrase [at|in|after|for] {when:duration}",
+  "@alarm_phrase [at|in|after|for] {when:clock}",
+  # Fallback captures unknown text so timers_wake can ask for clarification.
+  "@alarm_phrase [at|in|after|for] {when:rest}",
 ]
 arguments = { when = "{when}", title = "Wake up" }
 reply = "Wake-up alarm set in {result.wake_in} (id {result.timer.id})."

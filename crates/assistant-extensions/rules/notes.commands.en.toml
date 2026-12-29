@@ -1,16 +1,37 @@
 locale = "en"
 
+[lexicons]
+create_verb = ["write", "create", "make", "save", "add", "take"]
+down_verb = ["write", "jot"]
+append_verb = ["add", "append"]
+extend_verb = ["extend", "add", "append"]
+read_verb = ["read", "show", "speak", "open", "play"]
+read_id_verb = ["read", "read out", "open"]
+search_verb = ["search", "find"]
+delete_verb = ["delete", "delay", "remove", "erase", "clear"]
+article = ["a", "an", "the", "my"]
+article_no_my = ["a", "an", "the"]
+last_word = ["last", "latest", "newest"]
+content_word = ["line", "text", "paragraph", "item"]
+edit_word = ["edited", "changed", "updated"]
+note_plural = ["note", "notes"]
+
+[macros]
+opt_article = "[@article]"
+opt_article_no_my = "[@article_no_my]"
+last_note = "@opt_article @last_word note"
+content_prefix = "@opt_article_no_my @content_word"
+
 [[commands]]
 name = "note_create"
 action = "notes_create"
 patterns = [
-  "(write|create|make|save|add|take) [a|an|the] note [to|about|that] {body:rest}",
+  "@create_verb @opt_article_no_my note [to|about|that] {body:rest}",
   "note new {body:rest}",
   "new note {body:rest}",
   "remember [that|about] {body:rest}",
   "note [that|about] {body:rest}",
-  "write down {body:rest}",
-  "jot down {body:rest}",
+  "@down_verb down {body:rest}",
 ]
 arguments = { body = "{body}" }
 reply = "Note created (id {result.note.id})."
@@ -33,20 +54,12 @@ patterns = [
 name = "note_search"
 action = "notes_search"
 patterns = [
-  "search notes for {query:rest}",
-  "search notes about {query:rest}",
-  "search my notes for {query:rest}",
-  "search note {query:rest}",
-  "search notes {query:rest}",
-  "notes search {query:rest}",
-  "find note {query:rest}",
-  "find notes {query:rest}",
-  "find my note {query:rest}",
-  "look for note {query:rest}",
-  "show notes about {query:rest}",
-  "show notes containing {query:rest}",
-  "notes about {query:rest}",
-  "notes containing {query:rest}",
+  "@search_verb [my] @note_plural [for|about|containing] {query:rest}",
+  "@search_verb [my] @note_plural {query:rest}",
+  "look for [my] @note_plural {query:rest}",
+  "show [my] @note_plural (about|containing) {query:rest}",
+  "@note_plural search {query:rest}",
+  "@note_plural (about|containing) {query:rest}",
 ]
 arguments = { query = "{query}" }
 
@@ -56,11 +69,8 @@ action = "notes_get"
 patterns = [
   "note get {id:rest}",
   "get note {id:rest}",
-  "show note {id:rest}",
-  "show me note {id:rest}",
-  "read note [number] {id:rest}",
-  "read out note [number] {id:rest}",
-  "open note [number] {id:rest}",
+  "show [me] note {id:rest}",
+  "@read_id_verb note [number] {id:rest}",
 ]
 arguments = { id = "{id}" }
 
@@ -68,12 +78,10 @@ arguments = { id = "{id}" }
 name = "note_read_latest"
 action = "notes_read_latest"
 patterns = [
-  "(read|show|speak|open|play) [out] [me] [the|my] (last|latest|newest) note",
-  "(read|show|speak|open|play) [out] [me] [the|my] note",
-  "what is the last note",
-  "what is my last note",
-  "what's the last note",
-  "what's my last note",
+  "@read_verb [out] [me] [the|my] @last_word note",
+  "@read_verb [out] [me] [the|my] note",
+  "what is [the|my] @last_word note",
+  "what's [the|my] @last_word note",
 ]
 reply = "{result.note.body}"
 
@@ -81,7 +89,7 @@ reply = "{result.note.body}"
 name = "note_append_unspecified"
 action = "notes_append"
 patterns = [
-  "(add|append) [a|an|the|my] note (with|by|to) [a|an|the] {body:rest}",
+  "@append_verb @opt_article note (with|by|to) @opt_article_no_my {body:rest}",
 ]
 arguments = { id = "{id|}", body = "{body}" }
 reply = "Note {result.note.id} updated."
@@ -90,12 +98,12 @@ reply = "Note {result.note.id} updated."
 name = "note_append_by_id"
 action = "notes_append"
 patterns = [
-  "(add|append) {body:rest} (to|into) [a|an|the|my] note {id:rest}",
-  "(extend|add|append) [a|an|the|my] note {id:rest} (with|by) {body:rest}",
-  "(add|append) [a|an|the|my] note {id} [to|with] {body:rest}",
-  "(add|append) [to|into] [a|an|the|my] note {id} {body:rest}",
-  "(add|append) [a|an|the] (line|text|paragraph|item) [to|into] [a|an|the|my] note {id} {body:rest}",
-  "(add|append) [a|an|the] (line|text|paragraph|item) {body:rest} [to|into] [a|an|the|my] note {id:rest}",
+  "@append_verb {body:rest} (to|into) @opt_article note {id:rest}",
+  "@extend_verb @opt_article note {id:rest} (with|by) {body:rest}",
+  "@append_verb @opt_article note {id} [to|with] {body:rest}",
+  "@append_verb [to|into] @opt_article note {id} {body:rest}",
+  "@append_verb @content_prefix [to|into] @opt_article note {id} {body:rest}",
+  "@append_verb @content_prefix {body:rest} [to|into] @opt_article note {id:rest}",
 ]
 arguments = { id = "{id}", body = "{body}" }
 reply = "Note {result.note.id} updated."
@@ -104,12 +112,12 @@ reply = "Note {result.note.id} updated."
 name = "note_append_latest"
 action = "notes_append_latest"
 patterns = [
-  "(add|append) {body:rest} (to|into) [a|an|the|my] (last|latest|newest) note",
-  "(extend|add|append) [a|an|the|my] (last|latest|newest) note (with|by) {body:rest}",
-  "(add|append) [a|an|the|my] (last|latest|newest) note [to|with] {body:rest}",
-  "(add|append) [to|into] [a|an|the|my] (last|latest|newest) note {body:rest}",
-  "(add|append) [a|an|the] (line|text|paragraph|item) [to|into] [a|an|the|my] (last|latest|newest) note {body:rest}",
-  "(add|append) [a|an|the] (line|text|paragraph|item) {body:rest} [to|into] [a|an|the|my] (last|latest|newest) note",
+  "@append_verb {body:rest} (to|into) @last_note",
+  "@extend_verb @last_note (with|by) {body:rest}",
+  "@append_verb @last_note [to|with] {body:rest}",
+  "@append_verb [to|into] @last_note {body:rest}",
+  "@append_verb @content_prefix [to|into] @last_note {body:rest}",
+  "@append_verb @content_prefix {body:rest} [to|into] @last_note",
 ]
 arguments = { body = "{body}" }
 reply = "Note {result.note.id} updated."
@@ -118,10 +126,10 @@ reply = "Note {result.note.id} updated."
 name = "note_delete_this"
 action = "notes_delete"
 patterns = [
-  "(delete|delay|remove|erase|clear) this note",
-  "(delete|delay|remove|erase|clear) [the] current note",
-  "(delete|delay|remove|erase|clear) [the] recent note",
-  "(delete|delay|remove|erase|clear) it",
+  "@delete_verb this note",
+  "@delete_verb [the] current note",
+  "@delete_verb [the] recent note",
+  "@delete_verb it",
 ]
 arguments = { id = "this" }
 reply = "Note {result.note.id} deleted."
@@ -130,9 +138,9 @@ reply = "Note {result.note.id} deleted."
 name = "note_delete_last_edited"
 action = "notes_delete"
 patterns = [
-  "(delete|delay|remove|erase|clear) [the] last (edited|changed|updated) note",
-  "(delete|delay|remove|erase|clear) [the] note I (edited|changed|updated) last",
-  "(delete|delay|remove|erase|clear) [the] note I last (edited|changed|updated)",
+  "@delete_verb [the] last @edit_word note",
+  "@delete_verb [the] note I @edit_word last",
+  "@delete_verb [the] note I last @edit_word",
 ]
 arguments = { id = "last-edited" }
 reply = "Note {result.note.id} deleted."
@@ -140,9 +148,7 @@ reply = "Note {result.note.id} deleted."
 [[commands]]
 name = "note_delete_last"
 action = "notes_delete"
-patterns = [
-  "(delete|delay|remove|erase|clear) [a|an|the|my] (last|latest|newest) note",
-]
+patterns = ["@delete_verb @last_note"]
 arguments = { id = "last" }
 reply = "Note {result.note.id} deleted."
 
@@ -150,9 +156,9 @@ reply = "Note {result.note.id} deleted."
 name = "note_delete"
 action = "notes_delete"
 patterns = [
-  "(delete|delay|remove|erase|clear) [a|an|the|my] note",
-  "(delete|delay|remove|erase|clear) [a|an|the|my] note {id:rest}",
-  "(delete|delay|remove|erase|clear) note [number] {id}",
+  "@delete_verb @opt_article note",
+  "@delete_verb @opt_article note {id:rest}",
+  "@delete_verb note [number] {id}",
 ]
 arguments = { id = "{id|}" }
 reply = "Note {result.note.id} deleted."

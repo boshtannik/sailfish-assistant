@@ -74,8 +74,7 @@ struct DateDelta {
     years: i64,
 }
 
-fn parse_delta(phrase: &str) -> Option<DateDelta> {
-    let mut tokens = words(phrase);
+fn parse_delta_tokens(mut tokens: Vec<String>) -> Option<DateDelta> {
     if tokens.is_empty() {
         return None;
     }
@@ -209,6 +208,21 @@ fn parse_delta(phrase: &str) -> Option<DateDelta> {
     delta_for_unit(signed, unit)
 }
 
+fn parse_delta(phrase: &str) -> Option<DateDelta> {
+    parse_delta_tokens(words(phrase))
+}
+
+/// Parse a relative date phrase from already-tokenized lowercased words and
+/// return `(days, months, years)`.
+pub fn parse_date_delta_tokens(tokens: &[&str]) -> Option<(i64, i64, i64)> {
+    let words: Vec<String> = tokens
+        .iter()
+        .filter(|token| !token.is_empty())
+        .map(|token| token.to_lowercase())
+        .collect();
+    parse_delta_tokens(words).map(|delta| (delta.days, delta.months, delta.years))
+}
+
 fn parse_small_number(token: &str) -> Option<i64> {
     if token == "few" {
         return Some(3);
@@ -251,11 +265,20 @@ fn apply_delta((year, month, day): (i32, u32, u32), delta: DateDelta) -> (i32, u
     civil_from_days(days)
 }
 
-/// Resolve a relative date phrase against `today` (`YYYY-MM-DD`).
+/// Resolve a relative date offset against `today` (`YYYY-MM-DD`).
 /// Returns `(date, label, verb)` for a reply like `"Tomorrow is 2026-12-30."`.
-pub fn resolve_date_phrase(today: &str, phrase: &str) -> Option<(String, String, String)> {
+pub fn resolve_date_offset(
+    today: &str,
+    days: i64,
+    months: i64,
+    years: i64,
+) -> Option<(String, String, String)> {
     let today_date = parse_ymd(today)?;
-    let delta = parse_delta(phrase)?;
+    let delta = DateDelta {
+        days,
+        months,
+        years,
+    };
     let target = apply_delta(today_date, delta);
     let day_diff = days_from_civil(target.0, target.1, target.2)
         - days_from_civil(today_date.0, today_date.1, today_date.2);
@@ -266,6 +289,13 @@ pub fn resolve_date_phrase(today: &str, phrase: &str) -> Option<(String, String,
         _ => ("It", "is"),
     };
     Some((format_ymd(target), label.to_string(), verb.to_string()))
+}
+
+/// Resolve a relative date phrase against `today` (`YYYY-MM-DD`).
+/// Returns `(date, label, verb)` for a reply like `"Tomorrow is 2026-12-30."`.
+pub fn resolve_date_phrase(today: &str, phrase: &str) -> Option<(String, String, String)> {
+    let delta = parse_delta(phrase)?;
+    resolve_date_offset(today, delta.days, delta.months, delta.years)
 }
 
 fn parse_hms(text: &str) -> Option<i64> {
@@ -289,7 +319,20 @@ fn format_hm(total_seconds: i64) -> String {
 /// Parse a relative time phrase such as `in 2 hours`, `30 minutes ago`,
 /// `after half an hour`, `2 hours from now`.
 pub fn parse_time_offset_phrase(phrase: &str) -> Option<i64> {
-    let mut tokens = words(phrase);
+    parse_time_offset_words(words(phrase))
+}
+
+/// Parse a relative time phrase from already-tokenized words.
+pub fn parse_time_offset_tokens(tokens: &[&str]) -> Option<i64> {
+    let words: Vec<String> = tokens
+        .iter()
+        .filter(|token| !token.is_empty())
+        .map(|token| token.to_lowercase())
+        .collect();
+    parse_time_offset_words(words)
+}
+
+fn parse_time_offset_words(mut tokens: Vec<String>) -> Option<i64> {
     if tokens.is_empty() {
         return None;
     }
@@ -350,7 +393,55 @@ fn parse_clock_number(token: &str) -> Option<u32> {
 }
 
 fn parse_clock_phrase(phrase: &str) -> Option<ClockTime> {
-    let tokens = words(phrase);
+    parse_clock_words(words(phrase))
+}
+
+/// Parse a clock phrase from already-tokenized words into
+/// `(hour, minute, period)` where period is `"am"`, `"pm"`, `"night"` or None.
+pub fn parse_clock_tokens(tokens: &[&str]) -> Option<(u32, u32, Option<&'static str>)> {
+    let words: Vec<String> = tokens
+        .iter()
+        .filter(|token| !token.is_empty())
+        .map(|token| token.to_lowercase())
+        .collect();
+    // Duration words mean this span is not a clock time ("2 hours", "40 minutes").
+    if words.iter().any(|word| {
+        matches!(
+            word.as_str(),
+            "s" | "sec"
+                | "secs"
+                | "second"
+                | "seconds"
+                | "m"
+                | "min"
+                | "mins"
+                | "minute"
+                | "minutes"
+                | "h"
+                | "hr"
+                | "hrs"
+                | "hour"
+                | "hours"
+                | "day"
+                | "days"
+        )
+    }) {
+        return None;
+    }
+    let clock = parse_clock_words(words)?;
+    if clock.hour > 23 || clock.minute > 59 {
+        return None;
+    }
+    let period = match clock.period {
+        Some(ClockPeriod::Am) => Some("am"),
+        Some(ClockPeriod::Pm) => Some("pm"),
+        Some(ClockPeriod::Night) => Some("night"),
+        None => None,
+    };
+    Some((clock.hour, clock.minute, period))
+}
+
+fn parse_clock_words(tokens: Vec<String>) -> Option<ClockTime> {
     if tokens.is_empty() {
         return None;
     }
@@ -462,8 +553,34 @@ fn clock_targets(time: &ClockTime) -> Option<Vec<u32>> {
 /// `18 30`, `6:30 pm`) and return `(hour, minute, second, seconds_until)` for
 /// its next occurrence relative to `now_hms`.
 pub fn clock_alarm_from_now(now_hms: &str, phrase: &str) -> Option<(u32, u32, u32, u64)> {
-    let now = parse_hms(now_hms)?;
     let clock = parse_clock_phrase(phrase)?;
+    clock_alarm_from_clock(now_hms, clock)
+}
+
+/// Compute the next occurrence from a typed clock capture
+/// `(hour, minute, period)`.
+pub fn clock_alarm_from_parts(
+    now_hms: &str,
+    hour: u32,
+    minute: u32,
+    period: Option<&str>,
+) -> Option<(u32, u32, u32, u64)> {
+    let period = match period.map(str::to_lowercase).as_deref() {
+        Some("am") => Some(ClockPeriod::Am),
+        Some("pm") => Some(ClockPeriod::Pm),
+        Some("night") => Some(ClockPeriod::Night),
+        _ => None,
+    };
+    let clock = ClockTime {
+        hour,
+        minute,
+        period,
+    };
+    clock_alarm_from_clock(now_hms, clock)
+}
+
+fn clock_alarm_from_clock(now_hms: &str, clock: ClockTime) -> Option<(u32, u32, u32, u64)> {
+    let now = parse_hms(now_hms)?;
     let targets = clock_targets(&clock)?;
     let mut best: Option<(u32, i64)> = None;
     for hour in targets {

@@ -113,6 +113,8 @@ It uses timed timers, the Jolla Notes database, and persisted state automaticall
 
 - Release 77 removes listen-on-open completely (user rejected it): push-to-talk microphone only, no auto-record hook/config/UI toggle. Verified installed/running on Xperia 10 IV: log shows no recording start, no `parec` process, no QML errors; notes preserved (29), no test timed events.
 
+- Release 78 refactors the rule engine into a compositional language: `[lexicons]`/`[macros]` reusable word classes/fragments, typed `date`/`clock`/`time_offset` slots, compile/install validation with clear errors, and rewritten built-in + example skills. No runtime slowdown; host Rust remains the parser/validator, skills stay declarative data (+ optional WASM action). Verified installed/running on Xperia 10 IV: builtins upgraded via `builtin-rules-6` (`notes` 0.5.0, `time`/`timers` 0.3.0), app topmost with no QML errors, no auto-listen, notes/timers preserved; workspace 111 tests passing, clippy/fmt clean.
+
 ## Timed event details
 
 `TimedBackend` calls:
