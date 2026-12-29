@@ -150,6 +150,7 @@ struct PendingClarification {
 enum PendingResolution {
     Resolved(BTreeMap<String, Value>),
     Confirmed(BTreeMap<String, Value>),
+    NewNote(String),
     Ask(PendingClarification, String),
     Reply(String),
     Cancelled,
@@ -467,6 +468,9 @@ impl ExtensionRuntime {
                         arguments_value,
                         pending.reply.as_deref(),
                     );
+                }
+                PendingResolution::NewNote(body) => {
+                    return self.execute_action("notes_create", json!({ "body": body }), None);
                 }
                 PendingResolution::Resolved(arguments) => {
                     let arguments_value = Value::Object(
@@ -1087,6 +1091,33 @@ impl ExtensionRuntime {
         let answer = strip_answer_fillers(normalized.to_lowercase().as_str());
         if matches!(
             answer.as_str(),
+            "new one"
+                | "new note"
+                | "a new note"
+                | "new"
+                | "create new note"
+                | "create a new note"
+                | "none of them"
+                | "none of those"
+                | "none"
+                | "no one"
+                | "neither"
+        ) {
+            if pending.action == "notes_append" {
+                if let Some(body) = pending
+                    .arguments
+                    .get("body")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|body| !body.is_empty())
+                {
+                    return PendingResolution::NewNote(body.to_string());
+                }
+            }
+            return PendingResolution::Cancelled;
+        }
+        if matches!(
+            answer.as_str(),
             "last note"
                 | "the last note"
                 | "latest note"
@@ -1539,7 +1570,7 @@ impl ExtensionRuntime {
     }
 }
 
-const BUILTIN_SEED_GENERATION: &str = "builtin-rules-6";
+const BUILTIN_SEED_GENERATION: &str = "builtin-rules-7";
 
 fn seed_builtin_extensions(extensions_dir: &Path) {
     // Migrate release 65/66 monolithic core-en to the split built-ins once.
@@ -2688,5 +2719,91 @@ mod tests {
                 "rules-only" | "spoof-notes" | "steal-action" | "undeclared-action"
             )
         }));
+    }
+
+    #[test]
+    fn builtin_rules_latest_history_cases() {
+        let dir = tempdir().unwrap();
+        let mut runtime = test_runtime(dir.path());
+        for query in [
+            "What is the day tomorrow?",
+            "Which day is tomorrow?",
+            "Which date is tomorrow?",
+            "What is the date tomorrow?",
+        ] {
+            let answer = runtime.handle_text(query).unwrap();
+            assert!(
+                answer.reply.starts_with("Tomorrow is 20"),
+                "{query} -> {answer:?}"
+            );
+        }
+
+        let todo = runtime.handle_text("created to do list.").unwrap();
+        assert!(todo.reply.starts_with("Note created (id "), "{todo:?}");
+        let body = runtime.handle_text("read last note").unwrap().reply;
+        assert_eq!(body, "To-do list");
+
+        let created = runtime
+            .handle_text("add note to write the article.")
+            .unwrap();
+        assert!(
+            created.reply.starts_with("Note created (id "),
+            "{created:?}"
+        );
+        assert_eq!(
+            runtime.handle_text("read last note").unwrap().reply,
+            "write the article"
+        );
+        let created2 = runtime
+            .handle_text("Add note to write in the article.")
+            .unwrap();
+        assert!(
+            created2.reply.starts_with("Note created (id "),
+            "{created2:?}"
+        );
+        assert_eq!(
+            runtime.handle_text("read last note").unwrap().reply,
+            "write in the article"
+        );
+
+        let old_asr = runtime
+            .handle_text("right to buy the bread and the store.")
+            .unwrap();
+        assert!(
+            old_asr.reply.starts_with("Note created (id "),
+            "{old_asr:?}"
+        );
+        assert_eq!(
+            runtime.handle_text("read last note").unwrap().reply,
+            "buy the bread and the store"
+        );
+
+        // Numeric-id append still works and now requires actual digits.
+        let dir2 = tempdir().unwrap();
+        let mut runtime2 = test_runtime(dir2.path());
+        runtime2
+            .handle_text("add note to write the article")
+            .unwrap();
+        let appended = runtime2.handle_text("add note 1 to buy milk").unwrap();
+        assert_eq!(appended.reply, "Note 1 updated.");
+        assert_eq!(
+            runtime2.handle_text("read note 1").unwrap().reply,
+            "write the article\nbuy milk"
+        );
+
+        // Pending append clarification accepts "New one." by creating a new note.
+        let asked = runtime2
+            .handle_text("append the note with call mom")
+            .unwrap();
+        assert!(asked.reply.contains("Which note do you mean?"), "{asked:?}");
+        let created = runtime2.handle_text("New one.").unwrap();
+        assert!(
+            created.reply.starts_with("Note created (id "),
+            "{created:?}"
+        );
+        assert_eq!(
+            runtime2.handle_text("read last note").unwrap().reply,
+            "call mom"
+        );
     }
 }

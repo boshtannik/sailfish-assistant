@@ -659,3 +659,8 @@ LIST:
 - Optional [a|the|my] prefix before note for all verbs.
 - Voice tests: Whisper often drops punctuation and articles; keep patterns
   tolerant with optional articles.
+  - release 0.1.0-80: `created to do list` creates a "To-do list" note;
+    `add note to <text>` and `write to/about <text>` create a new note;
+    pending append clarification accepts `New one` / `new note` / `None of them`
+    to create a new note with the pending body; `what/which day/date ...`
+    relative-date questions work. Numeric note ids in append-by-id must be digits.

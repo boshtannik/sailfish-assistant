@@ -4,6 +4,7 @@ locale = "en"
 create_verb = ["write", "create", "make", "save", "add", "take"]
 down_verb = ["write", "jot"]
 append_verb = ["add", "append"]
+append_only = ["append"]
 extend_verb = ["extend", "add", "append"]
 read_verb = ["read", "show", "speak", "open", "play"]
 read_id_verb = ["read", "read out", "open"]
@@ -32,8 +33,19 @@ patterns = [
   "remember [that|about] {body:rest}",
   "note [that|about] {body:rest}",
   "@down_verb down {body:rest}",
+  "write to {body:rest}",
+  "write about {body:rest}",
 ]
 arguments = { body = "{body}" }
+reply = "Note created (id {result.note.id})."
+
+[[commands]]
+name = "note_create_todo"
+action = "notes_create"
+patterns = [
+  "@create_verb [@article] (to do|todo) list",
+]
+arguments = { body = "To-do list" }
 reply = "Note created (id {result.note.id})."
 
 [[commands]]
@@ -89,7 +101,7 @@ reply = "{result.note.body}"
 name = "note_append_unspecified"
 action = "notes_append"
 patterns = [
-  "@append_verb @opt_article note (with|by|to) @opt_article_no_my {body:rest}",
+  "@append_only @opt_article note (with|by|to) @opt_article_no_my {body:rest}",
 ]
 arguments = { id = "{id|}", body = "{body}" }
 reply = "Note {result.note.id} updated."
@@ -100,10 +112,10 @@ action = "notes_append"
 patterns = [
   "@append_verb {body:rest} (to|into) @opt_article note {id:rest}",
   "@extend_verb @opt_article note {id:rest} (with|by) {body:rest}",
-  "@append_verb @opt_article note {id} [to|with] {body:rest}",
-  "@append_verb [to|into] @opt_article note {id} {body:rest}",
-  "@append_verb @content_prefix [to|into] @opt_article note {id} {body:rest}",
-  "@append_verb @content_prefix {body:rest} [to|into] @opt_article note {id:rest}",
+  "@append_verb @opt_article note {id:digits} [to|with] {body:rest}",
+  "@append_verb [to|into] @opt_article note {id:digits} {body:rest}",
+  "@append_verb @content_prefix [to|into] @opt_article note {id:digits} {body:rest}",
+  "@append_verb @content_prefix {body:rest} [to|into] @opt_article note {id:digits}",
 ]
 arguments = { id = "{id}", body = "{body}" }
 reply = "Note {result.note.id} updated."

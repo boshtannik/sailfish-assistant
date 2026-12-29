@@ -117,6 +117,8 @@ It uses timed timers, the Jolla Notes database, and persisted state automaticall
 
 - Release 79 enforces self-contained skills (D-055): external skills must provide their own WASM binary and only reference actions declared in their own manifest; built-in/other-skill action references and reserved built-in IDs (`timers`/`notes`/`time`) are rejected at install/load before copying. No cross-skill dependency layer. Verified installed/running on Xperia 10 IV: built-ins load normally, no QML errors, push-to-talk only, notes/timers preserved; workspace 112 tests passing.
 
+- Release 80 adds cases from the latest transcript: to-do list note creation (`created to do list`), `what/which day/date` questions, `add note to ...` creating a new note (numeric-id append requires `{id:digits}`), `New one`/`None of them` clarification follow-ups, and `write to/about`/`right to ...` note creation. Verified installed/running on Xperia 10 IV: builtins upgraded via `builtin-rules-7` (`notes` v0.6.0 13 commands, `time` v0.4.0, `timers` v0.3.0), no QML errors, push-to-talk only, notes/timers preserved; workspace 113 tests passing.
+
 ## Timed event details
 
 `TimedBackend` calls:

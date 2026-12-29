@@ -75,6 +75,7 @@ reply = "Note {result.note.id} updated."
   - `{name:date}` — relative date phrase (`tomorrow`, `in a few months`, `a week ago`, `after a week`) → `{days, months, years}`
   - `{name:clock}` — clock phrase (`6 am`, `6 in evening`, `6:30 pm`, `six thirty pm`, `noon`) → `{hour, minute, second, period}`
   - `{name:time_offset}` — relative time (`in 2 hours`, `30 minutes ago`, `after half an hour`) → `{seconds}`
+  - `{name:digits}` — one positive numeric id token, captured as string (avoids treating words like `to` as note ids)
 - argument bindings map slots to action arguments: `"{duration.seconds}"`, `"{clock.hour}"`, `"{title|Timer}"` (fallback after `|`); an object slot can also be passed whole (`"{when}"`) for typed actions
 - reply template can use `{result....}` fields from action data; otherwise a built-in formatter is used for built-in actions
 

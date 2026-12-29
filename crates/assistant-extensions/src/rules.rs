@@ -82,6 +82,7 @@ pub enum SlotKind {
     Date,
     Clock,
     TimeOffset,
+    Digits,
 }
 
 #[derive(Debug, Clone)]
@@ -490,6 +491,18 @@ fn fuzzy_match_program(pattern: &CompiledPattern, tokens: &[Token]) -> Option<Fu
                                 relax(&mut grid, target + end, next_path);
                             }
                         }
+                        SlotKind::Digits => {
+                            if i < n
+                                && !tokens[i].text.is_empty()
+                                && tokens[i].text.chars().all(|ch| ch.is_ascii_digit())
+                            {
+                                let mut next_path = path;
+                                next_path
+                                    .captures
+                                    .insert(name.clone(), Value::String(tokens[i].raw.clone()));
+                                relax(&mut grid, target + i + 1, next_path);
+                            }
+                        }
                         SlotKind::Date | SlotKind::Clock | SlotKind::TimeOffset => {
                             let max_end = n.min(i + 10);
                             for end in (i + 1..=max_end).rev() {
@@ -719,7 +732,7 @@ fn count_slots(parts: &[Part]) -> usize {
 fn slot_weight(kind: SlotKind) -> usize {
     match kind {
         SlotKind::Word | SlotKind::Rest => 1,
-        SlotKind::Number | SlotKind::Duration => 3,
+        SlotKind::Number | SlotKind::Duration | SlotKind::Digits => 3,
         SlotKind::Date | SlotKind::Clock | SlotKind::TimeOffset => 5,
     }
 }
@@ -806,9 +819,10 @@ impl TemplateParser<'_> {
                         Some((name, "date")) => (name.trim(), SlotKind::Date),
                         Some((name, "clock")) => (name.trim(), SlotKind::Clock),
                         Some((name, "time_offset")) => (name.trim(), SlotKind::TimeOffset),
+                        Some((name, "digits")) => (name.trim(), SlotKind::Digits),
                         Some((_name, other)) => {
                             return Err(format!(
-                                "unknown slot type `{other}` (expected word, rest, number, duration, date, clock, time_offset)"
+                                "unknown slot type `{other}` (expected word, rest, number, duration, date, clock, time_offset, digits)"
                             ))
                         }
                         None => (content.trim(), SlotKind::Word),
@@ -999,6 +1013,15 @@ fn match_slot(
                         Value::String(strip_wrapping_quotes(&text)),
                     );
                     match_seq_into(rest, tokens, end, &next, out);
+                }
+            }
+        }
+        SlotKind::Digits => {
+            if let Some(token) = tokens.get(pos) {
+                if !token.text.is_empty() && token.text.chars().all(|ch| ch.is_ascii_digit()) {
+                    let mut next = captures.clone();
+                    next.insert(name.to_string(), Value::String(token.raw.clone()));
+                    match_seq_into(rest, tokens, pos + 1, &next, out);
                 }
             }
         }

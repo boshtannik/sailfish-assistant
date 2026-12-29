@@ -1,14 +1,18 @@
 locale = "en"
 
+[lexicons]
+question_word = ["what", "which"]
+
 [macros]
 time_question = "what [is] [the] time"
 time_relative_question = "what [is|was] [the] time"
-date_question = "what [is|was] [the] date"
-date_will = "what will [the] date [be]"
+date_question = "@question_word [is|was] [the] date"
+date_will = "@question_word will [the] date [be]"
 date_whats = "what's the date"
-date_what = "what date"
-date_day = "what day [is] [it]"
-date_day_of_week = "what day of [the] week [is] [it]"
+date_what = "@question_word date"
+date_day = "@question_word day [is] [it]"
+date_day_what = "@question_word [is|was] [the] day"
+date_day_of_week = "@question_word day of [the] week [is] [it]"
 date_plain = "date"
 date_tell = "tell me [the] date"
 date_current = "current date"
@@ -68,6 +72,7 @@ patterns = [
   "@date_whats {when:date}",
   "@date_what {when:date}",
   "@date_day {when:date}",
+  "@date_day_what {when:date}",
   "@date_day_of_week {when:date}",
   "@date_plain {when:date}",
   "@date_tell {when:date}",
@@ -79,6 +84,7 @@ patterns = [
   "@date_whats {when:rest}",
   "@date_what {when:rest}",
   "@date_day {when:rest}",
+  "@date_day_what {when:rest}",
   "@date_day_of_week {when:rest}",
   "@date_plain {when:rest}",
   "@date_tell {when:rest}",
