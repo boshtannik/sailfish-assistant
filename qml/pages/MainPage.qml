@@ -159,6 +159,12 @@ Page {
                 onClicked: pageStack.push(app.modelsPage)
             }
             MenuItem {
+                text: app.listenOnOpen
+                      ? qsTr("Disable listen on app open")
+                      : qsTr("Enable listen on app open")
+                onClicked: app.setListenOnOpen(!app.listenOnOpen)
+            }
+            MenuItem {
                 text: qsTr("About")
                 onClicked: pageStack.push(app.aboutPage)
             }
@@ -234,7 +240,7 @@ Page {
                 width: parent.width
                 visible: app.listening || app.transcribing
                 text: app.listening
-                      ? qsTr("Listening… release to send")
+                      ? qsTr("Listening… release or tap the microphone to send")
                       : qsTr("Recognizing speech…")
                 color: Theme.highlightColor
                 font.pixelSize: Theme.fontSizeExtraSmall

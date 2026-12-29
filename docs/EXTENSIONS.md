@@ -53,7 +53,7 @@ Pattern syntax (shared parser):
 
 Built-in actions available to any rule pack:
 
-`timers_create`, `timers_list`, `timers_get`, `timers_cancel`, `notes_create`, `notes_list`, `notes_search`, `notes_get`, `notes_append`, `notes_append_latest`, `notes_delete`, `notes_read_latest`, `system_time`, `system_date`, `system_reply`.
+`timers_create`, `timers_wake`, `timers_list`, `timers_get`, `timers_cancel`, `notes_create`, `notes_list`, `notes_search`, `notes_get`, `notes_append`, `notes_append_latest`, `notes_delete`, `notes_read_latest`, `system_time`, `system_date`, `system_reply`.
 
 ### Approximate (best-fit) matching
 
@@ -67,7 +67,13 @@ Rules are first tried as exact template matches (all tokens consumed), with the 
 - Exact matches always win. If two rules with different actions/arguments are within **4%** confidence of each other, the engine returns no match instead of guessing.
 - Approximate matches log one line to the app log (`approximate command match (93%): ... -> action`) so they can be audited on device.
 
-This keeps exact grammar deterministic and fast, while tolerating ASR fillers, dropped/added articles, plurals and small transcription typos (e.g. `extend an last node with butter` → append to the last note). The threshold is deliberately conservative; destructive actions should still require explicit confirmation in the UI when real delete is added.
+This keeps exact grammar deterministic and fast, while tolerating ASR fillers, dropped/added articles, plurals and small transcription typos (e.g. `extend an last node with butter` → append to the last note). The threshold is deliberately conservative; destructive actions still require explicit confirmation.
+
+### Relative dates, times and wake-up alarms
+
+`time` rules cover local and relative date/time questions using the shared number/duration parsers in `rules.rs` plus pure-Rust calendar math in `datetime.rs` (Sailfish's `date` has no `-d`): `tomorrow`, `yesterday`, `day after tomorrow`, `in/after a week`, `in a few months`, `month(s)`, `year(s)`, `a week ago`, `next/last month/year`, and relative clock questions (`in 2 hours`, `30 minutes ago`). Replies use the computed date (`Tomorrow is …`, `Yesterday was …`, `It is …`).
+
+`timers_wake` accepts either a duration (`wake me up in 40 minutes`, `after an hour`, `after 1 hour 30 minutes`, `half an hour`, bare units like `hour`) or a clock phrase (`6 am`, `6 pm`, `6 in morning`, `6 in evening`, `6:30 pm`, `18 30`, `six thirty pm`, `noon`, `midnight`). Durations create a countdown timer; clock phrases create a one-shot alarm scheduled for the next occurrence. On Sailfish, timers and alarms are written to `timed` in Sailfish Clock's `nemoalarms` event format with an extra lowercase `creator=sailfish_assistant` tag: timers appear in Clock → Timers, alarms appear in Clock → Alarms, and the assistant still lists/cancels only its own tagged events. Rewriting or deleting them in Clock remains possible.
 
 ### Clarification for missing or ambiguous arguments
 

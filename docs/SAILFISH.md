@@ -109,6 +109,8 @@ It uses timed timers, the Jolla Notes database, and persisted state automaticall
 
 - Release 75 implements confirmed note deletion and session context for the last unhandled transcript requests: `delete this note`, `delete last edited note`, `Delay this note` (ASR alias), `delete note <id>`, `delete last note`, and phrase-based `delete note containing/about/with ...`. Every delete asks for yes/no confirmation showing the exact id/title; context tracks last read/created/edited note; phrase ambiguity asks which note; delete clears matching context. `append the note with the ...` strips the leading article. Verified installed/running on Xperia 10 IV: `notes` upgraded in place to v0.4.0 (`builtin-rules-4`, 8 actions, 12 commands), existing notes preserved (31), no QML errors, no test timed events; workspace 104 tests passing, clippy/fmt clean.
 
+- Release 76 adds Listen on app open (default on; Models & voice switch and chat menu toggle; starts microphone in `bridge.init` when STT model is available), relative date/time questions (tomorrow/yesterday, in/after a week, in a few months, months/years, ago/from now, relative times), and wake-up/alarm phrasing (in 40 minutes, after an hour, 6 am/pm, 6 in morning/evening, 6:30 pm). `TimedBackend` now writes Sailfish Clock-compatible `nemoalarms` events tagged `creator=sailfish_assistant` — countdown timers appear in Clock → Timers, one-shot wake alarms in Clock → Alarms. Verified installed/running on Xperia 10 IV: `builtin-rules-5` upgraded `time`/`timers` to v0.2.0, log shows auto-listen recording started, notes preserved (29), no test timed events left behind; workspace 108 tests passing, clippy/fmt clean.
+
 ## Timed event details
 
 `TimedBackend` calls:

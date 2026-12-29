@@ -17,6 +17,7 @@ ApplicationWindow {
     property bool listening: false
     property bool transcribing: false
     property bool autoSpeak: true
+    property bool listenOnOpen: true
     property string sttLang: "auto"
     property bool speaking: false
     property string ttsFile: ""
@@ -62,6 +63,7 @@ ApplicationWindow {
         listening = bridge.listening
         transcribing = bridge.transcribing
         autoSpeak = bridge.auto_speak
+        listenOnOpen = bridge.listen_on_open
         sttLang = bridge.stt_lang
 
         if (bridge.tts_file !== "" && bridge.tts_file !== lastTtsFile) {
@@ -126,6 +128,12 @@ ApplicationWindow {
     function setAutoSpeak(enabled) {
         if (typeof bridge === "undefined") return
         bridge.set_auto_speak(enabled)
+        refresh()
+    }
+
+    function setListenOnOpen(enabled) {
+        if (typeof bridge === "undefined") return
+        bridge.set_listen_on_open(enabled)
         refresh()
     }
 

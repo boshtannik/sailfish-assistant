@@ -10,6 +10,7 @@ use serde_json::Value;
 struct FakeEvent {
     cookie: u64,
     application: String,
+    creator: String,
     title: String,
     remaining: u64,
 }
@@ -37,32 +38,49 @@ impl CommandRunner for FakeRunner {
             let mut out = String::new();
             for event in &state.events {
                 out.push_str(&format!(
-                    "Cookie {}\n  APPLICATION = '{}'\n  TITLE = '{}'\n  Tick: 123 (T-{} @ 2026-12-29 03:00:00 CET)\n",
-                    event.cookie, event.application, event.title, event.remaining
+                    "Cookie {}\n  APPLICATION = '{}'\n  creator = '{}'\n  TITLE = '{}'\n  timeOfDayWithSeconds = '{}'\n  Tick: 123 (T-{} @ 2026-12-29 03:00:00 CET)\n",
+                    event.cookie,
+                    event.application,
+                    event.creator,
+                    event.title,
+                    event.remaining,
+                    event.remaining
                 ));
             }
             return Ok(out);
         }
         if let Some(event_spec) = args.iter().find_map(|arg| arg.strip_prefix("-e")) {
             let mut app = String::new();
+            let mut creator = String::new();
             let mut title = String::new();
-            let mut ticker = 0u64;
+            let mut ticker = String::new();
+            let mut time_of_day = String::new();
             for part in event_spec.split(';') {
                 if let Some(v) = part.strip_prefix("APPLICATION=") {
                     app = v.to_string();
+                } else if let Some(v) = part.strip_prefix("creator=") {
+                    creator = v.to_string();
                 } else if let Some(v) = part.strip_prefix("TITLE=") {
                     title = v.to_string();
                 } else if let Some(v) = part.strip_prefix("ticker=") {
-                    ticker = v.parse().unwrap_or(0);
+                    ticker = v.to_string();
+                } else if let Some(v) = part.strip_prefix("timeOfDayWithSeconds=") {
+                    time_of_day = v.to_string();
                 }
             }
+            let remaining = if !ticker.is_empty() {
+                ticker.parse().unwrap_or(0)
+            } else {
+                time_of_day.parse().unwrap_or(0)
+            };
             let cookie = state.next_cookie;
             state.next_cookie += 1;
             state.events.push(FakeEvent {
                 cookie,
                 application: app,
+                creator,
                 title,
-                remaining: ticker,
+                remaining,
             });
             return Ok(format!("event added, cookie is {cookie}\n"));
         }
@@ -136,15 +154,42 @@ fn timed_backend_create_list_get_cancel() {
     );
     assert!(data(store.list())["timers"].as_array().unwrap().is_empty());
 
-    let calls = &state.lock().unwrap().calls;
-    assert!(calls.iter().any(|args| args == &["--info".to_string()]));
-    assert!(calls
+    {
+        let state = state.lock().unwrap();
+        let calls = &state.calls;
+        assert!(calls.iter().any(|args| args == &["--info".to_string()]));
+        assert!(calls.iter().any(|args| args.iter().any(|arg| {
+            arg.starts_with("-eAPPLICATION=nemoalarms;")
+                && arg.contains("TITLE=Tea;")
+                && arg.contains("type=countdown;")
+                && arg.contains("timeOfDayWithSeconds=300;")
+                && arg.contains("creator=sailfish_assistant;")
+                && arg.contains("ticker=300")
+        })));
+        assert!(calls.iter().any(|args| args == &["-c42".to_string()]));
+    }
+
+    let alarm = data(store.create_alarm("Wake up", 6, 30, 0, 3600));
+    assert_eq!(alarm["timer"]["title"], "Wake up");
+    assert_eq!(alarm["timer"]["duration_seconds"], 3600);
+    let state = state.lock().unwrap();
+    let alarm_call = state
+        .calls
         .iter()
-        .any(|args| args[0].starts_with("-bTITLE=Dismiss")));
-    assert!(calls.iter().any(|args| args
+        .find(|args| {
+            args.iter()
+                .any(|arg| arg.starts_with("-e") && arg.contains("TITLE=Wake up;"))
+        })
+        .unwrap();
+    assert!(alarm_call
         .iter()
-        .any(|arg| arg == "-eAPPLICATION=sailfish_assistant;TITLE=Tea;ticker=300")));
-    assert!(calls.iter().any(|args| args == &["-c42".to_string()]));
+        .any(|arg| arg == "-rhour=6;minute=30;everyDayOfWeek;everyDayOfMonth;everyMonth"));
+    assert!(alarm_call.iter().any(|arg| {
+        arg.contains("type=clock;")
+            && arg.contains("timeOfDayWithSeconds=23400;")
+            && arg.contains("singleShot;")
+            && arg.contains("creator=sailfish_assistant")
+    }));
 }
 
 #[test]

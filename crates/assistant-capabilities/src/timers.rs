@@ -36,6 +36,19 @@ pub struct Timer {
 /// Backend for timer operations. Implementations can be in-memory (PC) or timed-backed (Sailfish).
 pub trait TimerBackend: Send {
     fn create(&mut self, title: &str, duration_seconds: u64) -> Result<Timer, ToolError>;
+    /// Create a clock alarm (hour/minute/second in local time). Implementations
+    /// without native alarm support fall back to a countdown timer.
+    fn create_alarm(
+        &mut self,
+        title: &str,
+        hour: u32,
+        minute: u32,
+        second: u32,
+        duration_seconds: u64,
+    ) -> Result<Timer, ToolError> {
+        let _ = (hour, minute, second);
+        self.create(title, duration_seconds)
+    }
     fn list(&self) -> Result<Vec<Timer>, ToolError>;
     fn get(&self, id: &str) -> Result<Timer, ToolError>;
     fn cancel(&mut self, id: &str) -> Result<(), ToolError>;
@@ -99,6 +112,20 @@ impl TimerBackend for MemoryTimerBackend {
     }
 }
 
+fn validate_title(title: &str) -> Result<&str, ToolError> {
+    let title = title.trim();
+    if title.is_empty() || title.chars().count() > 120 {
+        return Err(ToolError::new(
+            ErrorCode::InvalidArgument,
+            "`timers_create` argument `title` must be 1..=120 characters.",
+        )
+        .with_field("title")
+        .with_hint("provide a short non-empty title (at most 120 characters) and retry.")
+        .retryable(true));
+    }
+    Ok(title)
+}
+
 pub struct TimerStore {
     backend: Box<dyn TimerBackend>,
 }
@@ -119,16 +146,7 @@ impl TimerStore {
     }
 
     pub fn create(&mut self, args: TimerCreateArgs) -> Result<Value, ToolError> {
-        let title = args.title.trim();
-        if title.is_empty() || title.chars().count() > 120 {
-            return Err(ToolError::new(
-                ErrorCode::InvalidArgument,
-                "`timers_create` argument `title` must be 1..=120 characters.",
-            )
-            .with_field("title")
-            .with_hint("provide a short non-empty title (at most 120 characters) and retry.")
-            .retryable(true));
-        }
+        let title = validate_title(&args.title)?;
         if args.duration_seconds == 0 {
             return Err(
                 ToolError::new(
@@ -144,6 +162,33 @@ impl TimerStore {
             );
         }
         let timer = self.backend.create(title, args.duration_seconds)?;
+        Ok(json!({ "timer": timer }))
+    }
+
+    pub fn create_alarm(
+        &mut self,
+        title: &str,
+        hour: u32,
+        minute: u32,
+        second: u32,
+        duration_seconds: u64,
+    ) -> Result<Value, ToolError> {
+        let title = validate_title(title)?;
+        if hour > 23 || minute > 59 || second > 59 {
+            return Err(
+                ToolError::new(ErrorCode::InvalidArgument, "alarm time is out of range.")
+                    .with_field("when"),
+            );
+        }
+        if duration_seconds == 0 {
+            return Err(
+                ToolError::new(ErrorCode::InvalidArgument, "alarm must be in the future.")
+                    .with_field("when"),
+            );
+        }
+        let timer = self
+            .backend
+            .create_alarm(title, hour, minute, second, duration_seconds)?;
         Ok(json!({ "timer": timer }))
     }
 

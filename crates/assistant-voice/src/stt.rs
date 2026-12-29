@@ -17,7 +17,7 @@ pub enum SttError {
     NoSpeech,
 }
 
-const DEFAULT_EN_PROMPT: &str = "English assistant commands: set a timer for 5 minutes, write a note to buy bread, read last note, list notes, search notes, what time is it, what date is it, cancel timer, timers.";
+const DEFAULT_EN_PROMPT: &str = "English assistant commands: set a timer for 5 minutes, wake me up at 6 am, wake me up in 40 minutes, write a note to buy bread, read last note, list notes, search notes, what time is it, what date is it, what date will be tomorrow, what date was yesterday, in a week, in a month, what time will it be in 2 hours, cancel timer, timers.";
 
 pub struct WhisperStt {
     bin: PathBuf,

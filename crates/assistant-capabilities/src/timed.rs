@@ -1,4 +1,5 @@
 use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use assistant_contract::{ErrorCode, ToolError};
 
@@ -6,13 +7,14 @@ use crate::timers::{Timer, TimerBackend};
 
 const TIMED_ID_PREFIX: &str = "timed:";
 const INFO_FLAG: &str = "--info";
-const BUTTON_FLAG_PREFIX: &str = "-b";
 const EVENT_FLAG_PREFIX: &str = "-e";
+const RECURRENCE_FLAG_PREFIX: &str = "-r";
 const CANCEL_FLAG_PREFIX: &str = "-c";
-const DISMISS_BUTTON: &str = "TITLE=Dismiss";
+const NEMO_ALARMS_APPLICATION: &str = "nemoalarms";
 const APPLICATION_ATTR: &str = "APPLICATION";
+const CREATOR_ATTR: &str = "creator";
 const TITLE_ATTR: &str = "TITLE";
-const TICKER_ATTR: &str = "ticker";
+const TIME_OF_DAY_ATTR: &str = "timeOfDayWithSeconds";
 const COOKIE_LINE_PREFIX: &str = "Cookie ";
 const TICK_LINE_PREFIX: &str = "Tick:";
 const TICK_REMAINING_PREFIX: &str = "(T-";
@@ -48,9 +50,11 @@ impl CommandRunner for SystemCommandRunner {
 
 /// Sailfish `timed` backend using `timedclient-qt5`.
 ///
-/// Events are created with `ticker=<seconds>` and button `TITLE=Dismiss`; event ids are
-/// exposed as `timed:<cookie>`. Listing/getting events parses `timedclient-qt5 --info`
-/// blocks for the configured application id.
+/// Events are created in Sailfish Clock's `nemoalarms` format (`type=countdown`
+/// for timers, `type=clock` for one-shot alarms) and tagged with `creator=<app>`
+/// so limited and controlled by this assistant while appearing in the Clock app.
+/// Event ids are exposed as `timed:<cookie>`; listing/getting parses
+/// `timedclient-qt5 --info` blocks for `APPLICATION=nemoalarms` + our creator tag.
 pub struct TimedBackend {
     application: String,
     program: String,
@@ -96,28 +100,16 @@ impl TimedBackend {
         let output = self.info_output()?;
         Ok(parse_timed_info(&output, &self.application))
     }
-}
 
-impl TimerBackend for TimedBackend {
-    fn create(&mut self, title: &str, duration_seconds: u64) -> Result<Timer, ToolError> {
-        if title.contains(';') || title.chars().any(|c| c.is_control()) || title.contains('\'') {
-            return Err(ToolError::new(
-                ErrorCode::InvalidArgument,
-                "`timers_create` argument `title` must not contain `;`, `'` or control characters for timed events.",
-            )
-            .with_field("title")
-            .with_hint("remove those characters from `title` and retry.")
-            .retryable(true));
-        }
-        let dismiss = DISMISS_BUTTON.to_string();
-        let event = format!(
-            "{APPLICATION_ATTR}={};{TITLE_ATTR}={};{TICKER_ATTR}={}",
-            self.application, title, duration_seconds
-        );
-        let args = vec![
-            format!("{BUTTON_FLAG_PREFIX}{dismiss}"),
-            format!("{EVENT_FLAG_PREFIX}{event}"),
-        ];
+    fn add_event(
+        &self,
+        event: &str,
+        prefix_args: &[String],
+        title: &str,
+        duration_seconds: u64,
+    ) -> Result<Timer, ToolError> {
+        let mut args = prefix_args.to_vec();
+        args.push(format!("{EVENT_FLAG_PREFIX}{event}"));
         let output = self.runner.run(&self.program, &args).map_err(|error| {
             ToolError::new(
                 ErrorCode::Unavailable,
@@ -138,6 +130,64 @@ impl TimerBackend for TimedBackend {
             duration_seconds,
             state: "active".to_string(),
         })
+    }
+}
+
+impl TimerBackend for TimedBackend {
+    fn create(&mut self, title: &str, duration_seconds: u64) -> Result<Timer, ToolError> {
+        validate_event_title(title)?;
+        let now_secs = now_epoch_secs();
+        let created_ms = now_epoch_millis();
+        let trigger_time = now_secs.saturating_add(duration_seconds);
+        let event = format!(
+            "{APPLICATION_ATTR}={NEMO_ALARMS_APPLICATION};\
+             {TITLE_ATTR}={title};\
+             alarm;reminder;keepAlive;\
+             type=countdown;\
+             {TIME_OF_DAY_ATTR}={duration_seconds};\
+             triggerTime={trigger_time};\
+             createdDate={created_ms};\
+             {CREATOR_ATTR}={};\
+             ticker={duration_seconds}",
+            self.application
+        );
+        self.add_event(&event, &[], title, duration_seconds)
+    }
+
+    fn create_alarm(
+        &mut self,
+        title: &str,
+        hour: u32,
+        minute: u32,
+        second: u32,
+        duration_seconds: u64,
+    ) -> Result<Timer, ToolError> {
+        validate_event_title(title)?;
+        if hour > 23 || minute > 59 || second > 59 {
+            return Err(
+                ToolError::new(ErrorCode::InvalidArgument, "alarm time is out of range.")
+                    .with_field("when"),
+            );
+        }
+        let created_ms = now_epoch_millis();
+        let time_of_day = u64::from(hour) * 3600 + u64::from(minute) * 60 + u64::from(second);
+        // Match the event produced by Sailfish Clock's Nemo.Alarms AlarmObject:
+        // one-shot clock alarm in the Alarms tab with daily recurrence fields.
+        let event = format!(
+            "{APPLICATION_ATTR}={NEMO_ALARMS_APPLICATION};\
+             {TITLE_ATTR}={title};\
+             alarm;reminder;boot;keepAlive;singleShot;\
+             maximalTimeoutSnoozeCounter=2;\
+             type=clock;\
+             {TIME_OF_DAY_ATTR}={time_of_day};\
+             createdDate={created_ms};\
+             {CREATOR_ATTR}={}",
+            self.application
+        );
+        let recurrence = format!(
+            "{RECURRENCE_FLAG_PREFIX}hour={hour};minute={minute};everyDayOfWeek;everyDayOfMonth;everyMonth"
+        );
+        self.add_event(&event, &[recurrence], title, duration_seconds)
     }
 
     fn list(&self) -> Result<Vec<Timer>, ToolError> {
@@ -214,19 +264,55 @@ fn parse_cookie(output: &str) -> Option<String> {
     }
 }
 
-fn parse_timed_info(output: &str, application: &str) -> Vec<Timer> {
+fn now_epoch_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0)
+}
+
+fn now_epoch_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn validate_event_title(title: &str) -> Result<(), ToolError> {
+    if title.trim().is_empty()
+        || title.chars().count() > 120
+        || title.contains(';')
+        || title.chars().any(|c| c.is_control())
+        || title.contains('\'')
+    {
+        return Err(ToolError::new(
+            ErrorCode::InvalidArgument,
+            "timer title must be 1..=120 characters and not contain `;`, `'` or control characters for timed events.",
+        )
+        .with_field("title")
+        .with_hint("remove those characters from `title` and retry.")
+        .retryable(true));
+    }
+    Ok(())
+}
+
+fn parse_timed_info(output: &str, creator: &str) -> Vec<Timer> {
     #[derive(Default)]
     struct Block {
         cookie: Option<String>,
         application: Option<String>,
+        creator: Option<String>,
         title: Option<String>,
         remaining: Option<u64>,
+        time_of_day: Option<u64>,
     }
-    fn flush(block: Block, application: &str, out: &mut Vec<Timer>) {
+    fn flush(block: Block, creator: &str, out: &mut Vec<Timer>) {
         let Some(cookie) = block.cookie else {
             return;
         };
-        if block.application.as_deref() != Some(application) {
+        if block.application.as_deref() != Some(NEMO_ALARMS_APPLICATION)
+            || block.creator.as_deref() != Some(creator)
+        {
             return;
         }
         let Some(title) = block.title else {
@@ -235,7 +321,7 @@ fn parse_timed_info(output: &str, application: &str) -> Vec<Timer> {
         out.push(Timer {
             id: format!("{TIMED_ID_PREFIX}{cookie}"),
             title,
-            duration_seconds: block.remaining.unwrap_or(0),
+            duration_seconds: block.remaining.or(block.time_of_day).unwrap_or(0),
             state: "active".to_string(),
         });
     }
@@ -245,7 +331,7 @@ fn parse_timed_info(output: &str, application: &str) -> Vec<Timer> {
     for line in output.lines() {
         let trimmed = line.trim();
         if let Some(cookie) = trimmed.strip_prefix(COOKIE_LINE_PREFIX) {
-            flush(block, application, &mut out);
+            flush(block, creator, &mut out);
             block = Block {
                 cookie: Some(cookie.trim().to_string()),
                 ..Block::default()
@@ -253,8 +339,12 @@ fn parse_timed_info(output: &str, application: &str) -> Vec<Timer> {
         } else if block.cookie.is_some() {
             if let Some(value) = attribute_value(trimmed, APPLICATION_ATTR) {
                 block.application = Some(value);
+            } else if let Some(value) = attribute_value(trimmed, CREATOR_ATTR) {
+                block.creator = Some(value);
             } else if let Some(value) = attribute_value(trimmed, TITLE_ATTR) {
                 block.title = Some(value);
+            } else if let Some(value) = attribute_value(trimmed, TIME_OF_DAY_ATTR) {
+                block.time_of_day = value.parse::<u64>().ok();
             } else if let Some(rest) = trimmed.strip_prefix(TICK_LINE_PREFIX) {
                 if let Some((_, after)) = rest.split_once(TICK_REMAINING_PREFIX) {
                     let digits: String = after.chars().take_while(|c| c.is_ascii_digit()).collect();
@@ -265,7 +355,7 @@ fn parse_timed_info(output: &str, application: &str) -> Vec<Timer> {
             }
         }
     }
-    flush(block, application, &mut out);
+    flush(block, creator, &mut out);
     out
 }
 

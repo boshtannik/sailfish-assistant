@@ -5,6 +5,7 @@
 //! bound arguments, and invokes either a built-in host action or an optional
 //! WASM extension action binary. No LLM or MCP tool-calling prompt is involved.
 
+mod datetime;
 mod rules;
 mod wasm;
 
@@ -962,6 +963,18 @@ impl ExtensionRuntime {
             "system_reply" if field == Some("text") => {
                 Some(Clarification::Reply("Could you rephrase that?".to_string()))
             }
+            "system_date" if field == Some("when") => Some(Clarification::Reply(
+                "I couldn't understand that date. Try: today, tomorrow, yesterday, in a week, in a month, or in a few months."
+                    .to_string(),
+            )),
+            "system_time" if field == Some("when") => Some(Clarification::Reply(
+                "I couldn't understand that time. Try: in 2 hours, in 30 minutes, or 2 hours ago."
+                    .to_string(),
+            )),
+            "timers_wake" if field == Some("when") => Some(Clarification::Reply(
+                "I couldn't understand that wake-up time. Try: in 40 minutes, in an hour, at 6 am, or at 6 in the evening."
+                    .to_string(),
+            )),
             _ => {
                 if let Some(field) = field {
                     if matches!(
@@ -1346,16 +1359,101 @@ impl ExtensionRuntime {
                     Err(error) => Err(error),
                 }
             }
-            "system_time" => local_date("+%H:%M")
-                .map(|time| json!({"time": time}))
-                .ok_or_else(|| {
+            "system_time" => (|| -> Result<Value, ToolError> {
+                let now = local_date("+%H:%M:%S").ok_or_else(|| {
                     ToolError::new(ErrorCode::Unavailable, "could not read current time.")
-                }),
-            "system_date" => local_date("+%Y-%m-%d")
-                .map(|date| json!({"date": date}))
-                .ok_or_else(|| {
+                })?;
+                let time = match arguments
+                    .get("when")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                {
+                    Some(phrase) => {
+                        let offset =
+                            datetime::parse_time_offset_phrase(phrase).ok_or_else(|| {
+                                ToolError::new(
+                                    ErrorCode::InvalidArgument,
+                                    "could not understand the relative time.",
+                                )
+                                .with_field("when")
+                            })?;
+                        datetime::local_time_plus(&now, offset).ok_or_else(|| {
+                            ToolError::new(
+                                ErrorCode::InvalidArgument,
+                                "could not calculate the relative time.",
+                            )
+                            .with_field("when")
+                        })?
+                    }
+                    None => now.chars().take(5).collect(),
+                };
+                Ok(json!({ "time": time }))
+            })(),
+            "system_date" => (|| -> Result<Value, ToolError> {
+                let today = local_date("+%Y-%m-%d").ok_or_else(|| {
                     ToolError::new(ErrorCode::Unavailable, "could not read current date.")
-                }),
+                })?;
+                let phrase = arguments
+                    .get("when")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .unwrap_or("today");
+                let (date, label, verb) = datetime::resolve_date_phrase(&today, phrase)
+                    .ok_or_else(|| {
+                        ToolError::new(
+                            ErrorCode::InvalidArgument,
+                            "could not understand the relative date.",
+                        )
+                        .with_field("when")
+                    })?;
+                Ok(json!({ "date": date, "label": label, "verb": verb }))
+            })(),
+            "timers_wake" => (|| -> Result<Value, ToolError> {
+                let when = arguments
+                    .get("when")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .ok_or_else(|| {
+                        ToolError::new(ErrorCode::InvalidArgument, "missing `when` for timer.")
+                            .with_field("when")
+                    })?;
+                let title = arguments
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .unwrap_or("Wake up");
+                let (created, seconds) = if let Some(seconds) = rules::parse_duration_text(when) {
+                    let created = lock(&self.timers).create(TimerCreateArgs {
+                        title: title.to_string(),
+                        duration_seconds: seconds,
+                    })?;
+                    (created, seconds)
+                } else {
+                    let now = local_date("+%H:%M:%S").ok_or_else(|| {
+                        ToolError::new(ErrorCode::Unavailable, "could not read current time.")
+                    })?;
+                    let (hour, minute, second, seconds) =
+                        datetime::clock_alarm_from_now(&now, when).ok_or_else(|| {
+                            ToolError::new(
+                                ErrorCode::InvalidArgument,
+                                "could not understand the wake-up time.",
+                            )
+                            .with_field("when")
+                        })?;
+                    let created =
+                        lock(&self.timers).create_alarm(title, hour, minute, second, seconds)?;
+                    (created, seconds)
+                };
+                let timer = created.get("timer").cloned().unwrap_or(Value::Null);
+                Ok(json!({
+                    "timer": timer,
+                    "wake_in": datetime::format_duration_human(seconds)
+                }))
+            })(),
             "system_reply" => arguments
                 .get("text")
                 .and_then(Value::as_str)
@@ -1379,7 +1477,7 @@ impl ExtensionRuntime {
     }
 }
 
-const BUILTIN_SEED_GENERATION: &str = "builtin-rules-4";
+const BUILTIN_SEED_GENERATION: &str = "builtin-rules-5";
 
 fn seed_builtin_extensions(extensions_dir: &Path) {
     // Migrate release 65/66 monolithic core-en to the split built-ins once.
@@ -1528,6 +1626,7 @@ fn is_builtin_action(action: &str) -> bool {
     matches!(
         action,
         "timers_create"
+            | "timers_wake"
             | "timers_list"
             | "timers_get"
             | "timers_cancel"
@@ -2247,6 +2346,63 @@ mod tests {
         assert!(
             asked.reply.contains("There are no active timers."),
             "{asked:?}"
+        );
+    }
+
+    #[test]
+    fn builtin_rules_relative_dates_times_and_wakeup() {
+        let dir = tempdir().unwrap();
+        let mut runtime = test_runtime(dir.path());
+        for (query, expected_prefix) in [
+            ("what date will be tomorrow?", "Tomorrow is 20"),
+            ("what date was yesterday?", "Yesterday was 20"),
+            ("what date is in a week?", "It is 20"),
+            ("what date is after a week?", "It is 20"),
+            ("what date is in a month?", "It is 20"),
+            ("what date is in a few months?", "It is 20"),
+            ("what date is in 2 years?", "It is 20"),
+            ("what date is a week ago?", "It is 20"),
+            ("what time will it be in 2 hours?", "It is "),
+            ("what time was it 30 minutes ago?", "It is "),
+        ] {
+            let answer = runtime.handle_text(query).unwrap();
+            assert!(
+                answer.reply.starts_with(expected_prefix),
+                "{query} -> {answer:?}"
+            );
+        }
+        let bad = runtime.handle_text("what date is banana banana").unwrap();
+        assert!(
+            bad.reply.contains("couldn't understand that date"),
+            "{bad:?}"
+        );
+
+        for query in [
+            "wake me up in 40 minutes",
+            "wake me up after an hour",
+            "wake me up after hour minutes",
+            "wake me up in an hour and 40 minutes",
+            "wake me up in 6 am",
+            "wake me up in 6 pm",
+            "wake me up 6 in morning",
+            "wake me up 6 in evening",
+            "wake me up at 6 in the evening",
+            "set alarm for 6 am",
+        ] {
+            let answer = runtime.handle_text(query).unwrap();
+            assert!(
+                answer.reply.starts_with("Wake-up alarm set in "),
+                "{query} -> {answer:?}"
+            );
+        }
+        let first = runtime.handle_text("wake me up in 40 minutes").unwrap();
+        assert!(first.reply.contains("40 min"), "{first:?}");
+        let bad_wake = runtime.handle_text("wake me up at banana").unwrap();
+        assert!(
+            bad_wake
+                .reply
+                .contains("couldn't understand that wake-up time"),
+            "{bad_wake:?}"
         );
     }
 }

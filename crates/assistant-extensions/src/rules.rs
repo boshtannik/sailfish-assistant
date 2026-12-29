@@ -946,23 +946,33 @@ fn parse_duration_component(tokens: &[&str]) -> Option<(u64, usize)> {
     if let Some(seconds) = parse_compact_unit(first) {
         return Some((seconds, 1));
     }
-    if first == "half" {
+    if first == "half" || first == "quarter" {
+        let divisor = if first == "half" { 2 } else { 4 };
         if tokens.len() >= 3 && matches!(tokens[1], "a" | "an") {
             if let Some(mult) = unit_multiplier(tokens[2]) {
-                return Some((mult / 2, 3));
+                return Some((mult / divisor, 3));
             }
         }
         if tokens.len() >= 2 {
             if let Some(mult) = unit_multiplier(tokens[1]) {
-                return Some((mult / 2, 2));
+                return Some((mult / divisor, 2));
             }
         }
         return None;
     }
-    let number = parse_number(first)?;
-    let unit = *tokens.get(1)?;
-    let mult = unit_multiplier(unit)?;
-    Some((number.saturating_mul(mult), 2))
+    if let Some(number) = parse_number(first) {
+        if let Some(unit) = tokens.get(1) {
+            if let Some(mult) = unit_multiplier(unit) {
+                return Some((number.saturating_mul(mult), 2));
+            }
+        }
+        return None;
+    }
+    // A bare unit means one unit: "wake me up after hour".
+    if let Some(mult) = unit_multiplier(first) {
+        return Some((mult, 1));
+    }
+    None
 }
 
 fn parse_compact_unit(token: &str) -> Option<u64> {

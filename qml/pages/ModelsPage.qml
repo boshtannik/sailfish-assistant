@@ -91,6 +91,42 @@ Page {
                 }
             }
 
+            Row {
+                x: Theme.horizontalPageMargin
+                width: parent.width - 2 * Theme.horizontalPageMargin
+                spacing: Theme.paddingMedium
+
+                Column {
+                    width: parent.width - listenSwitch.width - parent.spacing
+                    spacing: Theme.paddingSmall / 2
+
+                    Label {
+                        width: parent.width
+                        text: qsTr("Listen when app opens")
+                        color: Theme.primaryColor
+                        font.pixelSize: Theme.fontSizeSmall
+                    }
+
+                    Label {
+                        width: parent.width
+                        wrapMode: Text.Wrap
+                        text: qsTr("Start the microphone automatically when the app opens. Press and release the microphone button in the chat to finish and send.")
+                        color: Theme.secondaryColor
+                        font.pixelSize: Theme.fontSizeExtraSmall
+                    }
+                }
+
+                Switch {
+                    id: listenSwitch
+                    anchors.verticalCenter: parent.verticalCenter
+                    checked: app.listenOnOpen
+                    onCheckedChanged: {
+                        if (checked !== app.listenOnOpen)
+                            app.setListenOnOpen(checked)
+                    }
+                }
+            }
+
             SectionHeader { text: qsTr("Speech recognition") }
 
             Label {
@@ -141,7 +177,7 @@ Page {
                 x: Theme.horizontalPageMargin
                 width: parent.width - 2 * Theme.horizontalPageMargin
                 wrapMode: Text.Wrap
-                text: qsTr("Models shared by harbour-opencode and harbour-translate are reused read-only and never deleted from here. Hold the microphone button in the chat to dictate; tap the speaker icon on an answer to hear it, or use the stop button while speaking.")
+                text: qsTr("Models shared by harbour-opencode and harbour-translate are reused read-only and never deleted from here. Hold the microphone button in the chat to dictate (or enable Listen when app opens); tap the speaker icon on an answer to hear it, or use the stop button while speaking.")
                 color: Theme.secondaryColor
                 font.pixelSize: Theme.fontSizeExtraSmall
             }

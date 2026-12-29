@@ -1,7 +1,7 @@
 id = "time"
 name = "Time & Date"
-version = "0.1.0"
-description = "English local time and date questions."
+version = "0.2.0"
+description = "English local/relative time and date questions (days/weeks/months/years)."
 runtime = "rules"
 actions = []
 permissions = []
