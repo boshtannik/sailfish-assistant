@@ -14,9 +14,7 @@ use assistant_capabilities::{
 use assistant_contract::{
     host_architecture, inspect_package, InstallRegistry, InstalledPackage, Runtime,
 };
-use assistant_core::{
-    AutoConfirm, Core, Model, ModelAction, ModelContext, ModelError, PluginRegistry, TranscriptItem,
-};
+use assistant_core::{AutoConfirm, Core, Model, PluginRegistry, TranscriptItem};
 use assistant_llm::{CandleConfig, CandleModel};
 use assistant_models::{self as models, Kind, ModelSpec};
 use assistant_native::{NativePlugin, NativePluginConfig};
@@ -26,6 +24,8 @@ use assistant_wasm::{WasmPlugin, WasmPluginConfig};
 use qmetaobject::*;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+
+use crate::dev_model::{DevModel, IntentModel};
 
 const APP_DATA_DIR: &str = ".local/share/sailfish-assistant";
 const CONFIG_FILE: &str = "gui-config.json";
@@ -80,22 +80,6 @@ struct RuntimeState {
     downloads: HashMap<String, DownloadEntry>,
     completed_downloads: Vec<String>,
     tts_generation: u64,
-}
-
-/// Explicit message when no on-device assistant model is available.
-///
-/// The GUI does not emulate natural-language understanding with keyword rules:
-/// natural language is handled by the selected model, and tools are called
-/// through the model/tool loop.
-struct UnavailableModel;
-
-impl Model for UnavailableModel {
-    fn next_action(&mut self, _context: &ModelContext<'_>) -> Result<ModelAction, ModelError> {
-        Ok(ModelAction::Reply(
-            "No assistant model is loaded. Open Models & voice to download and select an assistant model."
-                .to_string(),
-        ))
-    }
 }
 
 #[derive(Default, QObject)]
@@ -704,9 +688,10 @@ impl AppBridge {
     }
 
     fn rebuild_model(&mut self) {
-        let mut selected: Box<dyn Model + Send> = Box::new(UnavailableModel);
+        let mut inner: Box<dyn Model + Send> = Box::new(DevModel);
         let mut status =
-            "No assistant model loaded — open Models & voice to download one".to_string();
+            "Offline commands ready — download an assistant model for free-form requests"
+                .to_string();
         if let Some(spec) = models::by_id(&self.config.assistant_model) {
             if let Some(location) =
                 models::locate(spec, &self.models_root, &self.shared_models_roots)
@@ -716,19 +701,19 @@ impl AppBridge {
                 config.max_tokens = 64;
                 match CandleModel::new(config) {
                     Ok(model) => {
-                        selected = Box::new(model);
+                        inner = Box::new(model);
                         status = format!("On-device: {}", spec.name);
                     }
                     Err(error) => {
                         log::warn!("bridge: model load failed: {error}");
-                        status = format!("Model unavailable: {error}");
+                        status = format!("Model unavailable: {error} — offline commands ready");
                         self.set_error(&format!("Could not load {}: {error}", spec.name));
                     }
                 }
             }
         }
         log::info!("bridge: model ready: {status}");
-        self.model = Some(Arc::new(Mutex::new(selected)));
+        self.model = Some(Arc::new(Mutex::new(IntentModel::wrap(inner))));
         self.set_model_status(&status);
     }
 

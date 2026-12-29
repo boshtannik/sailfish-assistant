@@ -71,7 +71,7 @@ Requirements:
 ### 3. Frontends
 
 - **CLI:** `assistant-cli` / `sailfish-assistant` text frontend for PC and headless phone use.
-- **Sailfish app:** `harbour-sailfish-assistant` QML/Silica GUI (`gui/`, `qml/`) with chat, Models & voice, About and cover pages, launcher icon + desktop entry (launched via Sailfish generic booster `X-Nemo-Application-Type=generic`). Models & voice exposes curated downloadable assistant/STT/TTS models; chat runs through the model-first tool loop with the on-device candle GGUF model in a background worker (if no model is loaded the app says so rather than approximating with keyword rules; see D-043); voice uses `parec` → `whisper-cli` → text and `piper` → WAV → QtMultimedia playback (`assistant-voice`).
+- **Sailfish app:** `harbour-sailfish-assistant` QML/Silica GUI (`gui/`, `qml/`) with chat, Models & voice, About and cover pages, launcher icon + desktop entry (launched via Sailfish generic booster `X-Nemo-Application-Type=generic`). Models & voice exposes curated downloadable assistant/STT/TTS models; chat runs an explicit deterministic command fast path first (`assistant-intents`/`IntentModel`, D-044 — supported timers/notes/time/date commands call real MCP tools through Core in milliseconds, with no model needed), then the on-device candle GGUF model in a background worker for free-form requests (if no model is loaded, free-form gets an explicit no-model reply; see D-044). The model prompt/tool interface follows D-043 and is documented in `docs/LLM_PROMPT.md`. Voice uses `parec` → `whisper-cli` → text and `piper` → WAV → QtMultimedia playback (`assistant-voice`).
 - **later:** push-to-talk, local STT/TTS.
 - Voice is only an input/output channel; permissions and policy remain in the host.
 
@@ -165,7 +165,7 @@ From this, `mcp-lint` / the plugin SDK generates:
 
 1. User enters text or voice-transcribed text: “Set a timer for 5 minutes.”
 2. Core sends the prompt with the complete resource-grouped tool catalog, descriptions, strict schemas, and help/error instructions to the local LLM (current time/timezone injection is planned).
-3. LLM either proposes a tool call (e.g. `timers_create`), asks `<resource>_help` first when unsure, or replies directly. No keyword router runs before the model.
+3. For recognized commands (D-044), the explicit deterministic fast path proposes the tool call or quick reply directly (still validated/executed by Core + MCP). Otherwise the LLM proposes a tool call (e.g. `timers_create`), asks `<resource>_help` first when unsure, or replies directly. There is no hidden heuristic layer around the LLM; the fast path is documented and tested.
 4. Core checks tool existence, plugin permission, and policy/risk.
    - If a confirmation is required: ask via trusted confirmation path; abort on no/ambiguous.
    - If no confirmation is needed: continue.

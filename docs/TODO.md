@@ -67,7 +67,7 @@
 
 - [x] Sailfish Silica frontend (`harbour-sailfish-assistant`): chat, model settings, About/Cover, launcher icon + desktop entry
 - [x] Sailfish timed backend for timers (live-tested on phone)
-- [x] RPM packaging / `mbuild` script (`sailfish-assistant-0.1.0-61.aarch64.rpm`, installed on phone; GUI, Models & voice and on-device models verified)
+- [x] RPM packaging / `mbuild` script (`sailfish-assistant-0.1.0-62.aarch64.rpm`, installed on phone; GUI, Models & voice and on-device models verified)
 - [x] Test headless binary on Xperia 10 IV (timed, notes, WASM package install)
 - [ ] On-device embedded LLM packaging/cross-build (PC feature works; HTTP adapter on Sailfish works)
 - [ ] Permissions/confirmation UI for dangerous plugin tools
@@ -75,8 +75,8 @@
 
 ## Design corrections (from docs/ARCHITECTURE.md review)
 
-- [x] Restore model-first pipeline (D-043): local LLM proposes tool calls/replies through Core; removed `assistant-intents`/`IntentModel` from runtime and GUI; scripted `--demo` fixture is explicit only
-- [x] Model-facing MCP interface (D-043): resource-grouped tool catalog with schemas/help instructions in prompts; generated `<resource>_help` with arguments/examples/error guidance; actionable field-level errors + `Hint:` on every plugin/host miscall
+- [x] Explicit deterministic command fast path (D-044): `assistant-intents`/`IntentModel` restored for recognized timers/notes/read-last-note/time-date commands; calls real MCP tools through Core; works with or without a downloaded model; free-form delegated to LLM (D-043 interface retained)
+- [x] Model-facing MCP interface (D-043): resource-grouped tool catalog with schemas/help instructions in prompts; generated `<resource>_help` with arguments/examples/error guidance; actionable field-level errors + `Hint:` on every plugin/host miscall; exact prompt documented in `docs/LLM_PROMPT.md`
 - [ ] Inject current time/timezone into Core model context (documented in ARCHITECTURE; still missing)
 - [ ] Make actionable error requirements normative in contract 0.2 (keep frozen 0.1 untouched)
 - [ ] Benchmark and choose a genuinely reliable on-device LLM runtime/model on Xperia 10 IV (structured/constrained tool calls + latency budget); only list models as ready after on-device tool-call checks (measured: Qwen2.5 0.5B candle turn ~80 s with ~755-token prompt; weak-model JSON/schema slips observed)

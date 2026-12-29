@@ -3,6 +3,7 @@ resolver = "2"
 exclude = ["gui", "vendor"]
 members = [
     "crates/assistant-contract",
+    "crates/assistant-intents",
     "crates/assistant-core",
     "crates/assistant-capabilities",
     "crates/assistant-models",
