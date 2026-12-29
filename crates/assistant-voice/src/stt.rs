@@ -17,11 +17,14 @@ pub enum SttError {
     NoSpeech,
 }
 
+const DEFAULT_EN_PROMPT: &str = "English assistant commands: set a timer for 5 minutes, write a note to buy bread, read last note, list notes, search notes, what time is it, what date is it, cancel timer, timers.";
+
 pub struct WhisperStt {
     bin: PathBuf,
     model: PathBuf,
     lang: String,
     threads: usize,
+    prompt: Option<String>,
 }
 
 impl WhisperStt {
@@ -35,6 +38,7 @@ impl WhisperStt {
             model: model.into(),
             lang: "auto".into(),
             threads,
+            prompt: Some(DEFAULT_EN_PROMPT.to_string()),
         }
     }
 
@@ -45,6 +49,11 @@ impl WhisperStt {
 
     pub fn with_threads(mut self, threads: usize) -> Self {
         self.threads = threads.max(1);
+        self
+    }
+
+    pub fn with_prompt(mut self, prompt: impl Into<String>) -> Self {
+        self.prompt = Some(prompt.into());
         self
     }
 
@@ -61,6 +70,13 @@ impl WhisperStt {
             .arg("-nt");
         if ctx > 0 {
             cmd.arg("-c").arg(ctx.to_string());
+        }
+        if self.lang.starts_with("en") {
+            if let Some(prompt) = &self.prompt {
+                if !prompt.trim().is_empty() {
+                    cmd.arg("--prompt").arg(prompt);
+                }
+            }
         }
         let out = cmd
             .output()

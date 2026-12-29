@@ -4,7 +4,7 @@ The Sailfish Assistant PoC no longer uses an LLM or MCP tool-calling prompt in t
 
 ## Package layout
 
-Extensions are directories under `~/.local/share/sailfish-assistant/extensions/<id>/` (built-in `core-en` is compiled into the app):
+All extensions use the same format and live as directories under `~/.local/share/sailfish-assistant/extensions/<id>/`. On first launch the app seeds `core-en` there as a normal rules-only package (a marker `.core-en.seeded` prevents re-seeding after the user deletes it), so built-in and downloaded extensions appear and behave identically:
 
 ```text
 extensions/hello-example/
@@ -78,13 +78,25 @@ Response JSON is a `ToolResult`-shaped envelope:
 
 or `{"ok":false,"error":{"code":"failed","message":"..."}}`. The host enforces a Wasm fuel budget (`10,000,000`), 1 MiB request limit, 4 MiB response limit, bounds checks and envelope validation. Host capability imports/permissions are not yet exposed to extension WASMs in this PoC.
 
+## Install and delete from the app
+
+Open **Extensions** (pull-down menu on chat):
+
+- Each loaded extension shows name/id/version, description, runtime, actions, command rules, and a **Delete extension** button (built-in `core-en` can be deleted too; the marker keeps it deleted). Deleting removes its directory and reloads all rules.
+- Pull down → **Install extension…** accepts:
+  - `/path/to/extension.zip` or `/path/to/extension.tar.gz` downloaded on the phone
+  - an extracted package directory path
+  - an `https://…` URL downloaded with `curl` (archive must be `.zip` or `.tar.gz`)
+- The archive must contain `extension.toml` at its root or inside one top-level directory. Packages with duplicate ids/actions or invalid rules are rejected before install; errors appear on the Extensions page.
+- Installed extensions load immediately on success and appear in the same list; rules participate in parsing immediately.
+
 ## Build/install the example
 
 ```bash
 ./examples/wasm-extension-example/build_package.sh
-mkdir -p ~/.local/share/sailfish-assistant/extensions/hello-example
-cp examples/wasm-extension-example/package/* ~/.local/share/sailfish-assistant/extensions/hello-example/
-# restart the assistant app; Extensions page lists core-en and hello-example
+# produces examples/wasm-extension-example/hello-example.zip
+# copy the zip to the phone and use Extensions → Install extension… with its path/URL,
+# or manually extract package/* into ~/.local/share/sailfish-assistant/extensions/hello-example/
 ```
 
 Try: `say hello to Alice` → action `hello_greet` in the example WASM → `Hello, Alice!`.

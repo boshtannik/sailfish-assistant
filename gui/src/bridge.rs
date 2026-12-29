@@ -67,6 +67,7 @@ struct DownloadEntry {
 #[derive(Default)]
 struct RuntimeState {
     pending_chat: Option<Result<(String, TurnResult), String>>,
+    pending_extension_op: Option<Result<String, String>>,
     pending_stt: Option<Result<String, String>>,
     pending_tts: Option<Result<String, String>>,
     downloads: HashMap<String, DownloadEntry>,
@@ -92,6 +93,9 @@ pub struct AppBridge {
 
     extensions_json: qt_property!(QString; NOTIFY extensions_json_changed),
     extensions_json_changed: qt_signal!(),
+
+    extensions_notice: qt_property!(QString; NOTIFY extensions_notice_changed),
+    extensions_notice_changed: qt_signal!(),
 
     app_version: qt_property!(QString; NOTIFY app_version_changed),
     app_version_changed: qt_signal!(),
@@ -188,6 +192,7 @@ pub struct AppBridge {
             self.refresh_messages();
             self.refresh_models();
             self.refresh_extensions();
+            self.set_extensions_notice("");
             log::info!("bridge.init: done");
         }
     ),
@@ -195,6 +200,66 @@ pub struct AppBridge {
     send_message: qt_method!(
         pub fn send_message(&mut self, text: QString) {
             self.send_message_text(text.to_string());
+        }
+    ),
+
+    install_extension: qt_method!(
+        pub fn install_extension(&mut self, source: QString) {
+            let source = source.to_string().trim().to_string();
+            if source.is_empty() {
+                self.set_extensions_notice("Enter an extension URL or file path.");
+                return;
+            }
+            let Some(extensions) = self.extensions.clone() else {
+                self.set_extensions_notice("Extension runtime is not initialized.");
+                return;
+            };
+            let state = self.runtime.clone();
+            let temp_root = self.cache_dir.join("extension-downloads");
+            self.set_extensions_notice("Installing extension…");
+            std::thread::spawn(move || {
+                let result = match extensions.lock() {
+                    Ok(mut runtime) => runtime
+                        .install_source(&source, &temp_root)
+                        .map(|id| format!("Installed extension `{id}`.")),
+                    Err(_) => Err("extension runtime lock failed".to_string()),
+                };
+                if let Ok(mut state) = state.lock() {
+                    state.pending_extension_op = Some(result);
+                }
+            });
+        }
+    ),
+
+    delete_extension: qt_method!(
+        pub fn delete_extension(&mut self, id: QString) {
+            let id = id.to_string();
+            if self.busy {
+                self.set_extensions_notice(
+                    "Wait for the current command to finish before deleting an extension.",
+                );
+                return;
+            }
+            let result = match &self.extensions {
+                Some(extensions) => match extensions.lock() {
+                    Ok(mut runtime) => runtime
+                        .remove_extension(&id)
+                        .map(|id| format!("Deleted extension `{id}`.")),
+                    Err(_) => Err("extension runtime lock failed".to_string()),
+                },
+                None => Err("extension runtime is not initialized".to_string()),
+            };
+            match result {
+                Ok(message) => {
+                    log::info!("bridge: {message}");
+                    self.set_extensions_notice(&message);
+                }
+                Err(error) => {
+                    log::warn!("bridge: extension delete failed: {error}");
+                    self.set_extensions_notice(&format!("Delete failed: {error}"));
+                }
+            }
+            self.refresh_extensions();
         }
     ),
 
@@ -488,12 +553,13 @@ pub struct AppBridge {
 
     poll: qt_method!(
         pub fn poll(&mut self) {
-            let (pending_chat, pending_stt, pending_tts, completed) = {
+            let (pending_chat, pending_extension_op, pending_stt, pending_tts, completed) = {
                 let Ok(mut runtime) = self.runtime.lock() else {
                     return;
                 };
                 (
                     runtime.pending_chat.take(),
+                    runtime.pending_extension_op.take(),
                     runtime.pending_stt.take(),
                     runtime.pending_tts.take(),
                     std::mem::take(&mut runtime.completed_downloads),
@@ -532,6 +598,20 @@ pub struct AppBridge {
                     Err(error) => self.set_error(&error),
                 }
                 self.refresh_messages();
+            }
+
+            if let Some(result) = pending_extension_op {
+                match result {
+                    Ok(message) => {
+                        log::info!("bridge: {message}");
+                        self.set_extensions_notice(&message);
+                    }
+                    Err(error) => {
+                        log::warn!("bridge: extension operation failed: {error}");
+                        self.set_extensions_notice(&format!("Extension install failed: {error}"));
+                    }
+                }
+                self.refresh_extensions();
             }
 
             if let Some(result) = pending_stt {
@@ -817,9 +897,10 @@ impl AppBridge {
             if let Ok(extensions) = extensions.lock() {
                 for summary in extensions.summaries() {
                     log::info!(
-                        "bridge: extension loaded: {} ({}, {} commands{})",
+                        "bridge: extension loaded: {} ({}, {} actions, {} commands{})",
                         summary.id,
                         summary.runtime,
+                        summary.actions.len(),
                         summary.commands.len(),
                         summary
                             .error
@@ -923,6 +1004,14 @@ impl AppBridge {
         if self.model_status != value {
             self.model_status = value;
             self.model_status_changed();
+        }
+    }
+
+    fn set_extensions_notice(&mut self, message: &str) {
+        let value = QString::from(message);
+        if self.extensions_notice != value {
+            self.extensions_notice = value;
+            self.extensions_notice_changed();
         }
     }
 }

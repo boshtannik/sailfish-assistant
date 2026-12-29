@@ -12,6 +12,7 @@ ApplicationWindow {
     property var extensions: []
     property string modelStatusText: ""
     property string errorText: ""
+    property string extensionsNotice: ""
     property bool busy: false
     property bool listening: false
     property bool transcribing: false
@@ -56,6 +57,7 @@ ApplicationWindow {
 
         modelStatusText = bridge.model_status
         errorText = bridge.error
+        extensionsNotice = bridge.extensions_notice
         busy = bridge.busy
         listening = bridge.listening
         transcribing = bridge.transcribing
@@ -88,6 +90,14 @@ ApplicationWindow {
     function clearError() {
         errorText = ""
         if (typeof bridge !== "undefined") bridge.clear_error()
+    }
+
+    function installExtension(source) {
+        if (typeof bridge !== "undefined") bridge.install_extension("" + source)
+    }
+
+    function deleteExtension(id) {
+        if (typeof bridge !== "undefined") bridge.delete_extension("" + id)
     }
 
     function downloadModel(id) {

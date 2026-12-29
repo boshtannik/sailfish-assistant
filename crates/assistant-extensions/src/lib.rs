@@ -8,11 +8,13 @@
 mod rules;
 mod wasm;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use assistant_capabilities::{
     EmptyArgs, NotesAppendArgs, NotesCreateArgs, NotesGetArgs, NotesListArgs, NotesSearchArgs,
@@ -25,13 +27,13 @@ use serde_json::{json, Value};
 use crate::rules::{compile_commands, find_match, render_arguments, render_reply, RulePack};
 use crate::wasm::WasmExtension;
 
-const BUILTIN_MANIFEST: &str = r#"
+const BUILTIN_EXTENSION_TOML: &str = r#"
 id = "core-en"
 name = "Core English Commands"
 version = "0.1.0"
-description = "Built-in English command rules for timers, notes, time/date and unsupported replies."
-runtime = "builtin"
-actions = ["timers_create", "timers_list", "timers_get", "timers_cancel", "notes_create", "notes_list", "notes_search", "notes_get", "notes_append", "notes_read_latest", "system_time", "system_date", "system_reply"]
+description = "English command rules for timers, notes, time/date and unsupported replies."
+runtime = "rules"
+actions = []
 permissions = []
 "#;
 
@@ -105,12 +107,14 @@ struct LoadedExtension {
     manifest: ExtensionManifest,
     rules: Vec<rules::CompiledRule>,
     wasm: Option<WasmExtension>,
+    dir: Option<PathBuf>,
     error: Option<String>,
 }
 
 pub struct ExtensionRuntime {
     timers: Arc<Mutex<TimerStore>>,
     notes: Arc<Mutex<NotesStore>>,
+    extensions_dir: PathBuf,
     rules: Vec<rules::CompiledRule>,
     extensions: Vec<LoadedExtension>,
     action_owners: BTreeMap<String, String>,
@@ -122,56 +126,29 @@ impl ExtensionRuntime {
         notes: Arc<Mutex<NotesStore>>,
         extensions_dir: &Path,
     ) -> Self {
+        let _ = fs::create_dir_all(extensions_dir);
+        seed_builtin_extension(extensions_dir);
         let mut runtime = Self {
             timers,
             notes,
+            extensions_dir: extensions_dir.to_path_buf(),
             rules: Vec::new(),
             extensions: Vec::new(),
             action_owners: BTreeMap::new(),
         };
-        runtime.load_builtin();
-        runtime.load_external(extensions_dir);
+        runtime.reload();
         runtime
     }
 
-    fn load_builtin(&mut self) {
-        let manifest: ExtensionManifest =
-            toml::from_str(BUILTIN_MANIFEST).expect("built-in extension manifest must be valid");
-        let pack: RulePack = match toml::from_str(BUILTIN_RULES) {
-            Ok(pack) => pack,
-            Err(error) => {
-                self.extensions.push(LoadedExtension {
-                    manifest,
-                    rules: Vec::new(),
-                    wasm: None,
-                    error: Some(format!("invalid built-in rules: {error}")),
-                });
-                return;
-            }
-        };
-        let compiled = match compile_commands(&manifest.id, &pack.commands) {
-            Ok(rules) => rules,
-            Err(error) => {
-                self.extensions.push(LoadedExtension {
-                    manifest,
-                    rules: Vec::new(),
-                    wasm: None,
-                    error: Some(error),
-                });
-                return;
-            }
-        };
-        self.rules.extend(compiled.clone());
-        self.extensions.push(LoadedExtension {
-            manifest,
-            rules: compiled,
-            wasm: None,
-            error: None,
-        });
+    pub fn reload(&mut self) {
+        self.rules.clear();
+        self.extensions.clear();
+        self.action_owners.clear();
+        self.load_external();
     }
 
-    fn load_external(&mut self, extensions_dir: &Path) {
-        let Ok(entries) = fs::read_dir(extensions_dir) else {
+    fn load_external(&mut self) {
+        let Ok(entries) = fs::read_dir(&self.extensions_dir) else {
             return;
         };
         let mut paths: Vec<PathBuf> = entries
@@ -180,100 +157,42 @@ impl ExtensionRuntime {
             .collect();
         paths.sort();
         for dir in paths {
-            self.load_extension_dir(&dir);
+            if let Err(error) = self.add_extension_dir(&dir) {
+                self.push_error_extension(&dir, error);
+            }
         }
     }
 
-    fn load_extension_dir(&mut self, dir: &Path) {
-        let manifest_path = dir.join("extension.toml");
-        let manifest_text = match fs::read_to_string(&manifest_path) {
-            Ok(text) => text,
-            Err(error) => {
-                self.push_error_extension(
-                    dir,
-                    format!("could not read {}: {error}", manifest_path.display()),
-                );
-                return;
-            }
-        };
-        let manifest: ExtensionManifest = match toml::from_str(&manifest_text) {
-            Ok(manifest) => manifest,
-            Err(error) => {
-                self.push_error_extension(dir, format!("invalid extension.toml: {error}"));
-                return;
-            }
-        };
+    fn add_extension_dir(&mut self, dir: &Path) -> Result<(), String> {
+        let (manifest, compiled, wasm) = read_extension_dir(dir)?;
         if self
             .extensions
             .iter()
             .any(|ext| ext.manifest.id == manifest.id)
         {
-            self.push_error_extension(dir, format!("duplicate extension id `{}`", manifest.id));
-            return;
+            return Err(format!("duplicate extension id `{}`", manifest.id));
         }
-        let mut wasm = None;
-        if let Some(entry) = &manifest.entry {
-            let relative = Path::new(entry);
-            if relative.is_absolute()
-                || relative
-                    .components()
-                    .any(|component| !matches!(component, std::path::Component::Normal(_)))
-            {
-                self.push_error_extension(dir, format!("invalid wasm entry `{entry}`"));
-                return;
-            }
-            match WasmExtension::load(&dir.join(relative)) {
-                Ok(module) => wasm = Some(module),
-                Err(error) => {
-                    self.push_error_extension(dir, format!("could not load `{entry}`: {error}"));
-                    return;
-                }
-            }
-        }
-        let rules_path = dir.join("commands.en.toml");
-        let commands = if rules_path.exists() {
-            match fs::read_to_string(&rules_path)
-                .map_err(|error| format!("read commands.en.toml: {error}"))
-                .and_then(|text| {
-                    toml::from_str::<RulePack>(&text)
-                        .map_err(|error| format!("parse commands.en.toml: {error}"))
-                }) {
-                Ok(pack) => pack.commands,
-                Err(error) => {
-                    self.push_error_extension(dir, error);
-                    return;
-                }
-            }
-        } else {
-            Vec::new()
-        };
-        let compiled = match compile_commands(&manifest.id, &commands) {
-            Ok(rules) => rules,
-            Err(error) => {
-                self.push_error_extension(dir, error);
-                return;
-            }
-        };
         for command in &compiled {
             if !is_known_action(&manifest, &command.action) {
-                self.push_error_extension(
-                    dir,
-                    format!(
-                        "command `{}` references unknown action `{}`",
-                        command.command, command.action
-                    ),
-                );
-                return;
+                return Err(format!(
+                    "command `{}` references unknown action `{}`",
+                    command.command, command.action
+                ));
             }
         }
         for action in &manifest.actions {
             if action.starts_with("system_") || is_builtin_action(action) {
-                self.push_error_extension(
-                    dir,
-                    format!("extension action `{action}` conflicts with a built-in action"),
-                );
-                return;
+                return Err(format!(
+                    "extension action `{action}` conflicts with a built-in action"
+                ));
             }
+            if self.action_owners.contains_key(action) {
+                return Err(format!(
+                    "action `{action}` is already provided by another extension"
+                ));
+            }
+        }
+        for action in &manifest.actions {
             self.action_owners
                 .insert(action.clone(), manifest.id.clone());
         }
@@ -282,8 +201,10 @@ impl ExtensionRuntime {
             manifest,
             rules: compiled,
             wasm,
+            dir: Some(dir.to_path_buf()),
             error: None,
         });
+        Ok(())
     }
 
     fn push_error_extension(&mut self, dir: &Path, error: String) {
@@ -305,8 +226,152 @@ impl ExtensionRuntime {
             },
             rules: Vec::new(),
             wasm: None,
+            dir: Some(dir.to_path_buf()),
             error: Some(error),
         });
+    }
+
+    pub fn install_source(&mut self, source: &str, temp_root: &Path) -> Result<String, String> {
+        let source = source.trim();
+        if source.is_empty() {
+            return Err("empty extension path or URL".to_string());
+        }
+        if source.starts_with("http://") || source.starts_with("https://") {
+            let _ = fs::create_dir_all(temp_root);
+            let stamp = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|value| value.as_nanos())
+                .unwrap_or(0);
+            let file = temp_root.join(format!("download-{}-{stamp}.bin", std::process::id()));
+            let output = Command::new("curl")
+                .args([
+                    "-fsSL",
+                    "--max-time",
+                    "120",
+                    "--connect-timeout",
+                    "20",
+                    "-o",
+                ])
+                .arg(&file)
+                .arg(source)
+                .output()
+                .map_err(|error| format!("could not run curl: {error}"))?;
+            if !output.status.success() {
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                let _ = fs::remove_file(&file);
+                return Err(format!("download failed: {}", stderr.trim()));
+            }
+            let result = self.install_archive_file(&file, temp_root);
+            let _ = fs::remove_file(&file);
+            return result;
+        }
+        let path = Path::new(source.strip_prefix("file://").unwrap_or(source));
+        if path.is_dir() {
+            self.install_dir(path)
+        } else if path.is_file() {
+            self.install_archive_file(path, temp_root)
+        } else {
+            Err(format!("extension source not found: {}", path.display()))
+        }
+    }
+
+    fn install_archive_file(&mut self, archive: &Path, temp_root: &Path) -> Result<String, String> {
+        let bytes = fs::read(archive).map_err(|error| format!("read archive: {error}"))?;
+        let _ = fs::create_dir_all(temp_root);
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|value| value.as_nanos())
+            .unwrap_or(0);
+        let staging = temp_root.join(format!("extract-{}-{stamp}", std::process::id()));
+        let _ = fs::remove_dir_all(&staging);
+        fs::create_dir_all(&staging).map_err(|error| format!("create temp dir: {error}"))?;
+        let result = if bytes.starts_with(b"PK") {
+            let output = Command::new("unzip")
+                .args(["-q", "-o"])
+                .arg(archive)
+                .arg("-d")
+                .arg(&staging)
+                .output()
+                .map_err(|error| format!("could not run unzip: {error}"))?;
+            if output.status.success() {
+                Ok(())
+            } else {
+                Err(format!(
+                    "unzip failed: {}",
+                    String::from_utf8_lossy(&output.stderr).trim()
+                ))
+            }
+        } else if bytes.starts_with(&[0x1f, 0x8b]) {
+            let output = Command::new("tar")
+                .args(["-xzf"])
+                .arg(archive)
+                .arg("-C")
+                .arg(&staging)
+                .output()
+                .map_err(|error| format!("could not run tar: {error}"))?;
+            if output.status.success() {
+                Ok(())
+            } else {
+                Err(format!(
+                    "tar failed: {}",
+                    String::from_utf8_lossy(&output.stderr).trim()
+                ))
+            }
+        } else {
+            Err("unsupported archive format (expected .zip or .tar.gz)".to_string())
+        };
+        let final_result = result.and_then(|_| {
+            let root = find_package_root(&staging)?;
+            self.install_dir(&root)
+        });
+        let _ = fs::remove_dir_all(&staging);
+        final_result
+    }
+
+    fn install_dir(&mut self, source: &Path) -> Result<String, String> {
+        let (manifest, _compiled, _wasm) = read_extension_dir(source)?;
+        let target = self.extensions_dir.join(&manifest.id);
+        if target.exists() {
+            return Err(format!(
+                "extension `{}` is already installed; delete it first",
+                manifest.id
+            ));
+        }
+        let staging = self.extensions_dir.join(format!(
+            ".installing-{}-{}",
+            manifest.id,
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|value| value.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = fs::remove_dir_all(&staging);
+        copy_dir_all(source, &staging).map_err(|error| format!("copy extension files: {error}"))?;
+        if let Err(error) = fs::rename(&staging, &target) {
+            let _ = fs::remove_dir_all(&staging);
+            return Err(format!("install extension: {error}"));
+        }
+        self.reload();
+        Ok(manifest.id)
+    }
+
+    pub fn remove_extension(&mut self, id: &str) -> Result<String, String> {
+        let dir = self
+            .extensions
+            .iter()
+            .find(|ext| ext.manifest.id == id)
+            .and_then(|ext| ext.dir.clone())
+            .ok_or_else(|| format!("extension `{id}` is not loaded"))?;
+        let root = fs::canonicalize(&self.extensions_dir)
+            .map_err(|error| format!("extensions directory: {error}"))?;
+        let canonical =
+            fs::canonicalize(&dir).map_err(|error| format!("extension path: {error}"))?;
+        if !canonical.starts_with(&root) {
+            return Err("refusing to remove extension outside extensions directory".to_string());
+        }
+        fs::remove_dir_all(&canonical).map_err(|error| format!("remove extension: {error}"))?;
+        self.reload();
+        Ok(id.to_string())
     }
 
     pub fn summaries(&self) -> Vec<ExtensionSummary> {
@@ -318,7 +383,14 @@ impl ExtensionRuntime {
                 version: ext.manifest.version.clone(),
                 description: ext.manifest.description.clone(),
                 runtime: ext.manifest.runtime.clone(),
-                actions: ext.manifest.actions.clone(),
+                actions: {
+                    let mut actions: BTreeSet<String> =
+                        ext.manifest.actions.iter().cloned().collect();
+                    for rule in &ext.rules {
+                        actions.insert(rule.action.clone());
+                    }
+                    actions.into_iter().collect()
+                },
                 permissions: ext.manifest.permissions.clone(),
                 commands: ext
                     .rules
@@ -469,6 +541,116 @@ impl ExtensionRuntime {
             Err(error) => ToolResult::failure(error),
         }
     }
+}
+
+fn seed_builtin_extension(extensions_dir: &Path) {
+    let marker = extensions_dir.join(".core-en.seeded");
+    if marker.exists() {
+        return;
+    }
+    let dir = extensions_dir.join("core-en");
+    if !dir.exists() && fs::create_dir_all(&dir).is_ok() {
+        let _ = fs::write(dir.join("extension.toml"), BUILTIN_EXTENSION_TOML);
+        let _ = fs::write(dir.join("commands.en.toml"), BUILTIN_RULES);
+    }
+    let _ = fs::write(marker, b"seeded");
+}
+
+fn read_extension_dir(
+    dir: &Path,
+) -> Result<
+    (
+        ExtensionManifest,
+        Vec<rules::CompiledRule>,
+        Option<WasmExtension>,
+    ),
+    String,
+> {
+    let manifest_path = dir.join("extension.toml");
+    let manifest_text = fs::read_to_string(&manifest_path)
+        .map_err(|error| format!("could not read {}: {error}", manifest_path.display()))?;
+    let manifest: ExtensionManifest = toml::from_str(&manifest_text)
+        .map_err(|error| format!("invalid extension.toml: {error}"))?;
+    if !is_safe_id(&manifest.id) {
+        return Err(format!("invalid extension id `{}`", manifest.id));
+    }
+    let mut wasm = None;
+    if let Some(entry) = &manifest.entry {
+        let relative = Path::new(entry);
+        if relative.is_absolute()
+            || relative
+                .components()
+                .any(|component| !matches!(component, std::path::Component::Normal(_)))
+        {
+            return Err(format!("invalid wasm entry `{entry}`"));
+        }
+        let module = WasmExtension::load(&dir.join(relative))
+            .map_err(|error| format!("could not load `{entry}`: {error}"))?;
+        wasm = Some(module);
+    }
+    let rules_path = dir.join("commands.en.toml");
+    let commands = if rules_path.exists() {
+        let text = fs::read_to_string(&rules_path)
+            .map_err(|error| format!("read commands.en.toml: {error}"))?;
+        let pack: RulePack =
+            toml::from_str(&text).map_err(|error| format!("parse commands.en.toml: {error}"))?;
+        pack.commands
+    } else {
+        Vec::new()
+    };
+    let compiled = compile_commands(&manifest.id, &commands)?;
+    Ok((manifest, compiled, wasm))
+}
+
+fn is_safe_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+}
+
+fn find_package_root(staging: &Path) -> Result<PathBuf, String> {
+    if staging.join("extension.toml").is_file() {
+        return Ok(staging.to_path_buf());
+    }
+    let mut candidates = Vec::new();
+    if let Ok(entries) = fs::read_dir(staging) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() && path.join("extension.toml").is_file() {
+                candidates.push(path);
+            }
+        }
+    }
+    if candidates.len() == 1 {
+        Ok(candidates.remove(0))
+    } else {
+        Err(
+            "archive must contain extension.toml at root or inside one top-level directory"
+                .to_string(),
+        )
+    }
+}
+
+fn copy_dir_all(src: &Path, dst: &Path) -> io::Result<()> {
+    fs::create_dir_all(dst)?;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let file_type = entry.file_type()?;
+        let target = dst.join(entry.file_name());
+        if file_type.is_dir() {
+            copy_dir_all(&entry.path(), &target)?;
+        } else if file_type.is_file() {
+            fs::copy(entry.path(), target)?;
+        } else {
+            return Err(io::Error::other(format!(
+                "unsupported entry in extension package: {}",
+                entry.path().display()
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -676,6 +858,77 @@ mod tests {
         assert!(time.reply.starts_with("It is "));
         let delete = runtime.handle_text("delete the last note").unwrap();
         assert!(delete.reply.contains("not supported"));
+    }
+
+    #[test]
+    fn builtin_is_uniform_extension_and_can_be_deleted() {
+        let dir = tempdir().unwrap();
+        let mut runtime = test_runtime(dir.path());
+        let summary = runtime
+            .summaries()
+            .into_iter()
+            .find(|item| item.id == "core-en")
+            .expect("core-en seeded as normal extension");
+        assert_eq!(summary.runtime, "rules");
+        assert!(summary.error.is_none());
+        assert!(!summary.commands.is_empty());
+        assert!(!summary.actions.is_empty());
+        assert!(dir
+            .path()
+            .join("extensions/core-en/extension.toml")
+            .is_file());
+        runtime.remove_extension("core-en").unwrap();
+        let missing = runtime.handle_text("what time is it?").unwrap();
+        assert!(missing.reply.contains("don't know"));
+        // Marker prevents reseeding after user deletion.
+        let reloaded = test_runtime(dir.path());
+        assert!(!reloaded.summaries().iter().any(|item| item.id == "core-en"));
+    }
+
+    #[test]
+    fn installs_and_removes_extension_from_directory() {
+        let dir = tempdir().unwrap();
+        let mut runtime = test_runtime(dir.path());
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/wasm-extension-example/package");
+        let id = runtime
+            .install_source(source.to_str().unwrap(), &dir.path().join("tmp"))
+            .unwrap();
+        assert_eq!(id, "hello-example");
+        assert!(runtime
+            .summaries()
+            .iter()
+            .any(|item| item.id == "hello-example"));
+        assert_eq!(
+            runtime.handle_text("greet Bob").unwrap().reply,
+            "Hello, Bob!"
+        );
+        runtime.remove_extension("hello-example").unwrap();
+        assert!(!runtime
+            .summaries()
+            .iter()
+            .any(|item| item.id == "hello-example"));
+        assert!(runtime
+            .handle_text("greet Bob")
+            .unwrap()
+            .reply
+            .contains("don't know"));
+    }
+
+    #[test]
+    fn installs_extension_from_zip_archive() {
+        let dir = tempdir().unwrap();
+        let mut runtime = test_runtime(dir.path());
+        let archive = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/wasm-extension-example/hello-example.zip");
+        let id = runtime
+            .install_source(archive.to_str().unwrap(), &dir.path().join("tmp"))
+            .unwrap();
+        assert_eq!(id, "hello-example");
+        assert_eq!(
+            runtime.handle_text("say hello to Ana").unwrap().reply,
+            "Hello, Ana!"
+        );
     }
 
     #[test]

@@ -8,6 +8,13 @@ Page {
         anchors.fill: parent
         contentHeight: column.height + Theme.paddingLarge
 
+        PullDownMenu {
+            MenuItem {
+                text: qsTr("Install extension…")
+                onClicked: installDialog.open()
+            }
+        }
+
         Column {
             id: column
             width: parent.width
@@ -21,7 +28,7 @@ Page {
                 x: Theme.horizontalPageMargin
                 width: parent.width - 2 * Theme.horizontalPageMargin
                 wrapMode: Text.Wrap
-                text: qsTr("Loaded command-rule extensions. Each extension provides declarative English parsing rules and optionally a sandboxed WASM action binary. The shared Rust parser matches all loaded rules; no LLM prompt is used.")
+                text: qsTr("All loaded extensions use the same format: declarative English rules plus an optional sandboxed WASM action binary. The shared Rust parser matches rules from every loaded extension; no LLM is used.")
                 color: Theme.secondaryColor
                 font.pixelSize: Theme.fontSizeExtraSmall
             }
@@ -30,8 +37,18 @@ Page {
                 x: Theme.horizontalPageMargin
                 width: parent.width - 2 * Theme.horizontalPageMargin
                 wrapMode: Text.Wrap
+                visible: app.extensionsNotice.length > 0
+                text: app.extensionsNotice
+                color: Theme.highlightColor
+                font.pixelSize: Theme.fontSizeSmall
+            }
+
+            Label {
+                x: Theme.horizontalPageMargin
+                width: parent.width - 2 * Theme.horizontalPageMargin
+                wrapMode: Text.Wrap
                 visible: app.extensions.length === 0
-                text: qsTr("No extensions loaded.")
+                text: qsTr("No extensions loaded. Pull down to install from a file or URL.")
                 color: Theme.secondaryColor
             }
 
@@ -73,9 +90,15 @@ Page {
                         x: Theme.horizontalPageMargin
                         width: parent.width - 2 * Theme.horizontalPageMargin
                         wrapMode: Text.Wrap
-                        text: qsTr("Runtime: %1 · Actions: %2").arg(modelData.runtime).arg(modelData.actions.length > 0 ? modelData.actions.join(", ") : "built-in")
+                        text: qsTr("Runtime: %1 · Actions: %2").arg(modelData.runtime).arg(modelData.actions.length > 0 ? modelData.actions.join(", ") : "none")
                         color: Theme.secondaryColor
                         font.pixelSize: Theme.fontSizeExtraSmall
+                    }
+
+                    Button {
+                        x: Theme.horizontalPageMargin
+                        text: qsTr("Delete extension")
+                        onClicked: app.deleteExtension(modelData.id)
                     }
 
                     Label {
@@ -117,5 +140,38 @@ Page {
         }
 
         VerticalScrollDecorator {}
+
+        Dialog {
+            id: installDialog
+            title: qsTr("Install extension")
+            separatorColor: Theme.highlightColor
+            acceptLabel: qsTr("Install")
+            cancelLabel: qsTr("Cancel")
+            onAccepted: {
+                if (sourceField.text.trim().length > 0)
+                    app.installExtension(sourceField.text.trim())
+                sourceField.text = ""
+            }
+
+            Column {
+                width: parent.width
+                spacing: Theme.paddingMedium
+                Label {
+                    x: Theme.horizontalPageMargin
+                    width: parent.width - 2 * Theme.horizontalPageMargin
+                    wrapMode: Text.Wrap
+                    text: qsTr("Enter an extension .zip/.tar.gz URL, a downloaded archive path, or an extracted package directory.")
+                    color: Theme.secondaryColor
+                    font.pixelSize: Theme.fontSizeExtraSmall
+                }
+                TextField {
+                    id: sourceField
+                    x: Theme.horizontalPageMargin
+                    width: parent.width - 2 * Theme.horizontalPageMargin
+                    label: qsTr("URL or path")
+                    placeholderText: "https://…/extension.zip or /home/defaultuser/Downloads/extension.zip"
+                }
+            }
+        }
     }
 }
