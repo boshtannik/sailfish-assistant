@@ -67,7 +67,7 @@
 
 - [x] Sailfish Silica frontend (`harbour-sailfish-assistant`): chat, model settings, About/Cover, launcher icon + desktop entry
 - [x] Sailfish timed backend for timers (live-tested on phone)
-- [x] RPM packaging / `mbuild` script (`sailfish-assistant-0.1.0-66.aarch64.rpm`, installed on phone; GUI, Models & voice and on-device models verified)
+- [x] RPM packaging / `mbuild` script (`sailfish-assistant-0.1.0-68.aarch64.rpm`, installed on phone; GUI, Models & voice and on-device models verified)
 - [x] Test headless binary on Xperia 10 IV (timed, notes, WASM package install)
 - [ ] On-device embedded LLM packaging/cross-build (PC feature works; HTTP adapter on Sailfish works)
 - [ ] Permissions/confirmation UI for dangerous plugin tools
@@ -76,6 +76,7 @@
 ## Design corrections (from docs/ARCHITECTURE.md review)
 
 - [x] English-only PoC (D-045): English command parser/default recognition/English replies; Extensions page shows live registered plugins/tools; note create/read-last `bread`/`read` bug fixed
+- [x] Split built-in extensions into separate timers/notes/time packages; move main options to pull-up drawer under prompt input (D-048)
 - [x] Uniform extension packages + install/delete controls (D-047): built-in seeded as normal package; Extensions page delete + install from file/archive/URL; zip/tar extraction; live reload
 - [x] Release 64 PoC architecture (D-046): shared Rust rule engine + extension `commands.en.toml` rules + optional WASM actions in GUI; no LLM/MCP in app; example WASM extension; tests 92
 - [x] Explicit deterministic command fast path (legacy D-044/63): `assistant-intents`/`IntentModel` restored for recognized timers/notes/read-last-note/time-date commands; calls real MCP tools through Core; works with or without a downloaded model; free-form delegated to LLM (D-043 interface retained)

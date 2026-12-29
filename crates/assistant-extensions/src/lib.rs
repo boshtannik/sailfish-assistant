@@ -27,17 +27,29 @@ use serde_json::{json, Value};
 use crate::rules::{compile_commands, find_match, render_arguments, render_reply, RulePack};
 use crate::wasm::WasmExtension;
 
-const BUILTIN_EXTENSION_TOML: &str = r#"
-id = "core-en"
-name = "Core English Commands"
-version = "0.1.0"
-description = "English command rules for timers, notes, time/date and unsupported replies."
-runtime = "rules"
-actions = []
-permissions = []
-"#;
+struct BuiltinPackage {
+    id: &'static str,
+    manifest: &'static str,
+    commands: &'static str,
+}
 
-const BUILTIN_RULES: &str = include_str!("../rules/en-core.toml");
+const BUILTIN_PACKAGES: &[BuiltinPackage] = &[
+    BuiltinPackage {
+        id: "timers",
+        manifest: include_str!("../rules/timers.extension.toml"),
+        commands: include_str!("../rules/timers.commands.en.toml"),
+    },
+    BuiltinPackage {
+        id: "notes",
+        manifest: include_str!("../rules/notes.extension.toml"),
+        commands: include_str!("../rules/notes.commands.en.toml"),
+    },
+    BuiltinPackage {
+        id: "time",
+        manifest: include_str!("../rules/time.extension.toml"),
+        commands: include_str!("../rules/time.commands.en.toml"),
+    },
+];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ExtensionManifest {
@@ -127,7 +139,7 @@ impl ExtensionRuntime {
         extensions_dir: &Path,
     ) -> Self {
         let _ = fs::create_dir_all(extensions_dir);
-        seed_builtin_extension(extensions_dir);
+        seed_builtin_extensions(extensions_dir);
         let mut runtime = Self {
             timers,
             notes,
@@ -543,15 +555,25 @@ impl ExtensionRuntime {
     }
 }
 
-fn seed_builtin_extension(extensions_dir: &Path) {
-    let marker = extensions_dir.join(".core-en.seeded");
+fn seed_builtin_extensions(extensions_dir: &Path) {
+    // Migrate release 65/66 monolithic core-en to the split built-ins once.
+    let legacy_marker = extensions_dir.join(".core-en.seeded");
+    let legacy_dir = extensions_dir.join("core-en");
+    if legacy_marker.exists() && legacy_dir.exists() {
+        let _ = fs::remove_dir_all(&legacy_dir);
+    }
+    let _ = fs::remove_file(&legacy_marker);
+
+    let marker = extensions_dir.join(".builtin-extensions.seeded");
     if marker.exists() {
         return;
     }
-    let dir = extensions_dir.join("core-en");
-    if !dir.exists() && fs::create_dir_all(&dir).is_ok() {
-        let _ = fs::write(dir.join("extension.toml"), BUILTIN_EXTENSION_TOML);
-        let _ = fs::write(dir.join("commands.en.toml"), BUILTIN_RULES);
+    for package in BUILTIN_PACKAGES {
+        let dir = extensions_dir.join(package.id);
+        if !dir.exists() && fs::create_dir_all(&dir).is_ok() {
+            let _ = fs::write(dir.join("extension.toml"), package.manifest);
+            let _ = fs::write(dir.join("commands.en.toml"), package.commands);
+        }
     }
     let _ = fs::write(marker, b"seeded");
 }
@@ -864,25 +886,34 @@ mod tests {
     fn builtin_is_uniform_extension_and_can_be_deleted() {
         let dir = tempdir().unwrap();
         let mut runtime = test_runtime(dir.path());
-        let summary = runtime
-            .summaries()
-            .into_iter()
-            .find(|item| item.id == "core-en")
-            .expect("core-en seeded as normal extension");
-        assert_eq!(summary.runtime, "rules");
-        assert!(summary.error.is_none());
-        assert!(!summary.commands.is_empty());
-        assert!(!summary.actions.is_empty());
-        assert!(dir
-            .path()
-            .join("extensions/core-en/extension.toml")
-            .is_file());
-        runtime.remove_extension("core-en").unwrap();
+        for id in ["timers", "notes", "time"] {
+            let summary = runtime
+                .summaries()
+                .into_iter()
+                .find(|item| item.id == id)
+                .unwrap_or_else(|| panic!("{id} seeded as normal extension"));
+            assert_eq!(summary.runtime, "rules");
+            assert!(summary.error.is_none());
+            assert!(!summary.commands.is_empty());
+            assert!(!summary.actions.is_empty());
+            assert!(dir
+                .path()
+                .join("extensions")
+                .join(id)
+                .join("extension.toml")
+                .is_file());
+        }
+        runtime.remove_extension("time").unwrap();
         let missing = runtime.handle_text("what time is it?").unwrap();
         assert!(missing.reply.contains("don't know"));
+        // Other built-ins remain independent.
+        let notes = runtime.handle_text("notes").unwrap();
+        assert!(!notes.reply.contains("don't know"));
         // Marker prevents reseeding after user deletion.
         let reloaded = test_runtime(dir.path());
-        assert!(!reloaded.summaries().iter().any(|item| item.id == "core-en"));
+        assert!(!reloaded.summaries().iter().any(|item| item.id == "time"));
+        assert!(reloaded.summaries().iter().any(|item| item.id == "notes"));
+        assert!(reloaded.summaries().iter().any(|item| item.id == "timers"));
     }
 
     #[test]

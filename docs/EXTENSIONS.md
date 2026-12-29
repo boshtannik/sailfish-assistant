@@ -4,7 +4,7 @@ The Sailfish Assistant PoC no longer uses an LLM or MCP tool-calling prompt in t
 
 ## Package layout
 
-All extensions use the same format and live as directories under `~/.local/share/sailfish-assistant/extensions/<id>/`. On first launch the app seeds `core-en` there as a normal rules-only package (a marker `.core-en.seeded` prevents re-seeding after the user deletes it), so built-in and downloaded extensions appear and behave identically:
+All extensions use the same format and live as directories under `~/.local/share/sailfish-assistant/extensions/<id>/`. On first launch the app seeds three separate normal rules-only packages there — `timers`, `notes`, and `time` — (marker `.builtin-extensions.seeded` prevents re-seeding after user deletion; release-65/66 monolithic `core-en` is migrated away), so built-in and downloaded extensions appear and behave identically:
 
 ```text
 extensions/hello-example/

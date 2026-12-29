@@ -1,0 +1,31 @@
+locale = "en"
+
+[[commands]]
+name = "time"
+action = "system_time"
+patterns = [
+  "what [is] [the] time [is] [it] [now]",
+  "what's the time [now]",
+  "what time is it [now]",
+  "tell me [the] time [now]",
+  "current time [now]",
+  "time [now]",
+]
+reply = "It is {result.time}."
+
+[[commands]]
+name = "date"
+action = "system_date"
+patterns = [
+  "what [is] [the] date [is] [it] [now|today|tomorrow]",
+  "what [is] [the] date [now|today|tomorrow] [will] [be]",
+  "what's the date [now|today|tomorrow]",
+  "what's today's date",
+  "what's tomorrow's date",
+  "what date is it [now|today|tomorrow]",
+  "what day is [it] [today|tomorrow]",
+  "what day [is] [it] [today|tomorrow]",
+  "today's date",
+  "current date",
+]
+reply = "Today is {result.date}."

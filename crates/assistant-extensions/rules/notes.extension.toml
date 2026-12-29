@@ -1,0 +1,7 @@
+id = "notes"
+name = "Notes"
+version = "0.1.0"
+description = "English Jolla Notes commands: create, list, search, get, read latest, unsupported delete reply."
+runtime = "rules"
+actions = []
+permissions = []

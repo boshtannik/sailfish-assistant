@@ -1,0 +1,7 @@
+id = "time"
+name = "Time & Date"
+version = "0.1.0"
+description = "English local time and date questions."
+runtime = "rules"
+actions = []
+permissions = []

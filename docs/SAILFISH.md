@@ -95,6 +95,8 @@ It uses timed timers, the Jolla Notes database, and persisted state automaticall
 
 - Release 66 fixes the Extensions page white screen: the install dialog is now a proper `Component { Dialog { DialogHeader ... } }` page pushed via `pageStack`, replacing invalid Dialog-in-Flickable properties. Verified on Xperia 10 IV by loading ExtensionsPage with sample data (no QML errors) and relaunching release 66 normally; real notes 30 untouched, no test timers.
 
+- Release 68 fixes two UX/design requests: (1) main-chat options moved from pulley/page menu into a bottom drawer directly **under the prompt input panel** (`▴ Options` handle; tap or drag up expands menu items upward and pushes the input panel/list up; tapping outside/input closes); (2) monolithic seeded `core-en` split into separate uniform built-in extensions `timers` (4 actions/5 commands, 5 timer patterns), `notes` (6 actions/6 commands), and `time` (2 actions/2 commands). Upgrade migrates away legacy `core-en`; marker prevents re-seeding deleted built-ins. Verified on Xperia 10 IV: release 68 installed/running, log shows three loaded extensions (`notes`, `time`, `timers`), `extensions/` contains three package dirs + `.builtin-extensions.seeded`, real notes untouched (30), no test timed events, no QML errors on direct launch. Tests 95 passing, clippy/fmt clean.
+
 ## Timed event details
 
 `TimedBackend` calls:

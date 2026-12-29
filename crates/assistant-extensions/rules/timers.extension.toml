@@ -1,0 +1,7 @@
+id = "timers"
+name = "Timers"
+version = "0.1.0"
+description = "English timer commands: create, list, cancel, get."
+runtime = "rules"
+actions = []
+permissions = []

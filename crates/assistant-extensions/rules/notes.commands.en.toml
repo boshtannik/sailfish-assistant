@@ -1,0 +1,49 @@
+locale = "en"
+
+[[commands]]
+name = "note_create"
+action = "notes_create"
+patterns = [
+  "(write|create|make|save|add|take) [a|the] note [to|about|that] {body:rest}",
+  "note new {body:rest}",
+  "new note {body:rest}",
+  "remember {body:rest}",
+  "note {body:rest}",
+]
+arguments = { body = "{body}" }
+reply = "Note created (id {result.note.id})."
+
+[[commands]]
+name = "note_list"
+action = "notes_list"
+patterns = ["notes", "list notes", "show notes", "my notes"]
+
+[[commands]]
+name = "note_search"
+action = "notes_search"
+patterns = ["notes search {query:rest}", "search notes {query:rest}"]
+arguments = { query = "{query}" }
+
+[[commands]]
+name = "note_get"
+action = "notes_get"
+patterns = ["note get {id:rest}", "show note {id:rest}"]
+arguments = { id = "{id}" }
+
+[[commands]]
+name = "note_read_latest"
+action = "notes_read_latest"
+patterns = [
+  "(read|show|speak|open|play) [me] [the] (last|latest|newest) note",
+  "(read|show|speak|open|play) [me] [the] note",
+  "what is the last note",
+  "what's the last note",
+]
+reply = "{result.note.body}"
+
+[[commands]]
+name = "note_delete_unsupported"
+action = "system_reply"
+patterns = ["(delete|remove|erase|clear) [a|the] [last|latest] note [{rest:rest}]"]
+arguments = { text = "Deleting notes is not supported yet. I can create, list, search or read the latest note." }
+reply = "{result.text}"
