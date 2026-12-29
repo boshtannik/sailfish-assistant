@@ -1,9 +1,9 @@
 # TODO
 
 
-## Experiment branch — semantic features and constraints (`experiment/semantic-features`)
+## Semantic features and constraints (merged from `experiment/semantic-features`)
 
-Branched from `master` at `0.1.0-93`; not merged/released while experimental.
+Merged into `master` and released in `0.1.0-95`. Runtime matching stays permissive; grammar checks are optional tooling/diagnostics.
 
 - [x] Start branch + initial `grammar.rs` prototype: article sound agreement, number/determiner compatibility, subject–auxiliary agreement, frame prepositions/verbs, tests.
 - [x] Attach feature annotations (`number`, `vowel_sound`, `animacy`) to standard/host feature overrides and local nouns via optional TOML `[features]`; expose merged feature table in `rules_ast` and `CompiledRules::features()`; annotate built-in timers/notes nouns.
@@ -85,7 +85,7 @@ Branched from `master` at `0.1.0-93`; not merged/released while experimental.
 
 - [x] Sailfish Silica frontend (`harbour-sailfish-assistant`): chat, model settings, About/Cover, launcher icon + desktop entry
 - [x] Sailfish timed backend for timers (live-tested on phone)
-- [x] RPM packaging / `mbuild` script (`sailfish-assistant-0.1.0-93.aarch64.rpm`, installed on phone; GUI, Models & voice and on-device models verified)
+- [x] RPM packaging / `mbuild` script (`sailfish-assistant-0.1.0-95.aarch64.rpm`, installed on phone; GUI, Models & voice and on-device models verified)
 - [x] Test headless binary on Xperia 10 IV (timed, notes, WASM package install)
 - [ ] On-device embedded LLM packaging/cross-build (PC feature works; HTTP adapter on Sailfish works)
 - [ ] Permissions/confirmation UI for dangerous plugin tools

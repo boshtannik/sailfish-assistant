@@ -1,8 +1,7 @@
 # Experiment: semantic features, agreement rules and frame constraints
 
-**Branch:** `experiment/semantic-features`
-**Status:** early prototype (not merged, not packaged/released)
-**Base:** `master` at release `0.1.0-93`
+**Branch:** `experiment/semantic-features` (merged into `master`)
+**Status:** experimental feature set merged in release `0.1.0-95`; runtime matching remains permissive by default
 
 ## Why this experiment exists
 

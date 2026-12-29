@@ -2283,7 +2283,7 @@ impl ExtensionRuntime {
     }
 }
 
-const BUILTIN_SEED_GENERATION: &str = "builtin-rules-16";
+const BUILTIN_SEED_GENERATION: &str = "builtin-rules-17";
 
 fn builtin_commands_source(package: &BuiltinPackage) -> String {
     let template = match package.id {
