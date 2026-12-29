@@ -1,7 +1,7 @@
 Name:       sailfish-assistant
 Summary:    Local assistant app and CLI for Sailfish OS
 Version:    0.1.0
-Release:    83
+Release:    85
 Group:      Applications/System
 License:    MIT
 URL:        https://github.com/boshtannik/sailfish-assistant
@@ -37,6 +37,7 @@ export QMAKE=/usr/lib64/qt5/bin/qmake
 export CARGO_TARGET_DIR=/home/mersdk/cargo-cache/cargo/release
 export RUSTFLAGS="-Clink-arg=-Wl,-z,relro,-z,now -Clink-arg=-Wl,--export-dynamic-symbol=main -Ccodegen-units=1"
 cargo build --release -p assistant-cli --bin assistant-cli -j 2
+cargo build --release -p assistant-extensions --bin rulesc -j 2
 cargo build --manifest-path gui/Cargo.toml --release -j 2
 
 # whisper-cli (STT) with the --audio-ctx patch for faster short recordings.
@@ -52,6 +53,8 @@ ls -l main
 %install
 install -Dm755 /home/mersdk/cargo-cache/cargo/release/aarch64-unknown-linux-gnu/release/assistant-cli \
   %{buildroot}%{_bindir}/sailfish-assistant
+install -Dm755 /home/mersdk/cargo-cache/cargo/release/aarch64-unknown-linux-gnu/release/rulesc \
+  %{buildroot}%{_bindir}/rulesc
 install -Dm755 /home/mersdk/cargo-cache/cargo/release/aarch64-unknown-linux-gnu/release/harbour-sailfish-assistant \
   %{buildroot}%{_bindir}/harbour-sailfish-assistant
 for size in 86x86 108x108 128x128 172x172; do
@@ -74,6 +77,7 @@ desktop-file-install --delete-original \
   %{buildroot}%{_datadir}/applications/harbour-sailfish-assistant.desktop
 install -Dm644 README.md %{buildroot}%{_datadir}/doc/%{name}/README.md
 install -Dm644 docs/contracts/0.1.md %{buildroot}%{_datadir}/doc/%{name}/MCP_CONTRACT_0.1.md
+install -Dm644 docs/RULES_LANGUAGE.md %{buildroot}%{_datadir}/doc/%{name}/RULES_LANGUAGE.md
 
 %check
 if nm -D /home/mersdk/cargo-cache/cargo/release/aarch64-unknown-linux-gnu/release/harbour-sailfish-assistant | grep " T main$" > /dev/null; then
@@ -86,6 +90,7 @@ fi
 %files
 %defattr(-,root,root,-)
 %{_bindir}/sailfish-assistant
+%{_bindir}/rulesc
 %{_bindir}/harbour-sailfish-assistant
 %{_datadir}/harbour-sailfish-assistant/qml
 %{_datadir}/harbour-sailfish-assistant/icon.png
@@ -97,9 +102,10 @@ fi
 %{_datadir}/icons/hicolor/172x172/apps/harbour-sailfish-assistant.png
 %{_datadir}/doc/%{name}/README.md
 %{_datadir}/doc/%{name}/MCP_CONTRACT_0.1.md
+%{_datadir}/doc/%{name}/RULES_LANGUAGE.md
 
 %changelog
-* Tue Dec 29 2026 boshtannik <boshtannik@gmail.com> - 0.1.0-83
+* Tue Dec 29 2026 boshtannik <boshtannik@gmail.com> - 0.1.0-85
 - Sailfish Silica GUI app, launcher icon and desktop entry; Jolla Notes backend
 * Tue Dec 29 2026 boshtannik <boshtannik@gmail.com> - 0.1.0-1
 - Initial headless CLI package for Sailfish OS

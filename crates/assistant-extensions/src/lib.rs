@@ -25,9 +25,10 @@ use assistant_contract::{parse_tool_args, ErrorCode, ToolError, ToolResult};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+pub use crate::rules::RULE_LANGUAGE_VERSION;
 use crate::rules::{
     compile_pack, find_match, normalize_phrase, parse_duration_text, render_arguments,
-    render_reply, RulePack,
+    render_reply, Part, RulePack, SlotKind,
 };
 use crate::wasm::WasmExtension;
 
@@ -96,6 +97,186 @@ pub struct ExtensionSummary {
     pub commands: Vec<CommandSummary>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RulesFileCheck {
+    pub language_version: u32,
+    pub locale: String,
+    pub lexicons: usize,
+    pub macros: usize,
+    pub commands: usize,
+    pub patterns: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ExtensionCheck {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub runtime: String,
+    pub entries: usize,
+    pub actions: Vec<String>,
+    pub commands: usize,
+    pub patterns: usize,
+    pub lexicons: usize,
+    pub macros: usize,
+    pub has_wasm: bool,
+}
+
+/// Validate a standalone `commands.en.toml` draft against the host rule
+/// compiler (syntax, language version, macros/lexicons, slots, argument bindings).
+pub fn check_rules_source(source: &str) -> Result<RulesFileCheck, String> {
+    let pack: RulePack =
+        toml::from_str(source).map_err(|error| format!("parse commands.en.toml: {error}"))?;
+    let compiled = compile_pack("draft", &pack)?;
+    Ok(RulesFileCheck {
+        language_version: pack.language_version,
+        locale: pack.locale,
+        lexicons: pack.lexicons.len(),
+        macros: pack.macros.len(),
+        commands: pack.commands.len(),
+        patterns: compiled.iter().map(|rule| rule.patterns.len()).sum(),
+    })
+}
+
+/// Validate an extracted extension directory against the same compiler and
+/// isolation policy used for install/load.
+pub fn check_extension_dir(dir: &Path) -> Result<ExtensionCheck, String> {
+    let (manifest, compiled, wasm) = read_extension_dir(dir)?;
+    validate_extension_policy(&manifest, &compiled, wasm.is_some(), &BTreeMap::new())?;
+    let rules_path = dir.join("commands.en.toml");
+    let (lexicons, macros) = if rules_path.exists() {
+        let text = fs::read_to_string(&rules_path)
+            .map_err(|error| format!("read commands.en.toml: {error}"))?;
+        let pack: RulePack =
+            toml::from_str(&text).map_err(|error| format!("parse commands.en.toml: {error}"))?;
+        (pack.lexicons.len(), pack.macros.len())
+    } else {
+        (0, 0)
+    };
+    Ok(ExtensionCheck {
+        id: manifest.id,
+        name: manifest.name,
+        version: manifest.version,
+        runtime: manifest.runtime,
+        entries: manifest.entry.iter().count(),
+        actions: manifest.actions,
+        commands: compiled.len(),
+        patterns: compiled.iter().map(|rule| rule.patterns.len()).sum(),
+        lexicons,
+        macros,
+        has_wasm: wasm.is_some(),
+    })
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RulePackAst {
+    pub language_version: u32,
+    pub locale: String,
+    pub lexicons: BTreeMap<String, Vec<String>>,
+    pub macros: BTreeMap<String, String>,
+    pub commands: Vec<CommandAst>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CommandAst {
+    pub name: String,
+    pub action: String,
+    pub arguments: BTreeMap<String, String>,
+    pub reply: Option<String>,
+    pub patterns: Vec<PatternAst>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PatternAst {
+    pub source: String,
+    pub score: usize,
+    pub ast: PatternAstNode,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PatternAstNode {
+    Literal { text: String },
+    And { children: Vec<PatternAstNode> },
+    Or { choices: Vec<PatternAstNode> },
+    Optional { children: Vec<PatternAstNode> },
+    Slot { name: String, parser: String },
+}
+
+/// Parse and validate a `commands.en.toml` draft and return its expanded AST
+/// (lexicons/macros resolved) with original source patterns preserved.
+pub fn rules_ast(source: &str) -> Result<RulePackAst, String> {
+    let pack: RulePack =
+        toml::from_str(source).map_err(|error| format!("parse commands.en.toml: {error}"))?;
+    let compiled = compile_pack("draft", &pack)?;
+    let commands = pack
+        .commands
+        .iter()
+        .zip(compiled.iter())
+        .map(|(command, compiled_rule)| CommandAst {
+            name: command.name.clone(),
+            action: command.action.clone(),
+            arguments: command.arguments.clone(),
+            reply: command.reply.clone(),
+            patterns: compiled_rule
+                .patterns
+                .iter()
+                .map(|pattern| PatternAst {
+                    source: pattern.source.clone(),
+                    score: pattern.score,
+                    ast: PatternAstNode::And {
+                        children: parts_ast(&pattern.parts),
+                    },
+                })
+                .collect(),
+        })
+        .collect();
+    Ok(RulePackAst {
+        language_version: pack.language_version,
+        locale: pack.locale,
+        lexicons: pack.lexicons,
+        macros: pack.macros,
+        commands,
+    })
+}
+
+fn parts_ast(parts: &[Part]) -> Vec<PatternAstNode> {
+    parts
+        .iter()
+        .map(|part| match part {
+            Part::Literal(text) => PatternAstNode::Literal { text: text.clone() },
+            Part::Alt(branches) => PatternAstNode::Or {
+                choices: branches
+                    .iter()
+                    .map(|branch| PatternAstNode::And {
+                        children: parts_ast(branch),
+                    })
+                    .collect(),
+            },
+            Part::Optional(inner) => PatternAstNode::Optional {
+                children: parts_ast(inner),
+            },
+            Part::Slot { name, kind } => PatternAstNode::Slot {
+                name: name.clone(),
+                parser: slot_type_name(*kind).to_string(),
+            },
+        })
+        .collect()
+}
+
+fn slot_type_name(kind: SlotKind) -> &'static str {
+    match kind {
+        SlotKind::Word => "word",
+        SlotKind::Rest => "rest",
+        SlotKind::Duration => "duration",
+        SlotKind::Number => "number",
+        SlotKind::Date => "date",
+        SlotKind::Clock => "clock",
+        SlotKind::TimeOffset => "time_offset",
+        SlotKind::Digits => "digits",
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1686,7 +1867,7 @@ impl ExtensionRuntime {
     }
 }
 
-const BUILTIN_SEED_GENERATION: &str = "builtin-rules-9";
+const BUILTIN_SEED_GENERATION: &str = "builtin-rules-10";
 
 fn seed_builtin_extensions(extensions_dir: &Path) {
     // Migrate release 65/66 monolithic core-en to the split built-ins once.
@@ -3143,5 +3324,95 @@ mod tests {
             .unwrap()
             .reply
             .contains("No notes"));
+    }
+
+    #[test]
+    fn rules_language_checker_ast_and_static_validation() {
+        let source = r#"
+language_version = 1
+locale = "en"
+
+[lexicons]
+verb = ["add", "append"]
+
+[macros]
+target = "[the] last note"
+
+[[commands]]
+name = "demo"
+action = "demo_action"
+patterns = ["@verb {body:rest} to @target"]
+arguments = { body = "{body}" }
+reply = "{result.message}"
+"#;
+        let check = check_rules_source(source).unwrap();
+        assert_eq!(check.language_version, RULE_LANGUAGE_VERSION);
+        assert_eq!(check.commands, 1);
+        assert_eq!(check.patterns, 1);
+        let ast = rules_ast(source).unwrap();
+        let value = serde_json::to_value(&ast).unwrap();
+        assert_eq!(value["language_version"], 1);
+        assert_eq!(value["lexicons"]["verb"][0], "add");
+        assert_eq!(value["macros"]["target"], "[the] last note");
+        let ast = &value["commands"][0]["patterns"][0]["ast"];
+        assert_eq!(ast["kind"], "and");
+        let nodes = ast["children"].as_array().unwrap();
+        assert_eq!(nodes[0]["kind"], "or");
+        assert_eq!(nodes[0]["choices"][0]["kind"], "and");
+        assert_eq!(nodes[0]["choices"][0]["children"][0]["text"], "add");
+        assert_eq!(nodes[1]["kind"], "slot");
+        assert_eq!(nodes[1]["parser"], "rest");
+        assert_eq!(nodes[2]["kind"], "literal");
+        assert_eq!(nodes[2]["text"], "to");
+        assert_eq!(nodes[3]["kind"], "optional");
+
+        let wrong_version = source.replace("language_version = 1", "language_version = 2");
+        let error = check_rules_source(&wrong_version).unwrap_err();
+        assert!(
+            error.contains("unsupported rules language_version 2 (host supports 1)"),
+            "{error}"
+        );
+
+        let missing_slot = r#"
+language_version = 1
+[[commands]]
+name = "demo"
+action = "demo_action"
+patterns = ["hello {name}"]
+arguments = { body = "{missing}" }
+reply = "{result.message}"
+"#;
+        let error = check_rules_source(missing_slot).unwrap_err();
+        assert!(error.contains("references slot `{missing}`"), "{error}");
+
+        let bad_field = r#"
+language_version = 1
+[[commands]]
+name = "demo"
+action = "demo_action"
+patterns = ["timer {duration:duration}"]
+arguments = { value = "{duration.hour}" }
+"#;
+        let error = check_rules_source(bad_field).unwrap_err();
+        assert!(error.contains("field `hour`"), "{error}");
+        assert!(error.contains("does not provide"), "{error}");
+
+        let bad_slot = r#"
+language_version = 1
+[[commands]]
+name = "demo"
+action = "demo_action"
+patterns = ["x {value:unknown}"]
+"#;
+        let error = check_rules_source(bad_slot).unwrap_err();
+        assert!(error.contains("unknown slot type `unknown`"), "{error}");
+
+        let example = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/wasm-extension-example/package");
+        let extension = check_extension_dir(&example).unwrap();
+        assert_eq!(extension.id, "hello-example");
+        assert!(extension.has_wasm);
+        assert_eq!(extension.actions, vec!["hello_greet".to_string()]);
+        assert_eq!(extension.commands, 1);
     }
 }

@@ -1,6 +1,6 @@
 id = "timers"
 name = "Timers"
-version = "0.3.0"
+version = "0.3.1"
 description = "English timer and wake-up alarm commands: create, wake at clock/relative time, list, cancel, get."
 runtime = "rules"
 actions = []

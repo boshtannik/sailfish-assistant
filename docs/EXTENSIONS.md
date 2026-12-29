@@ -2,6 +2,8 @@
 
 The Sailfish Assistant PoC no longer uses an LLM or MCP tool-calling prompt in the app. One shared Rust rule parser lives in the app; extensions supply declarative English rules and a sandboxed WASM action binary. The bundled `timers`/`notes`/`time` built-ins are the only rules-only packages allowed to use host built-in actions; external skills must ship their own WASM module and may only reference their own declared actions.
 
+**Rule language v1:** Templates are a versioned declarative DSL (`language_version = 1`) with compiler checks, static argument validation and JSON AST output. See [`docs/RULES_LANGUAGE.md`](RULES_LANGUAGE.md) for the full grammar, slot/capture shapes, AST schema, error behavior, and `rulesc check` / `rulesc ast` tooling.
+
 ## Package layout
 
 All extensions use the same directory/package layout under `~/.local/share/sailfish-assistant/extensions/<id>/`. On first launch the app seeds three bundled rules-only packages — `timers`, `notes`, and `time` — (marker `.builtin-extensions.seeded` prevents re-seeding after user deletion; release-65/66 monolithic `core-en` is migrated away). Their IDs are reserved and their commands can only use that built-in's host actions. Every external/third-party skill must provide its own WASM action module and declare its own actions:

@@ -5,8 +5,17 @@ use serde_json::{json, Value};
 
 use crate::datetime;
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub const RULE_LANGUAGE_VERSION: u32 = 1;
+
+fn default_language_version() -> u32 {
+    RULE_LANGUAGE_VERSION
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RulePack {
+    /// Version of the declarative template language this pack targets.
+    #[serde(default = "default_language_version")]
+    pub language_version: u32,
     #[serde(default)]
     pub locale: String,
     /// Named reusable word/phrase classes referenced as `@name` in patterns.
@@ -17,6 +26,18 @@ pub struct RulePack {
     pub macros: BTreeMap<String, String>,
     #[serde(default)]
     pub commands: Vec<CommandRule>,
+}
+
+impl Default for RulePack {
+    fn default() -> Self {
+        Self {
+            language_version: RULE_LANGUAGE_VERSION,
+            locale: String::new(),
+            lexicons: BTreeMap::new(),
+            macros: BTreeMap::new(),
+            commands: Vec::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -105,6 +126,12 @@ struct Token {
 }
 
 pub fn compile_pack(extension_id: &str, pack: &RulePack) -> Result<Vec<CompiledRule>, String> {
+    if pack.language_version != RULE_LANGUAGE_VERSION {
+        return Err(format!(
+            "extension `{extension_id}`: unsupported rules language_version {} (host supports {})",
+            pack.language_version, RULE_LANGUAGE_VERSION
+        ));
+    }
     if let Some(name) = pack
         .macros
         .keys()
@@ -150,6 +177,15 @@ pub fn compile_pack(extension_id: &str, pack: &RulePack) -> Result<Vec<CompiledR
                 score,
             });
         }
+        for pattern in &patterns {
+            validate_argument_bindings(
+                extension_id,
+                &command.name,
+                &pattern.source,
+                &pattern.parts,
+                &command.arguments,
+            )?;
+        }
         out.push(CompiledRule {
             command: command.name.clone(),
             action: command.action.clone(),
@@ -190,6 +226,121 @@ fn parse_template(
 struct TemplateContext<'a> {
     lexicons: &'a BTreeMap<String, Vec<String>>,
     macros: &'a BTreeMap<String, String>,
+}
+
+fn validate_argument_bindings(
+    extension_id: &str,
+    command_name: &str,
+    pattern_source: &str,
+    parts: &[Part],
+    arguments: &BTreeMap<String, String>,
+) -> Result<(), String> {
+    let mut slots = BTreeMap::new();
+    collect_slots(parts, &mut slots).map_err(|error| {
+        format!(
+            "extension `{extension_id}`: command `{command_name}` pattern `{pattern_source}`: {error}"
+        )
+    })?;
+    for (arg_name, template) in arguments {
+        let chars: Vec<char> = template.chars().collect();
+        let mut index = 0;
+        while index < chars.len() {
+            if chars[index] == '}' {
+                return Err(format!(
+                    "extension `{extension_id}`: command `{command_name}` argument `{arg_name}` template `{template}` has unmatched `}}`"
+                ));
+            }
+            if chars[index] != '{' {
+                index += 1;
+                continue;
+            }
+            let Some(close_offset) = chars[index + 1..].iter().position(|ch| *ch == '}') else {
+                return Err(format!(
+                    "extension `{extension_id}`: command `{command_name}` argument `{arg_name}` template `{template}` has unclosed `{{`"
+                ));
+            };
+            let close = index + 1 + close_offset;
+            let expr: String = chars[index + 1..close].iter().collect();
+            index = close + 1;
+            let (path, default) = match expr.split_once('|') {
+                Some((path, default)) => (path.trim(), Some(default)),
+                None => (expr.trim(), None),
+            };
+            let mut path_parts = path.split('.');
+            let Some(slot_name) = path_parts.next().filter(|name| !name.is_empty()) else {
+                return Err(format!(
+                    "extension `{extension_id}`: command `{command_name}` argument `{arg_name}` template `{template}` has an empty slot reference"
+                ));
+            };
+            let Some(kind) = slots.get(slot_name) else {
+                if default.is_none() {
+                    return Err(format!(
+                        "extension `{extension_id}`: command `{command_name}` pattern `{pattern_source}` argument `{arg_name}` template `{template}` references slot `{{{slot_name}}}` which the pattern never captures (add a default with `|...` or capture the slot)"
+                    ));
+                }
+                continue;
+            };
+            let fields: Vec<&str> = path_parts.collect();
+            if !fields.is_empty() {
+                let allowed = match kind {
+                    SlotKind::Date => Some(&["days", "months", "years"][..]),
+                    SlotKind::Clock => Some(&["hour", "minute", "second", "period"][..]),
+                    SlotKind::Duration | SlotKind::TimeOffset => Some(&["seconds"][..]),
+                    SlotKind::Word | SlotKind::Rest | SlotKind::Number | SlotKind::Digits => None,
+                };
+                for field in &fields {
+                    if allowed.is_none_or(|allowed| !allowed.contains(field)) {
+                        return Err(format!(
+                            "extension `{extension_id}`: command `{command_name}` pattern `{pattern_source}` argument `{arg_name}` template `{template}` references field `{field}` which slot `{slot_name}` of type `{}` does not provide",
+                            slot_kind_name(*kind)
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn collect_slots(parts: &[Part], slots: &mut BTreeMap<String, SlotKind>) -> Result<(), String> {
+    for part in parts {
+        match part {
+            Part::Literal(_) => {}
+            Part::Alt(branches) => {
+                for branch in branches {
+                    collect_slots(branch, slots)?;
+                }
+            }
+            Part::Optional(inner) => collect_slots(inner, slots)?,
+            Part::Slot { name, kind } => {
+                if let Some(existing) = slots.get(name) {
+                    if existing != kind {
+                        return Err(format!(
+                            "slot `{name}` is used with conflicting types `{}` and `{}`",
+                            slot_kind_name(*existing),
+                            slot_kind_name(*kind)
+                        ));
+                    }
+                } else {
+                    slots.insert(name.clone(), *kind);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn slot_kind_name(kind: SlotKind) -> &'static str {
+    match kind {
+        SlotKind::Word => "word",
+        SlotKind::Rest => "rest",
+        SlotKind::Duration => "duration",
+        SlotKind::Number => "number",
+        SlotKind::Date => "date",
+        SlotKind::Clock => "clock",
+        SlotKind::TimeOffset => "time_offset",
+        SlotKind::Digits => "digits",
+    }
 }
 
 pub fn find_match(rules: &[CompiledRule], input: &str) -> Option<RuleMatch> {

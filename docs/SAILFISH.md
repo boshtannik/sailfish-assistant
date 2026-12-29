@@ -125,6 +125,8 @@ It uses timed timers, the Jolla Notes database, and persisted state automaticall
 
 - Release 83 handles latest usage cases: `write that to ...`, `append the note and write ...`, `append it to the note to ...` store clean bodies; bodyless note commands ask for text; STT strips `[no audio]`/`[BLANK_AUDIO]` markers; `delete note about buying the bicycle` matches `buy a bicycle` via normalized inflected phrase search; `All of them or both of them` bulk-deletes all listed matches after one yes/no confirmation. Verified installed/running on Xperia 10 IV: notes v0.8.0 (14 commands) via `builtin-rules-9`, no QML errors, push-to-talk only, notes/timers preserved; workspace 116 tests passing.
 
+- Release 85 formalizes the rules DSL as Sailfish Rules Language v1: `language_version = 1`, static argument-binding validation, public checker/AST APIs, JSON AST via `rulesc ast`, `rulesc check` CLI packaged in RPM, and full `docs/RULES_LANGUAGE.md` reference for humans/LLMs. Verified installed/running on Xperia 10 IV: builtins `builtin-rules-10`, `rulesc` works on device, no QML errors, push-to-talk only, notes/timers preserved; workspace 117 tests passing.
+
 ## Timed event details
 
 `TimedBackend` calls:
