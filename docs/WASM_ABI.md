@@ -25,7 +25,7 @@ Modules that only do local computation may have no imports. To access OS capabil
 ```
 
 as UTF-8 JSON bytes.
-2. Host sets a fresh per-call fuel budget (default 1,000,000; configurable).
+2. Host sets a fresh per-call fuel budget (default 10,000,000; configurable — enough for generated help/docs inside a plugin while still trapping runaway loops).
 3. Host calls `alloc(req_len)` and writes the request bytes to memory at the returned pointer.
 4. Host calls `call_tool(req_ptr, req_len)`.
 5. The plugin returns a packed `i64`:
@@ -93,10 +93,19 @@ The host checks permissions against the **effective granted** permission set of 
 
 `WasmPlugin` validates the package metadata with the same contract validator as `mcp-lint` before loading, and requires `runtime = "wasm"`. A package directory must contain `manifest.entry` (e.g. `notes.wasm`) inside the package directory; absolute paths and `..` components are rejected.
 
+## SDK and compiled example
+
+`crates/assistant-wasm-sdk` provides:
+
+- `export_plugin!(handler)` macro generating the `alloc` / `dealloc` / `call_tool` exports
+- `host::call(capability, arguments)` / `host::call_with_capacity(...)` for the `sailfish.capability` import
+- re-exports of contract helpers/types (`parse_args`, `strict_schema`, `ToolResult`, `ToolError`, etc.)
+
+`examples/wasm-example-plugin` is a real Rust-compiled WASM package (`example` plugin) with `example_help`, `example_get` (`notes.get`) and `example_append` (`notes.append`). It builds to `package/example_plugin.wasm` + `package/metadata.json` + `mcp.toml`; `mcp-lint check <package-dir>` validates manifest/metadata match and artifact presence.
+
 ## Not yet implemented
 
 - WASI
-- Plugin SDK/export macros
 - Native fallback loader
-- Real compiled community plugin package (`mcp.toml` + metadata + wasm)
 - Multiple/async capability calls or streaming; v0 capability calls are synchronous request/response
+- General proc-macro derive SDK (current SDK is an export/capability helper + manual metadata function)

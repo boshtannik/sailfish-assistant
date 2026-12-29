@@ -1,0 +1,17 @@
+[package]
+name = "example-plugin"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Example Rust-compiled WASM MCP plugin using host capabilities"
+
+[lib]
+name = "example_plugin"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+assistant-contract.workspace = true
+assistant-wasm-sdk.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true

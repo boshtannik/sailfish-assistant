@@ -57,11 +57,12 @@
 - [x] WASM plugin loader prototype (`wasmi`): load module, call tool, validate `ToolResult`, fuel metering, limits, trap handling
 - [x] Shared host capabilities crate (`assistant-capabilities`) for timers/notes
 - [x] Host capability bridge/imports for WASM plugins (`sailfish.capability`), effective-grant permission checks, write output-buffer preflight
-- [ ] Rust plugin SDK/macros for typed tools + metadata/help + WASM exports
-- [ ] Compile a real example WASM plugin from Rust and run it end-to-end
-- [ ] Package-dir loading (`mcp.toml` + metadata + `.wasm`) in `mcp-lint` and host install flow
+- [x] WASM SDK helper crate (`assistant-wasm-sdk`): `export_plugin!`, host capability helper, contract re-exports
+- [x] Real compiled Rust→WASM example plugin (`examples/wasm-example-plugin`) with package + build script
+- [x] Package-dir loading (`mcp.toml` + metadata + artifact checks) in `mcp-lint`
+- [ ] Host/CLI package install flow: load package dir, run same validation, show badge, grant permissions, register plugin
+- [ ] Derive/proc-macro SDK for metadata/tool schemas (reduce manual boilerplate)
 - [ ] Native fallback manifest/runtime support
-- [ ] Example community plugin template
 - [ ] Multi-version contract registry in host/linter (only 0.1 exists now)
 
 ## Stage 3 — Sailfish OS

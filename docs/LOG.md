@@ -87,3 +87,15 @@ Reviewed the docs as a new project member and adjusted:
   - keeps ABI v0 exports unchanged; modules without capability calls still work
 - Added 3 WASM capability tests: note read through WASM/core integration, permission grant enforcement, unknown capability envelope.
 - Full workspace: **40 tests passing**, clippy clean. Updated `docs/WASM_ABI.md`, roadmap, decisions (D-025), README, TODO.
+
+## 2026-12-29 — WASM SDK, compiled example plugin, package directory validation
+
+- Added `crates/assistant-wasm-sdk`:
+  - `export_plugin!(handler)` macro generating `alloc` / `dealloc` / `call_tool`
+  - `host::call` / `host::call_with_capacity` wrapping the `sailfish.capability` import
+  - re-exports contract types/helpers
+- Added `examples/wasm-example-plugin`: Rust `cdylib` compiled to `wasm32-unknown-unknown`, with `example_help` (generated docs), `example_get` (`notes.get`), `example_append` (`notes.append`); `build_package.sh` produces `package/mcp.toml`, `metadata.json`, `example_plugin.wasm` (~353 KB).
+- `mcp-lint` now validates package directories: parses `mcp.toml`, checks manifest equality with `metadata.json`, verifies artifact/bins paths stay relative and exist. Single-file metadata validation still works.
+- Tested compiled example package through `assistant-wasm` + `PluginRegistry` + `Core`: reads note, appends note, generates help docs, and denies calls without grant.
+- Raised default WASM fuel per call from 1,000,000 to 10,000,000 (generated help/docs at runtime exceeded 1M; runaway-loop test still traps with low configured fuel).
+- Full workspace: **44 tests passing** (1 doc test ignored), clippy clean. Updated docs/README/roadmap/decisions (D-026)/TODO.

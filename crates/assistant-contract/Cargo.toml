@@ -9,3 +9,4 @@ description = "Contract types, validation and help/doc generation for Sailfish A
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+toml.workspace = true

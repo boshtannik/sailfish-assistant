@@ -1,10 +1,11 @@
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use assistant_contract::{
-    has_errors, render_markdown_docs, validate_package, Diagnostic, PackageMetadata, Severity,
+    has_errors, render_markdown_docs, validate_package, Diagnostic, Manifest, PackageMetadata,
+    Runtime, Severity,
 };
 use clap::{Parser, Subcommand};
 use serde_json::json;
@@ -121,13 +122,73 @@ fn run() -> Result<bool> {
 }
 
 fn load_package(path: &Path) -> Result<PackageMetadata> {
-    let file = if path.is_dir() {
-        path.join("metadata.json")
-    } else {
-        path.to_path_buf()
-    };
-    let text = fs::read_to_string(&file).with_context(|| format!("reading {}", file.display()))?;
-    serde_json::from_str(&text).with_context(|| format!("parsing {}", file.display()))
+    if path.is_dir() {
+        return load_package_dir(path);
+    }
+    let text = fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))
+}
+
+fn load_package_dir(dir: &Path) -> Result<PackageMetadata> {
+    let manifest_path = dir.join("mcp.toml");
+    let manifest_text = fs::read_to_string(&manifest_path)
+        .with_context(|| format!("reading {}", manifest_path.display()))?;
+    let manifest = Manifest::from_toml_str(&manifest_text)
+        .with_context(|| format!("parsing {}", manifest_path.display()))?;
+
+    let metadata_path = dir.join("metadata.json");
+    let metadata_text = fs::read_to_string(&metadata_path)
+        .with_context(|| format!("reading {}", metadata_path.display()))?;
+    let metadata: PackageMetadata = serde_json::from_str(&metadata_text)
+        .with_context(|| format!("parsing {}", metadata_path.display()))?;
+
+    if metadata.manifest != manifest {
+        bail!("manifest in mcp.toml does not match manifest in metadata.json");
+    }
+    verify_artifacts(&manifest, dir)?;
+    Ok(metadata)
+}
+
+fn verify_artifacts(manifest: &Manifest, dir: &Path) -> Result<()> {
+    match manifest.runtime {
+        Runtime::Wasm => {
+            let entry = manifest
+                .entry
+                .as_deref()
+                .context("wasm package has no entry in mcp.toml")?;
+            let relative = safe_relative_path(entry)?;
+            let artifact = dir.join(relative);
+            if !artifact.is_file() {
+                bail!("missing wasm artifact `{}`", artifact.display());
+            }
+        }
+        Runtime::Native => {
+            for (arch, bin) in &manifest.bins {
+                let relative = safe_relative_path(bin)?;
+                let artifact = dir.join(relative);
+                if !artifact.is_file() {
+                    bail!(
+                        "missing native artifact for `{arch}`: `{}`",
+                        artifact.display()
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn safe_relative_path(path: &str) -> Result<&Path> {
+    let relative = Path::new(path);
+    if relative.as_os_str().is_empty()
+        || relative.is_absolute()
+        || relative
+            .components()
+            .any(|component| !matches!(component, Component::Normal(_)))
+    {
+        bail!("artifact path must be a relative path without `..`: `{path}`");
+    }
+    Ok(relative)
 }
 
 fn badge(metadata: &PackageMetadata, ok: bool) -> String {

@@ -43,6 +43,11 @@ pub struct Manifest {
 }
 
 impl Manifest {
+    /// Parse `mcp.toml` manifest text with the strict manifest schema.
+    pub fn from_toml_str(input: &str) -> Result<Self, toml::de::Error> {
+        toml::from_str(input)
+    }
+
     pub fn new(
         id: impl Into<String>,
         name: impl Into<String>,

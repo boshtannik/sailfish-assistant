@@ -1,0 +1,105 @@
+{
+  "manifest": {
+    "contract": "0.1",
+    "id": "example",
+    "name": "Example WASM Plugin",
+    "version": "0.1.0",
+    "description": "Example Rust-compiled WASM plugin that reads and appends notes through host capabilities.",
+    "license": "MIT",
+    "runtime": "wasm",
+    "entry": "example_plugin.wasm",
+    "architectures": [
+      "wasm32"
+    ],
+    "permissions": [
+      "notes.read",
+      "notes.write"
+    ]
+  },
+  "tools": [
+    {
+      "name": "example_help",
+      "description": "Show generated usage documentation for this example plugin.",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "tool": {
+            "description": "Optional tool name (`example_get` or `example_append`) to filter docs.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "title": "HelpArgs",
+        "type": "object"
+      },
+      "risk": "read",
+      "permissions": [],
+      "read_only": true,
+      "destructive": false,
+      "idempotent": true,
+      "open_world": false
+    },
+    {
+      "name": "example_get",
+      "description": "Read a note by id through the host notes.get capability.",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "Note id to read through the host `notes.get` capability.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "GetArgs",
+        "type": "object"
+      },
+      "risk": "read",
+      "permissions": [
+        "notes.read"
+      ],
+      "read_only": true,
+      "destructive": false,
+      "idempotent": true,
+      "open_world": false
+    },
+    {
+      "name": "example_append",
+      "description": "Append text to a note through the host notes.append capability.",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "Note id to append to through the host `notes.append` capability.",
+            "type": "string"
+          },
+          "text": {
+            "description": "Text appended to the note.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "text"
+        ],
+        "title": "AppendArgs",
+        "type": "object"
+      },
+      "risk": "write",
+      "permissions": [
+        "notes.write"
+      ],
+      "read_only": false,
+      "destructive": false,
+      "idempotent": false,
+      "open_world": false
+    }
+  ]
+}

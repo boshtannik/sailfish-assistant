@@ -2,7 +2,7 @@
 
 Status: 2026-12-29. Legend: `[x]` done, `[~]` in progress / partial, `[ ]` planned.
 
-**Current position:** Stage 2 in progress — WASM runtime, fuel metering and host capability bridge (timers/notes) work; next is the plugin SDK/macros + real compiled example plugin/package flow. The local LLM is currently reached through a **local OpenAI-compatible HTTP server**, not an embedded inference library; embedded inference is Stage 3.
+**Current position:** Stage 2 in progress — WASM runtime, host capability bridge, SDK exports, and a real compiled Rust→WASM example package work; package directories validate with `mcp-lint`. Next is wiring package-dir loading/install badge into the host/CLI and then moving toward Stage 3 (local model benchmarking / embedded backend). The local LLM is currently reached through a **local OpenAI-compatible HTTP server**, not an embedded inference library.
 
 ## Stage 0 — Foundation and contracts
 
@@ -10,8 +10,9 @@ Status: 2026-12-29. Legend: `[x]` done, `[~]` in progress / partial, `[ ]` plann
 - [x] MCP contract v0.1 draft (`docs/MCP_CONTRACT.md`)
 - [x] Strict `mcp-lint` validation, generated docs, badge output (`check`, `docs`, `badge`, `--format json`)
 - [x] Multi-version contract policy recorded (D-017; only 0.1 exists now)
+- [x] Package layout `mcp.toml` + generated metadata (`metadata.json`) loading in `mcp-lint` (manifest equality + artifact checks)
 - [ ] Freeze contract v0.1 snapshot under `docs/contracts/0.1.md`
-- [ ] Package layout `mcp.toml` + generated metadata (`metadata.json`) loading in `mcp-lint` and host
+- [ ] Host/CLI package-dir loading and install-time badge in the running assistant
 
 ## Stage 1 — PC text prototype  ← mostly done
 
@@ -27,15 +28,17 @@ Status: 2026-12-29. Legend: `[x]` done, `[~]` in progress / partial, `[ ]` plann
 - [ ] Explicit prompt-injection regression test (tool output cannot bypass policy)
 - [ ] CLI/package install flow validating a downloaded package and showing the `mcp-lint` badge
 
-## Stage 2 — WASM plugin runtime and tooling  ← just started
+## Stage 2 — WASM plugin runtime and tooling  ← in progress
 
 - [x] `wasmi` runtime prototype (`crates/assistant-wasm`): load module, call tool, parse `ToolResult`, fuel metering, trap isolation
 - [x] WASM ABI v0 prototype (`docs/WASM_ABI.md`): exported `memory`, `alloc`, `dealloc`, `call_tool`
 - [x] Host capability imports/bridge for WASM plugins (`sailfish.capability`), shared `assistant-capabilities` backends for timers/notes, effective-grant permission checks
-- [ ] Rust plugin SDK/macros: typed tool definitions → metadata, help, WASM exports
-- [ ] Package directory loading + install-time `mcp-lint` validation/badge in the host
+- [x] WASM SDK helper crate: `export_plugin!` macro, host capability helper, contract re-exports (`assistant-wasm-sdk`)
+- [x] Real compiled Rust→WASM example plugin package (`examples/wasm-example-plugin`, 353 KB wasm + metadata + `mcp.toml`)
+- [x] `mcp-lint check/docs/badge` supports package directories (`mcp.toml` + `metadata.json` + artifact; mismatch/missing artifact rejected)
+- [ ] Host/CLI package install flow: load package dir, validate with same checks, show badge, grant permissions, register plugin
+- [ ] Proc-macro/derive SDK to reduce manual metadata boilerplate
 - [ ] Native fallback loader (per-architecture binaries)
-- [ ] Example community WASM plugin compiled from Rust and template
 - [ ] Multi-version contract/validator registry tests
 
 ## Stage 3 — On-device / embedded LLM backend  ← planned

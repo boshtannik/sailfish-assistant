@@ -7,8 +7,10 @@ members = [
     "crates/assistant-plugins",
     "crates/assistant-llm",
     "crates/assistant-wasm",
+    "crates/assistant-wasm-sdk",
     "crates/mcp-lint",
     "crates/assistant-cli",
+    "examples/wasm-example-plugin",
 ]
 
 [workspace.package]
@@ -24,6 +26,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
 thiserror = "2"
+toml = "1"
 ureq = { version = "2.12", default-features = false, features = ["json"] }
 wasmi = "2"
 
@@ -32,3 +35,4 @@ assistant-core = { path = "crates/assistant-core" }
 assistant-capabilities = { path = "crates/assistant-capabilities" }
 assistant-plugins = { path = "crates/assistant-plugins" }
 assistant-llm = { path = "crates/assistant-llm" }
+assistant-wasm-sdk = { path = "crates/assistant-wasm-sdk" }

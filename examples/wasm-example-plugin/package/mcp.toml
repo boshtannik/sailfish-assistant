@@ -1,0 +1,10 @@
+contract = "0.1"
+id = "example"
+name = "Example WASM Plugin"
+version = "0.1.0"
+description = "Example Rust-compiled WASM plugin that reads and appends notes through host capabilities."
+license = "MIT"
+runtime = "wasm"
+entry = "example_plugin.wasm"
+architectures = ["wasm32"]
+permissions = ["notes.read", "notes.write"]

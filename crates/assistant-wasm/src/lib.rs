@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 use thiserror::Error;
 use wasmi::{Caller, Engine, Extern, Instance, Linker, Memory, Module, Store, TypedFunc};
 
-const DEFAULT_FUEL_PER_CALL: u64 = 1_000_000;
+const DEFAULT_FUEL_PER_CALL: u64 = 10_000_000;
 const DEFAULT_MAX_REQUEST_BYTES: usize = 1_048_576;
 const DEFAULT_MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 const HOST_MODULE: &str = "sailfish";

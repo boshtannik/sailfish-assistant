@@ -73,6 +73,10 @@ cargo run -p assistant-plugins --bin export_metadata -- target/metadata
 cargo run -p mcp-lint -- check target/metadata/notes.json
 cargo run -p mcp-lint -- badge target/metadata/notes.json
 cargo run -p mcp-lint -- docs target/metadata/notes.json --out target/docs/notes.md
+
+# Build and validate the compiled Rust→WASM example package
+./examples/wasm-example-plugin/build_package.sh
+cargo run -p mcp-lint -- check examples/wasm-example-plugin/package
 ```
 
 Current prototype layout:
@@ -82,8 +86,10 @@ Current prototype layout:
 - `crates/assistant-capabilities` — shared `TimerStore`/`NotesStore`/`HostCapabilities` used by built-in and WASM plugins
 - `crates/assistant-plugins` — `timers` (in-memory PC backend) and `notes` (plain `.txt` files) metadata/tool wrappers
 - `crates/assistant-llm` — local OpenAI-compatible `/v1/chat/completions` adapter with tool-call support, loopback-only
-- `crates/assistant-wasm` — `wasmi` sandboxed WASM plugin runtime prototype (ABI v0 + `sailfish.capability` host import)
-- `crates/mcp-lint` — strict contract checker, badge printer, docs generator
+- `crates/assistant-wasm` — `wasmi` sandboxed WASM plugin runtime (ABI v0 + `sailfish.capability` host import)
+- `crates/assistant-wasm-sdk` — Rust SDK helpers: `export_plugin!` macro, host capability helper, contract re-exports
+- `examples/wasm-example-plugin` — compiled Rust→WASM example package (`example_get`/`example_append` via notes capabilities)
+- `crates/mcp-lint` — strict contract checker, badge printer, docs generator, package-directory validation
 - `crates/assistant-cli` — interactive text CLI + scripted demo; deterministic dev model or `--llm-model` for a local server
 
 **Note:** The built-in `timers` and `notes` plugins currently run in-process and are described with `runtime = "wasm"` metadata as the target packaging model. The WASM loader/ABI and a real local LLM adapter are the next Stage 1/2 pieces.
