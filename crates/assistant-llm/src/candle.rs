@@ -37,7 +37,7 @@ Example: User: Set a timer for 5 minutes.\n\
 Assistant: {\"type\":\"tool_call\",\"name\":\"timers_create\",\"arguments\":{\"title\":\"Timer\",\"duration_seconds\":300}}\n\
 Tool result: {\"ok\":true,\"data\":{\"timer\":{\"id\":\"timed:1\"}}}\n\
 Assistant: {\"type\":\"reply\",\"text\":\"Timer set.\"}\n\
-Use tools for actions; never claim success without a tool call; ask if required info is missing; answer in the user's latest language; keep replies short.";
+Use tools for actions; never claim success without a tool call; ask if required info is missing; answer in English; keep replies short.";
 
 #[derive(Debug, Error)]
 pub enum CandleSetupError {

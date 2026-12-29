@@ -1,10 +1,8 @@
-//! Deterministic command fast path for common assistant actions in Russian and English.
+//! English-only deterministic command fast path for the initial PoC (D-044/D-045).
 //!
-//! This is an explicit, documented first-class layer (D-044), not a hidden model
-//! fallback: recognized timer/note commands, read-latest-note, unsupported note
-//! deletion replies and time/date questions are handled directly and still call
-//! the real MCP tools through Core. Everything else falls through to the selected
-//! on-device LLM for free-form conversation.
+//! Recognized timer/note/time/date commands call the real MCP tools through Core
+//! and never invoke the LLM. Free-form requests fall through to the selected model.
+//! Other languages are intentionally deferred for this PoC.
 
 use assistant_core::ModelAction;
 use assistant_plugins::BuiltinTool;
@@ -16,139 +14,88 @@ const FIELD_ID: &str = "id";
 const FIELD_BODY: &str = "body";
 const FIELD_QUERY: &str = "query";
 
-/// True when the user wants the most recently created note read aloud.
-/// Matches Russian and English phrasings without a numeric note id.
-pub fn is_read_last_note(text: &str) -> bool {
-    let lower = text.to_lowercase().replace('ё', "е");
-    let has_note = lower.contains("заметк") || lower.contains("записк") || lower.contains("note");
-    if !has_note || is_delete_notes_request(text) {
-        return false;
-    }
-    let has_read = [
-        "прочита",
-        "почита",
-        "прочти",
-        "зачита",
-        "читай",
-        "перескажи",
-        "озвуч",
-        "скажи",
-        "покажи",
-        "открой",
-        "tell me",
-        "read",
-        "speak",
-        "say",
-        "play",
-        "what's",
-        "what is",
-        "show",
-    ]
-    .iter()
-    .any(|word| lower.contains(word));
-    let has_last = ["последн", "last", "latest", "newest", "свеж"]
-        .iter()
-        .any(|word| lower.contains(word));
-    let has_any_digit = text.chars().any(|c| c.is_ascii_digit())
-        || [
-            "один",
-            "два",
-            "три",
-            "четыре",
-            "пять",
-            "шесть",
-            "семь",
-            "восемь",
-            "девять",
-            "десять",
-        ]
-        .iter()
-        .any(|word| {
-            lower
-                .split(|c: char| !c.is_alphabetic())
-                .any(|w| w == *word)
-        });
-    has_read && (has_last || !has_any_digit)
-}
-
-/// True when the user asks to delete/remove one or more notes.
-pub fn is_delete_notes_request(text: &str) -> bool {
-    let lower = text.to_lowercase().replace('ё', "е");
-    let has_note = lower.contains("заметк") || lower.contains("записк") || lower.contains("note");
-    if !has_note {
-        return false;
-    }
-    [
-        "удали",
-        "удалить",
-        "сотри",
-        "стереть",
-        "убери",
-        "убрать",
-        "delete",
-        "remove",
-        "erase",
-    ]
-    .iter()
-    .any(|word| lower.contains(word))
-}
-
-/// Small deterministic informational queries that do not need a model or a tool.
+/// Exact local time/date questions answered without a model or tool.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QuickReply {
     Time,
     Date,
 }
 
-/// Recognize exact local time/date questions without fuzzy phrase matching.
 pub fn quick_reply(text: &str) -> Option<QuickReply> {
-    let lower = text
-        .trim()
-        .to_lowercase()
-        .replace('ё', "е")
-        .replace(['-', '–', '—'], " ");
+    let lower = text.trim().to_lowercase().replace(['-', '–', '—'], " ");
     let normalized = lower.split_whitespace().collect::<Vec<_>>().join(" ");
     let trimmed = normalized.trim_matches(|c: char| c.is_ascii_punctuation() || c == '…');
     match trimmed {
-        "который час"
-        | "сколько времени"
-        | "который сейчас час"
-        | "текущее время"
-        | "время"
-        | "what time is it"
+        "what time is it"
+        | "what time is it now"
         | "what's the time"
         | "what is the time"
         | "current time"
         | "time now"
         | "tell me the time"
         | "time" => Some(QuickReply::Time),
-        "какое сегодня число"
-        | "какое число"
-        | "какая сегодня дата"
-        | "какая дата"
-        | "какой сегодня день"
-        | "какой день"
-        | "сегодняшняя дата"
-        | "what date is it"
+        "what date is it"
         | "what's the date"
         | "what is the date"
+        | "what's today's date"
         | "today's date"
+        | "today date"
         | "current date"
-        | "what day is it" => Some(QuickReply::Date),
+        | "what day is it"
+        | "what day is today" => Some(QuickReply::Date),
         _ => None,
     }
 }
 
-/// Parse a natural-language command into a tool call, if it is unambiguous.
+/// True when the user wants the most recently created note read aloud (no id).
+pub fn is_read_last_note(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    let words: Vec<&str> = lower.split(|c: char| !c.is_alphabetic()).collect();
+    let has_word = |word: &str| words.contains(&word);
+    let has_note = has_word("note") || has_word("notes");
+    if !has_note || is_delete_notes_request(text) {
+        return false;
+    }
+    let has_read = has_word("read")
+        || has_word("speak")
+        || has_word("say")
+        || has_word("play")
+        || has_word("show")
+        || has_word("open")
+        || lower.contains("tell me")
+        || lower.contains("what's")
+        || lower.contains("what is")
+        || lower.contains("give me");
+    let has_last = has_word("last") || has_word("latest") || has_word("newest");
+    let has_any_digit = text.chars().any(|c| c.is_ascii_digit())
+        || [
+            "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+        ]
+        .iter()
+        .any(|word| has_word(word));
+    has_read && (has_last || !has_any_digit)
+}
+
+/// True when the user asks to delete/remove one or more notes.
+pub fn is_delete_notes_request(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    if !lower.contains("note") {
+        return false;
+    }
+    ["delete", "remove", "erase", "clear"]
+        .iter()
+        .any(|word| lower.contains(word))
+}
+
+/// Parse an unambiguous English command into a tool call.
 pub fn parse(text: &str) -> Option<ModelAction> {
     let raw = text.trim();
     if raw.is_empty() {
         return None;
     }
-    let lower = raw.to_lowercase().replace('ё', "е");
+    let lower = raw.to_lowercase();
     let trimmed = lower.trim();
 
-    // Existing compact English commands remain supported.
     if let Some(action) = parse_compact_notes(raw, trimmed) {
         return Some(action);
     }
@@ -158,84 +105,35 @@ pub fn parse(text: &str) -> Option<ModelAction> {
 
     if matches!(
         trimmed,
-        "timers"
-            | "list timers"
-            | "show timers"
-            | "my timers"
-            | "таймеры"
-            | "список таймеров"
-            | "мои таймеры"
-            | "покажи таймеры"
-            | "показать таймеры"
+        "timers" | "list timers" | "show timers" | "my timers"
     ) {
         return Some(call(BuiltinTool::TimersList, json!({})));
     }
-    if matches!(
-        trimmed,
-        "help timers" | "timer help" | "помощь таймеры" | "помощь по таймерам"
-    ) {
+    if matches!(trimmed, "help timers" | "timer help") {
         return Some(call(BuiltinTool::TimersHelp, json!({})));
     }
-    if let Some(rest) = rest_after_phrase(
-        raw,
-        trimmed,
-        &[
-            "timer cancel",
-            "cancel timer",
-            "отмени таймер",
-            "отменить таймер",
-            "удали таймер",
-            "удалить таймер",
-            "убери таймер",
-        ],
-    ) {
+    if let Some(rest) = rest_after_phrase(raw, trimmed, &["timer cancel", "cancel timer"]) {
         let id = trim_id(rest);
         if !id.is_empty() {
             return Some(call(BuiltinTool::TimersCancel, json!({ FIELD_ID: id })));
         }
     }
-    if let Some(rest) = rest_after_phrase(
-        raw,
-        trimmed,
-        &["timer get", "покажи таймер", "статус таймера"],
-    ) {
+    if let Some(rest) =
+        rest_after_phrase(raw, trimmed, &["timer get", "show timer", "timer status"])
+    {
         let id = trim_id(rest);
         if !id.is_empty() {
             return Some(call(BuiltinTool::TimersGet, json!({ FIELD_ID: id })));
         }
     }
 
-    if matches!(
-        trimmed,
-        "notes"
-            | "list notes"
-            | "show notes"
-            | "заметки"
-            | "список заметок"
-            | "мои заметки"
-            | "покажи заметки"
-            | "показать заметки"
-    ) {
+    if matches!(trimmed, "notes" | "list notes" | "show notes" | "my notes") {
         return Some(call(BuiltinTool::NotesList, json!({})));
     }
-    if matches!(
-        trimmed,
-        "help notes" | "notes help" | "помощь заметки" | "помощь по заметкам"
-    ) {
+    if matches!(trimmed, "help notes" | "notes help") {
         return Some(call(BuiltinTool::NotesHelp, json!({})));
     }
-    if let Some(rest) = rest_after_phrase(
-        raw,
-        trimmed,
-        &[
-            "notes search",
-            "search notes",
-            "найди заметку",
-            "найти заметку",
-            "найди в заметках",
-            "поиск заметок",
-        ],
-    ) {
+    if let Some(rest) = rest_after_phrase(raw, trimmed, &["notes search", "search notes"]) {
         let query = rest.trim();
         if !query.is_empty() {
             return Some(call(
@@ -244,16 +142,7 @@ pub fn parse(text: &str) -> Option<ModelAction> {
             ));
         }
     }
-    if let Some(rest) = rest_after_phrase(
-        raw,
-        trimmed,
-        &[
-            "note get",
-            "покажи заметку",
-            "открой заметку",
-            "прочитай заметку",
-        ],
-    ) {
+    if let Some(rest) = rest_after_phrase(raw, trimmed, &["note get", "show note"]) {
         let id = trim_id(rest);
         if !id.is_empty() {
             return Some(call(BuiltinTool::NotesGet, json!({ FIELD_ID: id })));
@@ -264,38 +153,33 @@ pub fn parse(text: &str) -> Option<ModelAction> {
         trimmed,
         &[
             "note new",
+            "create a note",
+            "create the note",
             "create note",
-            "создай заметку",
-            "создать заметку",
-            "новая заметка",
-            "новую заметку",
-            "запиши заметку",
-            "записать заметку",
-            "добавь заметку",
-            "добавить заметку",
-            "сделай заметку",
-            "напиши заметку",
-            "сохрани заметку",
-            "заметка",
-            "заметку",
-            "запомни",
-            "запиши",
+            "new note",
+            "write a note",
+            "write the note",
+            "write note",
+            "make a note",
+            "make note",
+            "save a note",
+            "save note",
+            "add a note",
+            "add note",
+            "take a note",
+            "take note",
+            "remember",
             "note",
         ],
     ) {
         let body = rest
             .trim()
-            .trim_matches(|c: char| c == ':' || c == '—' || c == '-')
+            .trim_matches(|c: char| c == ':' || c == '—' || c == '-' || c == ',')
             .trim();
         let body = body
             .strip_prefix("to ")
-            .or_else(|| body.strip_prefix("о "))
-            .or_else(|| body.strip_prefix("про "))
-            .or_else(|| body.strip_prefix("в заметке "))
-            .or_else(|| body.strip_prefix("в заметку "))
-            .or_else(|| body.strip_prefix("в заметки "))
-            .or_else(|| body.strip_prefix("заметке "))
-            .or_else(|| body.strip_prefix("заметку "))
+            .or_else(|| body.strip_prefix("about "))
+            .or_else(|| body.strip_prefix("that "))
             .unwrap_or(body)
             .trim();
         let body = clean_note_body(body);
@@ -303,16 +187,7 @@ pub fn parse(text: &str) -> Option<ModelAction> {
             return Some(call(BuiltinTool::NotesCreate, json!({ FIELD_BODY: body })));
         }
     }
-    if let Some(rest) = rest_after_phrase(
-        raw,
-        trimmed,
-        &[
-            "note append",
-            "допиши к заметке",
-            "добавь к заметке",
-            "дописать к заметке",
-        ],
-    ) {
+    if let Some(rest) = rest_after_phrase(raw, trimmed, &["note append", "append to note"]) {
         if let Some((id, body)) = split_append(rest) {
             return Some(call(
                 BuiltinTool::NotesAppend,
@@ -323,7 +198,7 @@ pub fn parse(text: &str) -> Option<ModelAction> {
 
     if let Some((duration_seconds, title_end)) = parse_duration(&lower) {
         if is_timer_request(trimmed) {
-            let title = extract_title(raw, title_end, has_cyrillic(raw));
+            let title = extract_title(raw, title_end);
             return Some(call(
                 BuiltinTool::TimersCreate,
                 json!({
@@ -334,35 +209,6 @@ pub fn parse(text: &str) -> Option<ModelAction> {
         }
     }
 
-    None
-}
-
-fn clean_note_body(text: &str) -> &str {
-    let trimmed = text
-        .trim()
-        .trim_matches(|c: char| c == ':' || c == '—' || c == '–' || c == '-')
-        .trim();
-    strip_quoted(trimmed).unwrap_or(trimmed)
-}
-
-fn strip_quoted(text: &str) -> Option<&str> {
-    let trimmed = text.trim();
-    for (open, close) in [('"', '"'), ('«', '»'), ('“', '”'), ('„', '“'), ('\'', '\'')] {
-        if let Some(rest) = trimmed.strip_prefix(open) {
-            if let Some(inner) = rest.strip_suffix(close) {
-                return Some(inner.trim());
-            }
-            for punct in ['.', '!', '?'] {
-                if let Some(before_punct) = trimmed.strip_suffix(punct) {
-                    if let Some(rest) = before_punct.strip_prefix(open) {
-                        if let Some(inner) = rest.strip_suffix(close) {
-                            return Some(inner.trim());
-                        }
-                    }
-                }
-            }
-        }
-    }
     None
 }
 
@@ -397,7 +243,7 @@ fn parse_compact_notes(raw: &str, lower: &str) -> Option<ModelAction> {
     }
     if let Some(rest) = raw.get(9..) {
         if lower.starts_with("note new ") {
-            let body = rest.trim();
+            let body = clean_note_body(rest.trim());
             if !body.is_empty() {
                 return Some(call(BuiltinTool::NotesCreate, json!({ FIELD_BODY: body })));
             }
@@ -434,14 +280,13 @@ fn split_append(rest: &str) -> Option<(String, String)> {
 
 fn trim_id(rest: &str) -> String {
     rest.trim()
-        .trim_matches(|c: char| c == '.' || c == ',' || c == '!' || c == '?')
+        .trim_matches(|c: char| matches!(c, '.' | ',' | '!' | '?' | ';'))
         .trim_start_matches('#')
         .trim()
         .to_string()
 }
 
 /// Return the original-text remainder after a leading command phrase.
-/// The phrase must end at whitespace, punctuation or end of text.
 fn rest_after_phrase<'a>(raw: &'a str, lower: &str, phrases: &[&str]) -> Option<&'a str> {
     for phrase in phrases {
         if !lower.starts_with(phrase) {
@@ -462,17 +307,10 @@ fn rest_after_phrase<'a>(raw: &'a str, lower: &str, phrases: &[&str]) -> Option<
 }
 
 fn is_timer_request(trimmed: &str) -> bool {
-    trimmed.contains("таймер")
-        || trimmed.contains("timer")
-        || trimmed.starts_with("напомни")
-        || trimmed.starts_with("напомнить")
-        || trimmed.starts_with("remind me")
+    trimmed.contains("timer")
+        || trimmed.starts_with("remind")
         || trimmed.starts_with("set a timer")
         || trimmed.starts_with("set timer")
-}
-
-fn has_cyrillic(text: &str) -> bool {
-    text.chars().any(|c| ('\u{0400}'..='\u{04FF}').contains(&c))
 }
 
 /// Parse a duration expression, returning seconds and the byte position in the
@@ -482,7 +320,6 @@ fn parse_duration(lower: &str) -> Option<(u64, usize)> {
     let mut last_end: usize = 0;
     let mut found = false;
 
-    // Split while preserving byte offsets in `lower`.
     let mut spans = Vec::new();
     let bytes = lower.as_bytes();
     let mut i = 0;
@@ -495,8 +332,7 @@ fn parse_duration(lower: &str) -> Option<(u64, usize)> {
             i += 1;
         }
         if start < i {
-            let token = &lower[start..i];
-            spans.push((token, start, i));
+            spans.push((&lower[start..i], start, i));
         }
     }
 
@@ -505,14 +341,6 @@ fn parse_duration(lower: &str) -> Option<(u64, usize)> {
         let (raw_token, _start, end) = spans[idx];
         let token =
             raw_token.trim_matches(|c: char| c.is_ascii_punctuation() && c != ':' && c != '-');
-        if let Some(seconds) = parse_half_word(token) {
-            total = total.saturating_add(seconds);
-            last_end = end;
-            found = true;
-            idx += 1;
-            continue;
-        }
-        // Compact forms like 5s / 5m / 5h / 5min / 5sec.
         if let Some(seconds) = parse_compact_unit(token) {
             total = total.saturating_add(seconds);
             last_end = end;
@@ -541,7 +369,12 @@ fn parse_duration(lower: &str) -> Option<(u64, usize)> {
                 }
             }
             if let Some(mult) = unit_multiplier(next) {
-                total = total.saturating_add(number.saturating_mul(mult));
+                let amount = if token == "half" {
+                    mult / 2
+                } else {
+                    number.saturating_mul(mult)
+                };
+                total = total.saturating_add(amount);
                 last_end = next_end;
                 found = true;
                 idx += 2;
@@ -555,14 +388,6 @@ fn parse_duration(lower: &str) -> Option<(u64, usize)> {
         Some((total, last_end))
     } else {
         None
-    }
-}
-
-fn parse_half_word(token: &str) -> Option<u64> {
-    match token {
-        "полчаса" | "полчасика" => Some(1800),
-        "полминуты" | "полминутка" => Some(30),
-        _ => None,
     }
 }
 
@@ -581,46 +406,16 @@ fn parse_compact_unit(token: &str) -> Option<u64> {
 
 fn unit_multiplier(unit: &str) -> Option<u64> {
     let u = unit.to_lowercase();
-    if matches!(
-        u.as_str(),
-        "с" | "сек"
-            | "секунда"
-            | "секунду"
-            | "секунды"
-            | "секунд"
-            | "s"
-            | "sec"
-            | "secs"
-            | "second"
-            | "seconds"
-    ) {
+    if matches!(u.as_str(), "s" | "sec" | "secs" | "second" | "seconds") {
         return Some(1);
     }
-    if matches!(
-        u.as_str(),
-        "м" | "мин"
-            | "минута"
-            | "минуту"
-            | "минуты"
-            | "минут"
-            | "m"
-            | "min"
-            | "mins"
-            | "minute"
-            | "minutes"
-    ) {
+    if matches!(u.as_str(), "m" | "min" | "mins" | "minute" | "minutes") {
         return Some(60);
     }
-    if matches!(
-        u.as_str(),
-        "ч" | "час" | "часа" | "часов" | "h" | "hr" | "hrs" | "hour" | "hours"
-    ) {
+    if matches!(u.as_str(), "h" | "hr" | "hrs" | "hour" | "hours") {
         return Some(3600);
     }
-    if matches!(
-        u.as_str(),
-        "день" | "дня" | "дней" | "сутки" | "суток" | "day" | "days"
-    ) {
+    if matches!(u.as_str(), "day" | "days") {
         return Some(86_400);
     }
     None
@@ -635,57 +430,83 @@ fn parse_number(token: &str) -> Option<u64> {
     }
     let word = token.trim_matches(|c: char| c.is_ascii_punctuation());
     let value = match word {
-        "ноль" | "zero" => 0,
-        "один" | "одна" | "одну" | "одно" | "one" => 1,
-        "два" | "две" | "two" => 2,
-        "три" | "three" => 3,
-        "четыре" | "four" => 4,
-        "пять" | "five" => 5,
-        "шесть" | "six" => 6,
-        "семь" | "seven" => 7,
-        "восемь" | "eight" => 8,
-        "девять" | "nine" => 9,
-        "десять" | "ten" => 10,
-        "одиннадцать" | "eleven" => 11,
-        "двенадцать" | "twelve" => 12,
-        "тринадцать" | "thirteen" => 13,
-        "четырнадцать" | "fourteen" => 14,
-        "пятнадцать" | "fifteen" => 15,
-        "шестнадцать" | "sixteen" => 16,
-        "семнадцать" | "seventeen" => 17,
-        "восемнадцать" | "eighteen" => 18,
-        "девятнадцать" | "nineteen" => 19,
-        "двадцать" | "twenty" => 20,
-        "тридцать" | "thirty" => 30,
-        "сорок" | "forty" => 40,
-        "пятьдесят" | "fifty" => 50,
-        "шестьдесят" | "sixty" => 60,
+        "zero" => 0,
+        "one" => 1,
+        "two" => 2,
+        "three" => 3,
+        "four" => 4,
+        "five" => 5,
+        "six" => 6,
+        "seven" => 7,
+        "eight" => 8,
+        "nine" => 9,
+        "ten" => 10,
+        "eleven" => 11,
+        "twelve" => 12,
+        "thirteen" => 13,
+        "fourteen" => 14,
+        "fifteen" => 15,
+        "sixteen" => 16,
+        "seventeen" => 17,
+        "eighteen" => 18,
+        "nineteen" => 19,
+        "twenty" => 20,
+        "thirty" => 30,
+        "forty" => 40,
+        "fifty" => 50,
+        "sixty" => 60,
         _ => return None,
     };
     Some(value)
 }
 
-fn extract_title(raw: &str, consumed_bytes: usize, cyrillic: bool) -> String {
-    // Map the byte offset in the lowercase copy back to the original string.
-    // Both strings have the same UTF-8 length for the languages we handle.
+fn extract_title(raw: &str, consumed_bytes: usize) -> String {
     let rest = raw
         .get(consumed_bytes..)
         .unwrap_or("")
         .trim()
-        .trim_matches(|c: char| c == '.' || c == ',' || c == '!' || c == '?' || c == ';');
+        .trim_matches(|c: char| matches!(c, '.' | ',' | '!' | '?' | ';'));
     let mut title = rest.trim_start_matches([':', '—', '-']).trim();
-    for filler in ["to ", "под названием ", "с названием ", "called ", "named "]
-    {
+    for filler in ["to ", "called ", "named "] {
         if let Some(stripped) = title.strip_prefix(filler) {
             title = stripped.trim();
             break;
         }
     }
     if title.is_empty() {
-        if cyrillic { "Таймер" } else { "Timer" }.to_string()
+        "Timer".to_string()
     } else {
         title.to_string()
     }
+}
+
+fn clean_note_body(text: &str) -> &str {
+    let trimmed = text
+        .trim()
+        .trim_matches(|c: char| c == ':' || c == '—' || c == '–' || c == '-')
+        .trim();
+    strip_quoted(trimmed).unwrap_or(trimmed)
+}
+
+fn strip_quoted(text: &str) -> Option<&str> {
+    let trimmed = text.trim();
+    for (open, close) in [('"', '"'), ('«', '»'), ('“', '”'), ('„', '“'), ('\'', '\'')] {
+        if let Some(rest) = trimmed.strip_prefix(open) {
+            if let Some(inner) = rest.strip_suffix(close) {
+                return Some(inner.trim());
+            }
+            for punct in ['.', '!', '?'] {
+                if let Some(before_punct) = trimmed.strip_suffix(punct) {
+                    if let Some(rest) = before_punct.strip_prefix(open) {
+                        if let Some(inner) = rest.strip_suffix(close) {
+                            return Some(inner.trim());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    None
 }
 
 fn call(tool: BuiltinTool, arguments: Value) -> ModelAction {
@@ -707,117 +528,98 @@ mod tests {
     }
 
     #[test]
-    fn parses_russian_timer_request() {
-        let (name, args) = tool_call("поставь таймер на 5 секунд.");
+    fn parses_timer_commands() {
+        let (name, args) = tool_call("set a timer for 5 seconds.");
         assert_eq!(name, "timers_create");
         assert_eq!(args["duration_seconds"], 5);
-        assert_eq!(args["title"], "Таймер");
-    }
-
-    #[test]
-    fn parses_polite_typo_variant_with_duration() {
-        let (name, args) = tool_call("Поставьте таймер на 5 секунд.");
-        assert_eq!(name, "timers_create");
-        assert_eq!(args["duration_seconds"], 5);
-    }
-
-    #[test]
-    fn parses_word_numbers_and_compound_duration() {
-        let (name, args) = tool_call("поставь таймер на одну минуту и 30 секунд");
-        assert_eq!(name, "timers_create");
-        assert_eq!(args["duration_seconds"], 90);
-        let (_, args) = tool_call("напомни через десять минут позвонить маме");
-        assert_eq!(args["duration_seconds"], 600);
-        assert_eq!(args["title"], "позвонить маме");
-    }
-
-    #[test]
-    fn parses_english_timer_and_compact_form() {
+        assert_eq!(args["title"], "Timer");
         let (_, args) = tool_call("set a timer for two minutes to boil water");
         assert_eq!(args["duration_seconds"], 120);
         assert_eq!(args["title"], "boil water");
+        let (_, args) = tool_call("remind me in half an hour to call mom");
+        assert_eq!(args["duration_seconds"], 1800);
+        assert_eq!(args["title"], "call mom");
         let (_, args) = tool_call("timer 300 Tea break");
         assert_eq!(args["duration_seconds"], 300);
         assert_eq!(args["title"], "Tea break");
-        let (_, args) = tool_call("timer 5m чай");
+        let (_, args) = tool_call("timer 5m tea");
         assert_eq!(args["duration_seconds"], 300);
-        assert_eq!(args["title"], "чай");
+        let (name, args) = tool_call("cancel timer 42");
+        assert_eq!(name, "timers_cancel");
+        assert_eq!(args["id"], "42");
+        assert_eq!(tool_call("timers").0, "timers_list");
+        assert_eq!(tool_call("help timers").0, "timers_help");
     }
 
     #[test]
-    fn parses_russian_notes_and_lists() {
-        let (name, _) = tool_call("таймеры");
-        assert_eq!(name, "timers_list");
-        let (name, args) = tool_call("создай заметку: купить молоко");
+    fn parses_note_commands_and_quotes() {
+        let (name, _) = tool_call("notes");
+        assert_eq!(name, "notes_list");
+        let (name, args) = tool_call("create note: buy milk");
         assert_eq!(name, "notes_create");
-        assert_eq!(args["body"], "купить молоко");
-        let (name, args) = tool_call("найди заметку молоко");
-        assert_eq!(name, "notes_search");
-        assert_eq!(args["query"], "молоко");
-        let (name, args) = tool_call("отмени таймер 42");
-        assert_eq!(name, "timers_cancel");
-        assert_eq!(args["id"], "42");
-        let (name, args) = tool_call("Note buy chips");
-        assert_eq!(name, "notes_create");
-        assert_eq!(args["body"], "buy chips");
+        assert_eq!(args["body"], "buy milk");
         let (name, args) = tool_call("Note to buy bread");
         assert_eq!(name, "notes_create");
         assert_eq!(args["body"], "buy bread");
-        let (name, args) = tool_call("заметка купить хлеб");
+        let (name, args) = tool_call("Write note \"Buy tires\".");
         assert_eq!(name, "notes_create");
-        assert_eq!(args["body"], "купить хлеб");
-        let (name, args) = tool_call("запомни купить хлеб");
+        assert_eq!(args["body"], "Buy tires");
+        let (name, args) = tool_call("write a note to buy the bread in the shop.");
         assert_eq!(name, "notes_create");
-        assert_eq!(args["body"], "купить хлеб");
-        let (name, args) = tool_call("Запиши в заметке купить хлеб.");
+        assert_eq!(args["body"], "buy the bread in the shop.");
+        let (name, args) = tool_call("write a note to buy the bread and chips");
         assert_eq!(name, "notes_create");
-        assert_eq!(args["body"], "купить хлеб.");
-        let (name, args) = tool_call("Запиши \"Купить покрышки\".");
+        assert_eq!(args["body"], "buy the bread and chips");
+        let (name, args) = tool_call("remember buy milk");
         assert_eq!(name, "notes_create");
-        assert_eq!(args["body"], "Купить покрышки");
-        let (name, args) = tool_call("Запиши «Купить покрышки»");
-        assert_eq!(name, "notes_create");
-        assert_eq!(args["body"], "Купить покрышки");
+        assert_eq!(args["body"], "buy milk");
+        let (name, args) = tool_call("search notes milk");
+        assert_eq!(name, "notes_search");
+        assert_eq!(args["query"], "milk");
+        let (name, args) = tool_call("note get 12");
+        assert_eq!(name, "notes_get");
+        assert_eq!(args["id"], "12");
+        let (name, args) = tool_call("note append 12 | eggs");
+        assert_eq!(name, "notes_append");
+        assert_eq!(args["id"], "12");
+        assert_eq!(args["body"], "eggs");
+        assert_eq!(tool_call("help notes").0, "notes_help");
     }
 
     #[test]
-    fn recognizes_time_and_date_questions_only() {
-        assert_eq!(quick_reply("Который час?"), Some(QuickReply::Time));
-        assert_eq!(quick_reply("Который сейчас-час."), Some(QuickReply::Time));
-        assert_eq!(quick_reply("what time is it?"), Some(QuickReply::Time));
-        assert_eq!(quick_reply("Какое сегодня число?"), Some(QuickReply::Date));
-        assert_eq!(quick_reply("what's the date?"), Some(QuickReply::Date));
-        assert_eq!(quick_reply("поставь таймер на 5 минут"), None);
-        assert_eq!(quick_reply("расскажи что-нибудь"), None);
-    }
-
-    #[test]
-    fn detects_read_last_note_requests() {
-        assert!(is_read_last_note("Прочитай последнюю заметку."));
-        assert!(is_read_last_note("Прочитаем мне последнюю заметку."));
-        assert!(is_read_last_note(
-            "прочитай мне последнюю заметку пожалуйста"
-        ));
-        assert!(is_read_last_note("озвучь последнюю заметку"));
-        assert!(is_read_last_note("read me the last note"));
+    fn detects_read_last_and_delete_requests() {
         assert!(is_read_last_note("read my last note"));
-        assert!(is_read_last_note("прочитай заметку"));
-        assert!(!is_read_last_note("прочитай заметку 45"));
-        assert!(!is_read_last_note("запиши заметку купить хлеб"));
+        assert!(is_read_last_note("Read me the latest note."));
+        assert!(is_read_last_note("show last note"));
+        assert!(is_read_last_note("read the note"));
+        assert!(!is_read_last_note("read the note 45"));
         assert!(!is_read_last_note("read a book"));
-        assert!(!is_read_last_note("удали последнюю заметку"));
-        assert!(is_delete_notes_request(
-            "Удали заметку про хлеб, яйца и молоко, и вторую заметку купить хлеб."
+        assert!(!is_read_last_note(
+            "write a note to buy the bread in the shop."
+        ));
+        assert!(!is_read_last_note(
+            "write a note to buy the bread and chips"
         ));
         assert!(is_delete_notes_request("delete note buy bread"));
-        assert!(!is_delete_notes_request("удали таймер 42"));
-        assert!(!is_delete_notes_request("прочитай последнюю заметку"));
+        assert!(is_delete_notes_request("remove the last note"));
+        assert!(!is_delete_notes_request("delete timer 42"));
+        assert!(!is_read_last_note("delete the last note"));
+    }
+
+    #[test]
+    fn recognizes_english_time_and_date_questions() {
+        assert_eq!(quick_reply("What time is it?"), Some(QuickReply::Time));
+        assert_eq!(quick_reply("what's the time"), Some(QuickReply::Time));
+        assert_eq!(quick_reply("What's the date?"), Some(QuickReply::Date));
+        assert_eq!(quick_reply("what day is it"), Some(QuickReply::Date));
+        assert_eq!(quick_reply("set a timer for 5 minutes"), None);
+        assert_eq!(quick_reply("write a note"), None);
     }
 
     #[test]
     fn ignores_free_form_questions() {
-        assert!(parse("какая сегодня погода?").is_none());
-        assert!(parse("расскажи анекдот").is_none());
+        assert!(parse("tell me a joke").is_none());
+        assert!(parse("what is the weather").is_none());
         assert!(parse("timer 5").is_none());
     }
 }

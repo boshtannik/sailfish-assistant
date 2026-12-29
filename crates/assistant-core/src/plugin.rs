@@ -242,4 +242,12 @@ impl PluginRegistry {
             .find(|p| p.metadata.manifest.id == plugin_id)
             .map(|p| &p.metadata)
     }
+
+    /// All loaded plugin metadata sorted by resource id (built-ins + installed packages).
+    pub fn package_metadata_list(&self) -> Vec<&PackageMetadata> {
+        let mut metas: Vec<&PackageMetadata> =
+            self.plugins.iter().map(|plugin| &plugin.metadata).collect();
+        metas.sort_by(|a, b| a.manifest.id.cmp(&b.manifest.id));
+        metas
+    }
 }

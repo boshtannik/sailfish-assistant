@@ -5,21 +5,7 @@ Page {
     id: page
 
     property var languages: [
-        { id: "auto", name: qsTr("Auto detect (slower)") },
-        { id: "ru", name: "Русский" },
-        { id: "en", name: "English" },
-        { id: "uk", name: "Українська" },
-        { id: "de", name: "Deutsch" },
-        { id: "fr", name: "Français" },
-        { id: "es", name: "Español" },
-        { id: "it", name: "Italiano" },
-        { id: "pt", name: "Português" },
-        { id: "pl", name: "Polski" },
-        { id: "fi", name: "Suomi" },
-        { id: "nl", name: "Nederlands" },
-        { id: "el", name: "Ελληνικά" },
-        { id: "sv", name: "Svenska" },
-        { id: "cs", name: "Čeština" }
+        { id: "en", name: "English" }
     ]
 
     function langIndex(lang) {
@@ -64,7 +50,7 @@ Page {
                 x: Theme.horizontalPageMargin
                 width: parent.width - 2 * Theme.horizontalPageMargin
                 wrapMode: Text.Wrap
-                text: qsTr("Download models once and they run privately on your phone. Simple Russian/English timer and note commands work even before downloading an assistant model. Replies use the language of your command whenever a matching voice is downloaded.")
+                text: qsTr("English-only PoC. Download models once and they run privately on your phone. Supported English timer/note/time commands work even before downloading an assistant model.")
                 color: Theme.secondaryColor
                 font.pixelSize: Theme.fontSizeExtraSmall
             }
@@ -118,7 +104,7 @@ Page {
                 x: Theme.horizontalPageMargin
                 width: parent.width - 2 * Theme.horizontalPageMargin
                 wrapMode: Text.Wrap
-                text: qsTr("Whisper models are multilingual. Choose Auto to detect the spoken language, or pick a fixed language for faster recognition.")
+                text: qsTr("Recognition language is fixed to English for this PoC (avoids auto-detection mistakes).")
                 color: Theme.secondaryColor
                 font.pixelSize: Theme.fontSizeExtraSmall
             }
@@ -148,7 +134,7 @@ Page {
                 x: Theme.horizontalPageMargin
                 width: parent.width - 2 * Theme.horizontalPageMargin
                 wrapMode: Text.Wrap
-                text: qsTr("A downloaded voice matching the reply language is chosen automatically. The selected voice is preferred for its language.")
+                text: qsTr("An English voice is preferred for the PoC; another downloaded voice is used only if no English voice is available.")
                 color: Theme.secondaryColor
                 font.pixelSize: Theme.fontSizeExtraSmall
             }

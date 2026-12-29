@@ -30,7 +30,7 @@ Reply: {\"type\":\"reply\",\"text\":\"...\"}\n\
 Do not use a tool name as the value of \"type\".\n\
 Example: User: Set a timer for 5 minutes.\n\
 Assistant: {\"type\":\"tool_call\",\"name\":\"timers_create\",\"arguments\":{\"title\":\"Timer\",\"duration_seconds\":300}}\n\
-Use tools for actions; never invent ids; if required arguments are missing or ambiguous, ask the user; answer in the user's latest language; keep replies short.";
+Use tools for actions; never invent ids; if required arguments are missing or ambiguous, ask the user; answer in English; keep replies short.";
 
 #[derive(Debug, Error)]
 pub enum EmbeddedLlamaSetupError {

@@ -48,8 +48,12 @@ struct Config {
     tts_model: String,
     #[serde(default = "default_auto_speak")]
     auto_speak: bool,
-    #[serde(default)]
+    #[serde(default = "default_stt_lang")]
     stt_lang: String,
+}
+
+fn default_stt_lang() -> String {
+    "en".to_string()
 }
 
 impl Default for Config {
@@ -59,7 +63,7 @@ impl Default for Config {
             stt_model: String::new(),
             tts_model: String::new(),
             auto_speak: default_auto_speak(),
-            stt_lang: String::new(),
+            stt_lang: default_stt_lang(),
         }
     }
 }
@@ -97,6 +101,9 @@ pub struct AppBridge {
 
     models_json: qt_property!(QString; NOTIFY models_json_changed),
     models_json_changed: qt_signal!(),
+
+    extensions_json: qt_property!(QString; NOTIFY extensions_json_changed),
+    extensions_json_changed: qt_signal!(),
 
     app_version: qt_property!(QString; NOTIFY app_version_changed),
     app_version_changed: qt_signal!(),
@@ -158,7 +165,11 @@ pub struct AppBridge {
             self.app_version_changed();
 
             self.config = load_config(&self.state_dir.join(CONFIG_FILE));
-            let config_changed = self.fill_missing_selections();
+            let mut config_changed = self.fill_missing_selections();
+            if self.config.stt_lang.trim().is_empty() {
+                self.config.stt_lang = default_stt_lang();
+                config_changed = true;
+            }
             if config_changed {
                 self.save_config_now();
             }
@@ -171,7 +182,7 @@ pub struct AppBridge {
             self.auto_speak = self.config.auto_speak;
             self.auto_speak_changed();
             self.stt_lang = QString::from(if self.config.stt_lang.is_empty() {
-                "auto"
+                "en"
             } else {
                 self.config.stt_lang.as_str()
             });
@@ -189,6 +200,7 @@ pub struct AppBridge {
             self.rebuild_model();
             self.refresh_messages();
             self.refresh_models();
+            self.refresh_extensions();
             log::info!("bridge.init: done");
         }
     ),
@@ -321,7 +333,7 @@ pub struct AppBridge {
             let lang = lang.to_string();
             let lang = lang.trim();
             let value = if lang.is_empty() || lang == "auto" {
-                String::new()
+                default_stt_lang()
             } else {
                 lang.to_string()
             };
@@ -330,7 +342,7 @@ pub struct AppBridge {
             }
             self.config.stt_lang = value;
             self.stt_lang = QString::from(if self.config.stt_lang.is_empty() {
-                "auto"
+                "en"
             } else {
                 self.config.stt_lang.as_str()
             });
@@ -627,10 +639,23 @@ impl AppBridge {
             }
         }
         let mut chosen = String::new();
-        for spec in models::CATALOG.iter().filter(|spec| spec.kind == kind) {
-            if models::locate(spec, &self.models_root, &self.shared_models_roots).is_some() {
-                chosen = spec.id.to_string();
-                break;
+        if kind == Kind::Tts {
+            for spec in models::CATALOG
+                .iter()
+                .filter(|spec| spec.kind == kind && spec.lang == "en")
+            {
+                if models::locate(spec, &self.models_root, &self.shared_models_roots).is_some() {
+                    chosen = spec.id.to_string();
+                    break;
+                }
+            }
+        }
+        if chosen.is_empty() {
+            for spec in models::CATALOG.iter().filter(|spec| spec.kind == kind) {
+                if models::locate(spec, &self.models_root, &self.shared_models_roots).is_some() {
+                    chosen = spec.id.to_string();
+                    break;
+                }
             }
         }
         if chosen == current {
@@ -857,6 +882,47 @@ impl AppBridge {
         if self.messages != value {
             self.messages = value;
             self.messages_changed();
+        }
+    }
+
+    fn refresh_extensions(&mut self) {
+        let mut list = Vec::new();
+        if let Some(core) = &self.core {
+            if let Ok(core) = core.lock() {
+                for metadata in core.registry().package_metadata_list() {
+                    let manifest = &metadata.manifest;
+                    let tools: Vec<serde_json::Value> = metadata
+                        .tools
+                        .iter()
+                        .map(|tool| {
+                            json!({
+                                "name": tool.name,
+                                "description": tool.description,
+                            })
+                        })
+                        .collect();
+                    log::info!(
+                        "bridge: extension loaded: {} ({}, {} tools)",
+                        manifest.id,
+                        manifest.runtime.as_str(),
+                        tools.len()
+                    );
+                    list.push(json!({
+                        "id": manifest.id,
+                        "name": manifest.name,
+                        "version": manifest.version,
+                        "description": manifest.description,
+                        "runtime": manifest.runtime.as_str(),
+                        "permissions": manifest.permissions,
+                        "tools": tools,
+                    }));
+                }
+            }
+        }
+        let value = QString::from(serde_json::to_string(&list).unwrap_or_else(|_| "[]".into()));
+        if self.extensions_json != value {
+            self.extensions_json = value;
+            self.extensions_json_changed();
         }
     }
 

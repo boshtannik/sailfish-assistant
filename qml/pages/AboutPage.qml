@@ -38,7 +38,7 @@ Page {
                 x: Theme.horizontalPageMargin
                 width: parent.width - 2 * Theme.horizontalPageMargin
                 wrapMode: Text.Wrap
-                text: qsTr("Built-in commands (Russian or English): «поставь таймер на 5 минут», «таймеры», «отмени таймер <id>», «создай заметку <text>», «найди заметку <text>», «заметки».")
+                text: qsTr("English fast path examples: \"set a timer for 5 minutes\", \"timers\", \"cancel timer <id>\", \"write note <text>\", \"search notes <text>\", \"notes\", \"read last note\", \"what time is it?\".")
                 color: Theme.secondaryColor
                 font.pixelSize: Theme.fontSizeExtraSmall
             }

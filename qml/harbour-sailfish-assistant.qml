@@ -9,6 +9,7 @@ ApplicationWindow {
 
     property var messages: []
     property var models: []
+    property var extensions: []
     property string modelStatusText: ""
     property string errorText: ""
     property bool busy: false
@@ -22,6 +23,7 @@ ApplicationWindow {
 
     property Component mainPage: Component { MainPage { } }
     property Component modelsPage: Component { ModelsPage { } }
+    property Component extensionsPage: Component { ExtensionsPage { } }
     property Component aboutPage: Component { AboutPage { } }
 
     MediaPlayer {
@@ -46,6 +48,11 @@ ApplicationWindow {
         try { parsedModels = JSON.parse(bridge.models_json) } catch (e) { parsedModels = [] }
         if (JSON.stringify(parsedModels) !== JSON.stringify(models))
             models = parsedModels
+
+        var parsedExtensions = []
+        try { parsedExtensions = JSON.parse(bridge.extensions_json) } catch (e) { parsedExtensions = [] }
+        if (JSON.stringify(parsedExtensions) !== JSON.stringify(extensions))
+            extensions = parsedExtensions
 
         modelStatusText = bridge.model_status
         errorText = bridge.error

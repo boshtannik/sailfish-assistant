@@ -151,6 +151,10 @@ Page {
 
         PullDownMenu {
             MenuItem {
+                text: qsTr("Extensions")
+                onClicked: pageStack.push(app.extensionsPage)
+            }
+            MenuItem {
                 text: qsTr("Models & voice")
                 onClicked: pageStack.push(app.modelsPage)
             }
@@ -167,7 +171,7 @@ Page {
         ViewPlaceholder {
             enabled: app.messages.length === 0
             text: qsTr("Your local assistant")
-            hintText: qsTr("Ask in your language or hold the microphone · choose models in Models & voice")
+            hintText: qsTr("Try: set a timer for 5 minutes · write note buy milk · what time is it?")
         }
 
         VerticalScrollDecorator {}
