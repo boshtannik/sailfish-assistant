@@ -1,6 +1,6 @@
 id = "notes"
 name = "Notes"
-version = "0.10.0"
+version = "0.11.0"
 description = "English Jolla Notes commands: create (including to-do notes), list, search, get, read, append/extend latest/by id/context note, remove text from a note, delete with confirmation/context/multiple ids, clarification/new-note follow-ups."
 runtime = "rules"
 actions = []

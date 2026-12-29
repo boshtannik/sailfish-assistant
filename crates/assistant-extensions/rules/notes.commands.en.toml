@@ -175,6 +175,28 @@ arguments = { id = "{id}", text = "{text}" }
 reply = "Removed text from note {result.note.id}."
 
 [[commands]]
+name = "note_remove_text_latest"
+action = "notes_remove_text"
+patterns = [
+  "@delete_verb {text:rest} from @last_note",
+  "@delete_verb [the] @content_word {text:rest} from @last_note",
+]
+arguments = { id = "last", text = "{text}" }
+reply = "Removed text from note {result.note.id}."
+
+[[commands]]
+name = "note_remove_text_context"
+action = "notes_remove_text"
+patterns = [
+  "@delete_verb {text:rest} from (this|that) note",
+  "@delete_verb [the] @content_word {text:rest} from (this|that) note",
+  "@delete_verb {text:rest} from [the] (current|recent) note",
+  "@delete_verb [the] @content_word {text:rest} from [the] (current|recent) note",
+]
+arguments = { id = "this", text = "{text}" }
+reply = "Removed text from note {result.note.id}."
+
+[[commands]]
 name = "note_delete_this"
 action = "notes_delete"
 patterns = [

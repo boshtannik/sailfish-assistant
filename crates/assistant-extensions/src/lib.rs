@@ -894,6 +894,12 @@ impl ExtensionRuntime {
         let resolved = match id.as_str() {
             "this" | "that" | "current" | "recent" => self.recent_note_id.clone(),
             "last-edited" | "last edited" => self.last_edited_note_id.clone(),
+            "last" | "latest" | "newest" => self
+                .note_entries(1)
+                .first()
+                .and_then(|note| note.get("id"))
+                .and_then(Value::as_str)
+                .map(str::to_string),
             _ => None,
         }?;
         object.insert("id".to_string(), Value::String(resolved));
@@ -2201,7 +2207,7 @@ impl ExtensionRuntime {
     }
 }
 
-const BUILTIN_SEED_GENERATION: &str = "builtin-rules-12";
+const BUILTIN_SEED_GENERATION: &str = "builtin-rules-13";
 
 fn seed_builtin_extensions(extensions_dir: &Path) {
     // Migrate release 65/66 monolithic core-en to the split built-ins once.
@@ -4280,6 +4286,42 @@ else = { reply = "timer missing" }
                 .contains(&format!("I couldn't find \"banana\" in note {note_id}.")),
             "{missing:?}"
         );
+
+        // Remove text from the latest note by phrase (no numeric id).
+        runtime
+            .handle_text("Create a note to buy a bicycle.")
+            .unwrap();
+        let confirm = runtime
+            .handle_text("delete buy a bicycle from the last note.")
+            .unwrap();
+        assert!(
+            confirm.reply.contains("Remove \"buy a bicycle\" from note"),
+            "{confirm:?}"
+        );
+        let removed = runtime.handle_text("yes").unwrap();
+        assert!(
+            removed.reply.starts_with("Removed text from note "),
+            "{removed:?}"
+        );
+        assert!(runtime
+            .handle_text("notes")
+            .unwrap()
+            .reply
+            .contains("(untitled)"));
+
+        // Remove text by context target ("that note" after creating it).
+        runtime
+            .handle_text("Create a note to buy the groceries.")
+            .unwrap();
+        let confirm = runtime
+            .handle_text("remove groceries from that note")
+            .unwrap();
+        assert!(
+            confirm.reply.contains("Remove \"groceries\" from note"),
+            "{confirm:?}"
+        );
+        let cancelled = runtime.handle_text("no").unwrap();
+        assert_eq!(cancelled.reply, "Okay, cancelled.");
     }
 
     #[test]
