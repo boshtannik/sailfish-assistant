@@ -151,6 +151,30 @@ arguments = { body = "{body}" }
 reply = "Note {result.note.id} updated."
 
 [[commands]]
+name = "note_append_context"
+action = "notes_append"
+patterns = [
+  "@append_verb (this|that) note [to|with|by] {body:rest}",
+  "@extend_verb (this|that) note (with|by) {body:rest}",
+  "@append_verb [to|into] (this|that) note [to|with] {body:rest}",
+  "@append_verb @content_prefix [to|into] (this|that) note {body:rest}",
+  "@append_verb @opt_article (current|recent) note [to|with|by] {body:rest}",
+  "@append_verb [to|into] [the] (current|recent) note [to|with] {body:rest}",
+]
+arguments = { id = "this", body = "{body}" }
+reply = "Note {result.note.id} updated."
+
+[[commands]]
+name = "note_remove_text"
+action = "notes_remove_text"
+patterns = [
+  "@delete_verb {text:rest} from @opt_article note {id:digits}",
+  "@delete_verb [the] @content_word {text:rest} from @opt_article note {id:digits}",
+]
+arguments = { id = "{id}", text = "{text}" }
+reply = "Removed text from note {result.note.id}."
+
+[[commands]]
 name = "note_delete_this"
 action = "notes_delete"
 patterns = [

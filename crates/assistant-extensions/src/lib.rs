@@ -19,8 +19,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use assistant_capabilities::{
-    EmptyArgs, NotesAppendArgs, NotesCreateArgs, NotesGetArgs, NotesListArgs, NotesSearchArgs,
-    NotesStore, TimerCreateArgs, TimerIdArgs, TimerStore,
+    EmptyArgs, NotesAppendArgs, NotesCreateArgs, NotesGetArgs, NotesListArgs, NotesRemoveTextArgs,
+    NotesSearchArgs, NotesStore, TimerCreateArgs, TimerIdArgs, TimerStore,
 };
 use assistant_contract::{parse_tool_args, ErrorCode, ToolError, ToolResult};
 use serde::{Deserialize, Serialize};
@@ -871,13 +871,128 @@ impl ExtensionRuntime {
     fn run_action(
         &mut self,
         action: &str,
-        arguments: Value,
+        mut arguments: Value,
         reply_template: Option<&str>,
     ) -> Result<TurnResult, String> {
+        if matches!(action, "notes_append" | "notes_get" | "notes_remove_text") {
+            if let Some(resolved) = self.resolve_context_note_arguments(&arguments) {
+                arguments = resolved;
+            }
+        }
         if action == "notes_delete" {
             return self.start_note_delete(&arguments, reply_template);
         }
+        if action == "notes_remove_text" {
+            return self.start_note_remove_text(&arguments, reply_template);
+        }
         self.execute_action(action, arguments, reply_template)
+    }
+
+    fn resolve_context_note_arguments(&self, arguments: &Value) -> Option<Value> {
+        let mut object = arguments.as_object()?.clone();
+        let id = object.get("id")?.as_str()?.trim().to_lowercase();
+        let resolved = match id.as_str() {
+            "this" | "that" | "current" | "recent" => self.recent_note_id.clone(),
+            "last-edited" | "last edited" => self.last_edited_note_id.clone(),
+            _ => None,
+        }?;
+        object.insert("id".to_string(), Value::String(resolved));
+        Some(Value::Object(object))
+    }
+
+    fn start_note_remove_text(
+        &mut self,
+        arguments: &Value,
+        reply_template: Option<&str>,
+    ) -> Result<TurnResult, String> {
+        let args = value_to_map(arguments);
+        let id = args
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let text = args
+            .get("text")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if text.is_empty() {
+            let mut pending_args = BTreeMap::new();
+            pending_args.insert("id".to_string(), Value::String(id));
+            let prompt = "What should I remove from the note?".to_string();
+            let pending = PendingClarification {
+                action: "notes_remove_text".to_string(),
+                arguments: pending_args,
+                reply: reply_template.map(str::to_string),
+                missing: PendingMissing::Field("text".to_string()),
+                prompt: prompt.clone(),
+            };
+            let prompt = self.set_pending_ask(pending, prompt);
+            return Ok(TurnResult {
+                reply: prompt,
+                trace: None,
+            });
+        }
+        let Some(note) = self.note_by_id(&id) else {
+            let mut base = BTreeMap::new();
+            base.insert("text".to_string(), Value::String(text));
+            let attempted = if id.is_empty() {
+                None
+            } else {
+                Some(id.as_str())
+            };
+            return self.ask_note_clarification(
+                "notes_remove_text",
+                base,
+                attempted,
+                reply_template,
+                "Which note should I remove text from?",
+            );
+        };
+        let has_text = match lock(&self.notes).contains_text(&id, &text) {
+            Ok(value) => value,
+            Err(error) => {
+                return Ok(TurnResult {
+                    reply: format!("Could not read note {id}: {}", error.message),
+                    trace: None,
+                });
+            }
+        };
+        if !has_text {
+            return Ok(TurnResult {
+                reply: format!("I couldn't find \"{text}\" in note {id}."),
+                trace: None,
+            });
+        }
+        let title = note
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let prompt = if title.is_empty() {
+            format!("Remove \"{text}\" from note {id}? Say yes to confirm or no to cancel.")
+        } else {
+            format!(
+                "Remove \"{text}\" from note {id} (\"{title}\")? Say yes to confirm or no to cancel."
+            )
+        };
+        let mut resolved_args = BTreeMap::new();
+        resolved_args.insert("id".to_string(), Value::String(id));
+        resolved_args.insert("text".to_string(), Value::String(text));
+        let pending = PendingClarification {
+            action: "notes_remove_text".to_string(),
+            arguments: resolved_args,
+            reply: reply_template.map(str::to_string),
+            missing: PendingMissing::Confirmation,
+            prompt: prompt.clone(),
+        };
+        let prompt = self.set_pending_ask(pending, prompt);
+        Ok(TurnResult {
+            reply: prompt,
+            trace: None,
+        })
     }
 
     fn start_note_delete(
@@ -1101,6 +1216,23 @@ impl ExtensionRuntime {
         reply_template: Option<&str>,
         prefix: &str,
     ) -> Result<TurnResult, String> {
+        self.ask_note_clarification(
+            "notes_delete",
+            BTreeMap::new(),
+            attempted_id,
+            reply_template,
+            prefix,
+        )
+    }
+
+    fn ask_note_clarification(
+        &mut self,
+        action: &str,
+        arguments: BTreeMap<String, Value>,
+        attempted_id: Option<&str>,
+        reply_template: Option<&str>,
+        prefix: &str,
+    ) -> Result<TurnResult, String> {
         let notes = self.note_entries(5);
         if notes.is_empty() {
             return Ok(TurnResult {
@@ -1113,7 +1245,8 @@ impl ExtensionRuntime {
                 "I couldn't find note {id}. {prefix} Your notes: {}. Reply with a note id (or several like \"45 and 44\"), a few words from the note, or \"last note\".",
                 format_note_choices(&notes)
             )
-        } else if prefix.starts_with("Which note should") || prefix == "Which note should I delete?"
+        } else if action == "notes_delete"
+            && (prefix.starts_with("Which note should") || prefix == "Which note should I delete?")
         {
             format!(
                 "Which note should I delete? Your notes: {}. Reply with a note id (or several like \"45 and 44\"), a few words from the note, or \"last note\".",
@@ -1126,8 +1259,8 @@ impl ExtensionRuntime {
             )
         };
         let pending = PendingClarification {
-            action: "notes_delete".to_string(),
-            arguments: BTreeMap::new(),
+            action: action.to_string(),
+            arguments,
             reply: reply_template.map(str::to_string),
             missing: PendingMissing::NoteId,
             prompt: prompt.clone(),
@@ -1233,7 +1366,7 @@ impl ExtensionRuntime {
             .and_then(Value::as_str)
             .map(str::to_string);
         match action {
-            "notes_create" | "notes_append" | "notes_append_latest" => {
+            "notes_create" | "notes_append" | "notes_append_latest" | "notes_remove_text" => {
                 if let Some(id) = note_id {
                     self.recent_note_id = Some(id.clone());
                     self.last_edited_note_id = Some(id);
@@ -1286,7 +1419,9 @@ impl ExtensionRuntime {
             };
 
         match action {
-            "notes_get" | "notes_append" | "notes_delete" if field == Some("id") => {
+            "notes_get" | "notes_append" | "notes_delete" | "notes_remove_text"
+                if field == Some("id") =>
+            {
                 let notes = self.note_entries(5);
                 if notes.is_empty() {
                     return Some(Clarification::Reply(
@@ -1322,6 +1457,22 @@ impl ExtensionRuntime {
                 );
                 let pending = make_pending(args, PendingMissing::NoteId, &prompt);
                 Some(Clarification::Ask(pending, prompt))
+            }
+            "notes_remove_text" if field == Some("text") => {
+                if error.code == ErrorCode::NotFound {
+                    let text = args.get("text").and_then(Value::as_str).unwrap_or("");
+                    let id = args.get("id").and_then(Value::as_str).unwrap_or("");
+                    Some(Clarification::Reply(format!(
+                        "I couldn't find \"{text}\" in note {id}."
+                    )))
+                } else {
+                    let mut args = args;
+                    args.remove("text");
+                    let prompt = "What should I remove from the note?".to_string();
+                    let pending =
+                        make_pending(args, PendingMissing::Field("text".to_string()), &prompt);
+                    Some(Clarification::Ask(pending, prompt))
+                }
             }
             "notes_create" | "notes_append" | "notes_append_latest" if field == Some("body") => {
                 let prompt = match action {
@@ -1794,6 +1945,8 @@ impl ExtensionRuntime {
             },
             "notes_append" => parse_tool_args("notes_append", arguments)
                 .and_then(|args: NotesAppendArgs| lock(&self.notes).append(args)),
+            "notes_remove_text" => parse_tool_args("notes_remove_text", arguments)
+                .and_then(|args: NotesRemoveTextArgs| lock(&self.notes).remove_text(args)),
             "notes_append_latest" => match arguments
                 .get("body")
                 .and_then(Value::as_str)
@@ -2048,7 +2201,7 @@ impl ExtensionRuntime {
     }
 }
 
-const BUILTIN_SEED_GENERATION: &str = "builtin-rules-11";
+const BUILTIN_SEED_GENERATION: &str = "builtin-rules-12";
 
 fn seed_builtin_extensions(extensions_dir: &Path) {
     // Migrate release 65/66 monolithic core-en to the split built-ins once.
@@ -2205,6 +2358,7 @@ fn is_builtin_action(action: &str) -> bool {
             | "notes_get"
             | "notes_append"
             | "notes_append_latest"
+            | "notes_remove_text"
             | "notes_delete"
             | "notes_read_latest"
             | "system_time"
@@ -2232,6 +2386,7 @@ fn builtin_allowed_action(id: &str, action: &str) -> bool {
                 | "notes_append"
                 | "notes_append_latest"
                 | "notes_read_latest"
+                | "notes_remove_text"
                 | "notes_delete"
         ),
         "time" => matches!(action, "system_time" | "system_date"),
@@ -2681,6 +2836,13 @@ fn format_builtin_reply(action: &str, data: &Value) -> String {
         ),
         "notes_append" | "notes_append_latest" => format!(
             "Note {} updated.",
+            data.get("note")
+                .and_then(|note| note.get("id"))
+                .and_then(Value::as_str)
+                .unwrap_or("?")
+        ),
+        "notes_remove_text" => format!(
+            "Removed text from note {}.",
             data.get("note")
                 .and_then(|note| note.get("id"))
                 .and_then(Value::as_str)
@@ -4038,6 +4200,86 @@ else = { reply = "timer missing" }
             .unwrap()
             .reply
             .contains("keep me"));
+    }
+
+    #[test]
+    fn usage_log_timer_queries_append_context_and_remove_text() {
+        let dir = tempdir().unwrap();
+        let mut runtime = test_runtime(dir.path());
+
+        let no_timers = runtime
+            .handle_text("What the timers are available.")
+            .unwrap();
+        assert_eq!(no_timers.reply, "No active timers.");
+        runtime
+            .handle_text("set a timer for 5 minutes to tea")
+            .unwrap();
+        for query in [
+            "What did the timer are?",
+            "What the timers are available.",
+            "Show me the timer.",
+        ] {
+            let result = runtime.handle_text(query).unwrap();
+            assert!(
+                result.reply.contains("tea") && result.reply.contains("300 s"),
+                "{query}: {result:?}"
+            );
+        }
+
+        let created = runtime
+            .handle_text("Create a note to buy a bicycle.")
+            .unwrap();
+        let note_id = created
+            .reply
+            .trim_start_matches("Note created (id ")
+            .trim_end_matches(").")
+            .to_string();
+        let appended = runtime
+            .handle_text("append that note to buy garbage packages.")
+            .unwrap();
+        assert_eq!(appended.reply, format!("Note {note_id} updated."));
+        let read = runtime
+            .handle_text(&format!("read note {note_id}"))
+            .unwrap();
+        assert_eq!(read.reply, "buy a bicycle\nbuy garbage packages");
+
+        let confirm = runtime
+            .handle_text(&format!("delete by a bicycle from note {note_id},"))
+            .unwrap();
+        assert!(
+            confirm
+                .reply
+                .contains(&format!("Remove \"by a bicycle\" from note {note_id}")),
+            "{confirm:?}"
+        );
+        assert!(confirm.reply.contains("Say yes to confirm or no to cancel"));
+        let removed = runtime.handle_text("yes").unwrap();
+        assert_eq!(removed.reply, format!("Removed text from note {note_id}."));
+        let read = runtime
+            .handle_text(&format!("read note {note_id}"))
+            .unwrap();
+        assert_eq!(read.reply, "buy garbage packages");
+
+        let confirm = runtime
+            .handle_text(&format!("delete garbage packages from note {note_id}"))
+            .unwrap();
+        assert!(confirm.reply.contains("Remove \"garbage packages\""));
+        let cancelled = runtime.handle_text("no").unwrap();
+        assert_eq!(cancelled.reply, "Okay, cancelled.");
+        let read = runtime
+            .handle_text(&format!("read note {note_id}"))
+            .unwrap();
+        assert_eq!(read.reply, "buy garbage packages");
+
+        let missing = runtime
+            .handle_text(&format!("delete banana from note {note_id}"))
+            .unwrap();
+        assert!(
+            missing
+                .reply
+                .contains(&format!("I couldn't find \"banana\" in note {note_id}.")),
+            "{missing:?}"
+        );
     }
 
     #[test]

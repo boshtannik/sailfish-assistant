@@ -48,7 +48,25 @@ reply = "Wake-up alarm set in {result.wake_in} (id {result.timer.id})."
 [[commands]]
 name = "timer_list"
 action = "timers_list"
-patterns = ["timers", "list timers", "show timers", "my timers"]
+patterns = [
+  "timers",
+  "list timers",
+  "list [my|the] timers",
+  "show timers",
+  "show [me] [the|my] timers",
+  "show [me] [the] timer",
+  "my timers",
+  "what timers are available",
+  "what timers are there",
+  "what timers do i have",
+  "what are [the|my] timers",
+  "what did the timer are",
+  "what did the timer are [available]",
+  "what the timers are",
+  "what the timers are available",
+  "which timers are available",
+  "which timers do i have",
+]
 
 [[commands]]
 name = "timer_cancel"

@@ -4,7 +4,7 @@ pub mod timers;
 
 pub use notes::{
     jolla_notes_db_path, NotesAppendArgs, NotesCreateArgs, NotesGetArgs, NotesListArgs,
-    NotesSearchArgs, NotesStore,
+    NotesRemoveTextArgs, NotesSearchArgs, NotesStore,
 };
 pub use timed::{CommandRunner, SystemCommandRunner, TimedBackend};
 pub use timers::{

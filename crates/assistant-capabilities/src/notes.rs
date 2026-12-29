@@ -78,6 +78,15 @@ pub struct NotesAppendArgs {
     pub body: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NotesRemoveTextArgs {
+    /// Numeric Jolla Notes note id to edit.
+    pub id: String,
+    /// Text/phrase/line to remove from the note body.
+    pub text: String,
+}
+
 #[derive(Debug, Clone)]
 struct NoteRow {
     id: i64,
@@ -304,6 +313,70 @@ impl NotesStore {
         }))
     }
 
+    /// Return whether `text` (matched with article/plural/homophone tolerance)
+    /// occurs in note `id`'s body.
+    pub fn contains_text(&self, id: &str, text: &str) -> Result<bool, ToolError> {
+        let id = validate_id(id)?;
+        let conn = self.connect()?;
+        let row = get_row(&conn, id)?.ok_or_else(|| note_not_found(id))?;
+        Ok(removal_span(&row.body, text).is_some())
+    }
+
+    /// Remove the first matching phrase/line from note `id`, preserving the
+    /// note id, pagenr and color.
+    pub fn remove_text(&self, args: NotesRemoveTextArgs) -> Result<Value, ToolError> {
+        let id = validate_id(&args.id)?;
+        let target = args.text.trim();
+        if target.is_empty() {
+            return Err(ToolError::new(
+                ErrorCode::InvalidArgument,
+                "`notes_remove_text` argument `text` must not be empty.",
+            )
+            .with_field("text")
+            .with_hint("provide the phrase or line to remove and retry.")
+            .retryable(true));
+        }
+        if target.len() > MAX_BODY_BYTES {
+            return Err(body_too_large());
+        }
+        let mut conn = self.connect()?;
+        let tx = conn.transaction().map_err(sqlite_to_tool)?;
+        let row = get_row(&tx, id)?.ok_or_else(|| note_not_found(id))?;
+        let Some((start, end)) = removal_span(&row.body, target) else {
+            return Err(ToolError::new(
+                ErrorCode::NotFound,
+                format!("text `{target}` was not found in note {id}."),
+            )
+            .with_field("text")
+            .with_hint("call `notes_get` to inspect the note body, then retry with exact text.")
+            .retryable(false));
+        };
+        let mut start = start;
+        let mut end = end;
+        if row.body[end..].starts_with('\n') {
+            end += 1;
+        } else if start > 0 && row.body[..start].ends_with('\n') {
+            start -= 1;
+        }
+        let updated = format!("{}{}", &row.body[..start], &row.body[end..]);
+        tx.execute(
+            "UPDATE notes SET body = ?1 WHERE rowid = ?2",
+            params![updated, id],
+        )
+        .map_err(sqlite_to_tool)?;
+        tx.commit().map_err(sqlite_to_tool)?;
+        Ok(json!({
+            "note": {
+                "id": id.to_string(),
+                "title": note_title(&updated),
+                "pagenr": row.pagenr,
+                "color": row.color,
+                "body": updated,
+                "size_bytes": updated.len()
+            }
+        }))
+    }
+
     fn connect(&self) -> Result<Connection, ToolError> {
         let conn = Connection::open(&self.db_path).map_err(sqlite_to_tool)?;
         conn.busy_timeout(SQLITE_BUSY_TIMEOUT)
@@ -425,6 +498,113 @@ fn note_title(body: &str) -> String {
     } else {
         truncated
     }
+}
+
+struct MatchToken {
+    norm: String,
+    start: usize,
+    end: usize,
+}
+
+fn normalize_match_word(word: &str) -> Option<String> {
+    if matches!(word, "a" | "an" | "the") {
+        return None;
+    }
+    let canonical = match word {
+        "buy" | "by" | "bye" => "by",
+        "too" | "two" => "to",
+        "fore" | "four" => "for",
+        "rite" | "right" => "write",
+        "red" => "read",
+        "knew" => "new",
+        "hear" => "here",
+        "won" => "one",
+        "sea" => "see",
+        "weak" => "week",
+        "weight" => "wait",
+        "ate" => "eight",
+        other => other,
+    };
+    let stem = search_stem(canonical);
+    if stem.is_empty() {
+        None
+    } else {
+        Some(stem)
+    }
+}
+
+fn match_tokens(text: &str) -> Vec<MatchToken> {
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    let mut tokens = Vec::new();
+    let mut index = 0;
+    while index < chars.len() {
+        while index < chars.len() && !chars[index].1.is_alphanumeric() {
+            index += 1;
+        }
+        if index >= chars.len() {
+            break;
+        }
+        let start = chars[index].0;
+        let mut end = start;
+        while index < chars.len() && chars[index].1.is_alphanumeric() {
+            end = chars[index].0 + chars[index].1.len_utf8();
+            index += 1;
+        }
+        let raw = text[start..end].to_lowercase();
+        if let Some(norm) = normalize_match_word(&raw) {
+            tokens.push(MatchToken { norm, start, end });
+        }
+    }
+    tokens
+}
+
+/// Locate `target` in `body` using normalized words (articles, plural/inflection
+/// stemming, common ASR homophones). If the match spans all non-whitespace on
+/// its line(s), the whole line span is returned so removal leaves clean text.
+fn removal_span(body: &str, target: &str) -> Option<(usize, usize)> {
+    let needle: Vec<String> = match_tokens(target)
+        .into_iter()
+        .map(|token| token.norm)
+        .collect();
+    if needle.is_empty() {
+        return None;
+    }
+    let haystack = match_tokens(body);
+    if needle.len() > haystack.len() {
+        return None;
+    }
+    for start_index in 0..=haystack.len() - needle.len() {
+        let window = &haystack[start_index..start_index + needle.len()];
+        if window.iter().map(|token| &token.norm).eq(needle.iter()) {
+            let mut start = window[0].start;
+            let mut end = window[needle.len() - 1].end;
+            let line_start = body[..start].rfind('\n').map(|idx| idx + 1).unwrap_or(0);
+            let line_end = body[end..]
+                .find('\n')
+                .map(|idx| end + idx)
+                .unwrap_or(body.len());
+            if body[line_start..start].trim().is_empty() && body[end..line_end].trim().is_empty() {
+                start = line_start;
+                end = line_end;
+            } else {
+                if start == line_start && end < line_end {
+                    let rest = &body[end..line_end];
+                    if let Some(offset) = rest.find(|ch: char| !ch.is_whitespace()) {
+                        end += offset;
+                    } else {
+                        end = line_end;
+                    }
+                }
+                if end == line_end && start > line_start {
+                    let prefix = &body[line_start..start];
+                    let trimmed_len = prefix.trim_end().len();
+                    start = line_start + trimmed_len;
+                }
+            }
+            return Some((start, end));
+        }
+    }
+    None
 }
 
 fn search_tokens(text: &str) -> Vec<String> {
@@ -589,5 +769,44 @@ mod tests {
             .collect::<rusqlite::Result<_>>()
             .unwrap();
         assert_eq!(colors, [JOLLA_NOTES_COLORS[2], "#005fcc", "#cc0000"]);
+    }
+    #[test]
+    fn removes_text_line_with_homophone_tolerance() {
+        let dir = tempdir().unwrap();
+        let db_path = test_db(&dir);
+        let store = NotesStore::open(&db_path).unwrap();
+        let created = store
+            .create(NotesCreateArgs {
+                body: "buy a bicycle\nbuy garbage packages".to_string(),
+            })
+            .unwrap();
+        let id = created["note"]["id"].as_str().unwrap().to_string();
+        assert!(store.contains_text(&id, "by a bicycle").unwrap());
+        let updated = store
+            .remove_text(NotesRemoveTextArgs {
+                id: id.clone(),
+                text: "by a bicycle".to_string(),
+            })
+            .unwrap();
+        assert_eq!(updated["note"]["body"], "buy garbage packages");
+        assert_eq!(updated["note"]["title"], "buy garbage packages");
+        assert!(!store.contains_text(&id, "buy a bicycle").unwrap());
+        let error = store
+            .remove_text(NotesRemoveTextArgs {
+                id: id.clone(),
+                text: "not present".to_string(),
+            })
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::NotFound);
+        assert_eq!(error.field.as_deref(), Some("text"));
+        // Removing the last line leaves clean note text.
+        let updated = store
+            .remove_text(NotesRemoveTextArgs {
+                id,
+                text: "garbage packages".to_string(),
+            })
+            .unwrap();
+        assert_eq!(updated["note"]["body"], "buy");
+        let _ = (&dir, &db_path);
     }
 }
