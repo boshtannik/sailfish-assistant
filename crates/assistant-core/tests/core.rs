@@ -246,6 +246,9 @@ fn unknown_tool_returns_not_found() {
         .unwrap();
     let errors = tool_errors(&core);
     assert_eq!(errors[0].code, ErrorCode::NotFound);
+    assert!(errors[0].message.contains("Available tools:"));
+    assert!(errors[0].message.contains("demo_get"));
+    assert!(errors[0].message.contains("not supported"));
 }
 
 #[test]

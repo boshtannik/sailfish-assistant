@@ -216,10 +216,26 @@ impl Core {
         confirmation: &mut dyn ConfirmationHandler,
     ) -> ToolResult {
         let Some(tool) = self.registry.tool(name).cloned() else {
-            return ToolResult::failure(ToolError::new(
-                ErrorCode::NotFound,
-                format!("unknown tool `{name}`"),
-            ));
+            let available: Vec<String> = self
+                .registry
+                .tool_specs()
+                .into_iter()
+                .map(|spec| spec.name)
+                .collect();
+            let available = if available.is_empty() {
+                "(none)".to_string()
+            } else {
+                available.join(", ")
+            };
+            return ToolResult::failure(
+                ToolError::new(
+                    ErrorCode::NotFound,
+                    format!(
+                        "unknown tool `{name}`. Available tools: {available}. Use a listed tool, or tell the user that this action is not supported instead of inventing a tool name."
+                    ),
+                )
+                .retryable(false),
+            );
         };
 
         // 1. Capability/permission check.

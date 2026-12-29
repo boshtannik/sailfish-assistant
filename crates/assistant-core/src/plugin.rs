@@ -165,10 +165,21 @@ impl PluginRegistry {
 
     pub fn call(&mut self, tool_name: &str, arguments: Value) -> ToolResult {
         let Some(location) = self.tools.get(tool_name).copied() else {
-            return ToolResult::failure(ToolError::new(
-                ErrorCode::NotFound,
-                format!("unknown tool `{tool_name}`"),
-            ));
+            let available = self.tools.keys().cloned().collect::<Vec<_>>().join(", ");
+            let available = if available.is_empty() {
+                "(none)".to_string()
+            } else {
+                available
+            };
+            return ToolResult::failure(
+                ToolError::new(
+                    ErrorCode::NotFound,
+                    format!(
+                        "unknown tool `{tool_name}`. Available tools: {available}. Use a listed tool, or tell the user that this action is not supported instead of inventing a tool name."
+                    ),
+                )
+                .retryable(false),
+            );
         };
         let Some(plugin) = self.plugins.get_mut(location.plugin_index) else {
             return ToolResult::failure(ToolError::new(

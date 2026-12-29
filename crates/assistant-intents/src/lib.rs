@@ -20,28 +20,28 @@ const FIELD_QUERY: &str = "query";
 pub fn is_read_last_note(text: &str) -> bool {
     let lower = text.to_lowercase().replace('ё', "е");
     let has_note = lower.contains("заметк") || lower.contains("записк") || lower.contains("note");
-    if !has_note {
+    if !has_note || is_delete_notes_request(text) {
         return false;
     }
     let has_read = [
-        "прочитай",
+        "прочита",
+        "почита",
         "прочти",
-        "прочитать",
-        "зачитай",
-        "озвучь",
-        "озвучить",
+        "зачита",
+        "читай",
+        "перескажи",
+        "озвуч",
         "скажи",
         "покажи",
         "открой",
+        "tell me",
         "read",
         "speak",
         "say",
         "play",
-        "what's my",
-        "what is my",
-        "last",
-        "latest",
-        "newest",
+        "what's",
+        "what is",
+        "show",
     ]
     .iter()
     .any(|word| lower.contains(word));
@@ -68,6 +68,28 @@ pub fn is_read_last_note(text: &str) -> bool {
                 .any(|w| w == *word)
         });
     has_read && (has_last || !has_any_digit)
+}
+
+/// True when the user asks to delete/remove one or more notes.
+pub fn is_delete_notes_request(text: &str) -> bool {
+    let lower = text.to_lowercase().replace('ё', "е");
+    let has_note = lower.contains("заметк") || lower.contains("записк") || lower.contains("note");
+    if !has_note {
+        return false;
+    }
+    [
+        "удали",
+        "удалить",
+        "сотри",
+        "стереть",
+        "убери",
+        "убрать",
+        "delete",
+        "remove",
+        "erase",
+    ]
+    .iter()
+    .any(|word| lower.contains(word))
 }
 
 /// Parse a natural-language command into a tool call, if it is unambiguous.
@@ -678,6 +700,7 @@ mod tests {
     #[test]
     fn detects_read_last_note_requests() {
         assert!(is_read_last_note("Прочитай последнюю заметку."));
+        assert!(is_read_last_note("Прочитаем мне последнюю заметку."));
         assert!(is_read_last_note(
             "прочитай мне последнюю заметку пожалуйста"
         ));
@@ -688,6 +711,13 @@ mod tests {
         assert!(!is_read_last_note("прочитай заметку 45"));
         assert!(!is_read_last_note("запиши заметку купить хлеб"));
         assert!(!is_read_last_note("read a book"));
+        assert!(!is_read_last_note("удали последнюю заметку"));
+        assert!(is_delete_notes_request(
+            "Удали заметку про хлеб, яйца и молоко, и вторую заметку купить хлеб."
+        ));
+        assert!(is_delete_notes_request("delete note buy bread"));
+        assert!(!is_delete_notes_request("удали таймер 42"));
+        assert!(!is_delete_notes_request("прочитай последнюю заметку"));
     }
 
     #[test]

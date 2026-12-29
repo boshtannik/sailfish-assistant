@@ -99,6 +99,12 @@ Standard error codes for v0.1:
 
 Plugins validate arguments and semantics **before** any side effect. A failed validation must not partially execute an action.
 
+Error message requirements:
+
+- Every `error.message` must be clear, human- and model-readable, and state what went wrong and, when known, how to fix it (for example which field or argument is invalid). Validation errors should set `field`.
+- If the host receives a call for an unknown tool, the error message must list the available tool names and tell the model to use a listed tool or explain to the user that the requested action is not supported, rather than returning only a bare `unknown tool` string.
+- `retryable` means the same call may succeed after a transient failure or corrected arguments; a model must not blindly repeat a non-retryable unknown-tool or unsupported-action error. If no available tool can perform the request, the model should tell the user the limitation instead of inventing a tool name.
+
 The model is untrusted with respect to arguments and confirmation. The host/policy layer, not the plugin or model, decides whether user confirmation is required.
 
 ## 4. Required `help` tool

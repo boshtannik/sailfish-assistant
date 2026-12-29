@@ -58,6 +58,13 @@ impl Model for IntentModel {
                 if let Some(action) = assistant_intents::parse(text) {
                     return Ok(action);
                 }
+                if assistant_intents::is_delete_notes_request(text) {
+                    return Ok(reply(if has_cyrillic(text) {
+                        "Удаление заметок пока не поддерживается. Я могу создать заметку, дополнить её, найти или прочитать последнюю заметку."
+                    } else {
+                        "Deleting notes is not supported yet. I can create, append, search or read the latest note."
+                    }));
+                }
                 if assistant_intents::is_read_last_note(text) {
                     return Ok(call(BuiltinTool::NotesList.as_str(), json!({})));
                 }

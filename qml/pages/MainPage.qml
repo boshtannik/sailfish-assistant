@@ -4,6 +4,27 @@ import Sailfish.Silica 1.0
 Page {
     id: page
 
+    function scheduleScrollToBottom() {
+        scrollTimer.restart()
+    }
+
+    Timer {
+        id: scrollTimer
+        interval: 80
+        repeat: false
+        onTriggered: list.positionViewAtEnd()
+    }
+
+    Connections {
+        target: app
+        onMessagesChanged: page.scheduleScrollToBottom()
+        onListeningChanged: page.scheduleScrollToBottom()
+        onTranscribingChanged: page.scheduleScrollToBottom()
+        onSpeakingChanged: page.scheduleScrollToBottom()
+    }
+
+    Component.onCompleted: page.scheduleScrollToBottom()
+
     function submit() {
         var text = input.text
         if (text.trim().length === 0 || app.busy) return
@@ -21,6 +42,9 @@ Page {
         }
         clip: true
         model: app.messages
+        onCountChanged: page.scheduleScrollToBottom()
+        onHeightChanged: if (app.messages.length > 0) page.scheduleScrollToBottom()
+        onContentHeightChanged: if (app.messages.length > 0) page.scheduleScrollToBottom()
 
         header: Column {
             width: list.width
