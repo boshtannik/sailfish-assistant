@@ -58,6 +58,7 @@ fn permission_path(value: &str) -> syn::Result<proc_macro2::TokenStream> {
         Some(Permission::TimersWrite) => Ok(quote!(::assistant_wasm_sdk::Permission::TimersWrite)),
         Some(Permission::NotesRead) => Ok(quote!(::assistant_wasm_sdk::Permission::NotesRead)),
         Some(Permission::NotesWrite) => Ok(quote!(::assistant_wasm_sdk::Permission::NotesWrite)),
+        Some(Permission::SystemRead) => Ok(quote!(::assistant_wasm_sdk::Permission::SystemRead)),
         None => Err(Error::new(
             proc_macro2::Span::call_site(),
             format!("unknown permission `{value}`"),

@@ -3,11 +3,20 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use assistant_extensions::{
-    analyze_grammar, check_extension_dir, check_rules_source, generate_sentences, rules_ast,
-    CompiledRules, GrammarMode, HostPredicateProvider, MIN_RULE_LANGUAGE_VERSION,
-    RULE_LANGUAGE_VERSION,
+    analyze_grammar, check_extension_dir, check_rules_source, compiled_extension_dir,
+    extension_template_json, generate_sentences, rules_ast, CompiledRules, GrammarMode,
+    HostPredicateProvider, MIN_RULE_LANGUAGE_VERSION, RULE_LANGUAGE_VERSION,
 };
 use serde_json::{json, Value};
+
+fn read_template_source(path: &str) -> Result<String, String> {
+    let p = Path::new(path);
+    if p.is_dir() {
+        extension_template_json(p)
+    } else {
+        std::fs::read_to_string(p).map_err(|error| format!("read file: {error}"))
+    }
+}
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -34,13 +43,13 @@ fn main() -> ExitCode {
         let json_errors = args.iter().any(|arg| arg == "--json");
         let compact = args.iter().any(|arg| arg == "--compact");
         let Some(path) = args[1..].iter().find(|arg| !arg.starts_with("--")) else {
-            eprintln!("rulesc: `ast` needs a commands.en.toml file");
+            eprintln!("rulesc: `ast` needs a template JSON file or extension directory");
             return ExitCode::from(2);
         };
-        let source = match std::fs::read_to_string(path) {
+        let source = match read_template_source(path) {
             Ok(source) => source,
             Err(error) => {
-                print_error(json_errors, path, &format!("read file: {error}"));
+                print_error(json_errors, path, &error);
                 return ExitCode::from(1);
             }
         };
@@ -75,13 +84,13 @@ fn main() -> ExitCode {
             GrammarMode::Strict
         };
         let Some(path) = args[1..].iter().find(|arg| !arg.starts_with("--")) else {
-            eprintln!("rulesc: `generate` needs a commands.en.toml file");
+            eprintln!("rulesc: `generate` needs a template JSON file or extension directory");
             return ExitCode::from(2);
         };
-        let source = match std::fs::read_to_string(path) {
+        let source = match read_template_source(path) {
             Ok(source) => source,
             Err(error) => {
-                eprintln!("ERROR {path}: read file: {error}");
+                eprintln!("ERROR {path}: {error}");
                 return ExitCode::from(1);
             }
         };
@@ -113,13 +122,13 @@ fn main() -> ExitCode {
         let json_output = args.iter().any(|arg| arg == "--json");
         let strict = args.iter().any(|arg| arg == "--strict");
         let Some(path) = args[1..].iter().find(|arg| !arg.starts_with("--")) else {
-            eprintln!("rulesc: `grammar` needs a commands.en.toml file");
+            eprintln!("rulesc: `grammar` needs a template JSON file or extension directory");
             return ExitCode::from(2);
         };
-        let source = match std::fs::read_to_string(path) {
+        let source = match read_template_source(path) {
             Ok(source) => source,
             Err(error) => {
-                print_error(json_output, path, &format!("read file: {error}"));
+                print_error(json_output, path, &error);
                 return ExitCode::from(1);
             }
         };
@@ -174,7 +183,7 @@ fn main() -> ExitCode {
     let json_output = args.iter().any(|arg| arg == "--json");
     let paths: Vec<&String> = args[1..].iter().filter(|arg| *arg != "--json").collect();
     if paths.is_empty() {
-        eprintln!("rulesc: `check` needs a commands.en.toml file or extension directory");
+        eprintln!("rulesc: `check` needs a template JSON file or extension directory");
         return ExitCode::from(2);
     }
     let mut failed = false;
@@ -300,20 +309,6 @@ fn run_match(args: &[String]) -> ExitCode {
         return ExitCode::from(2);
     };
     let path = Path::new(source_path.as_str());
-    if path.is_dir() {
-        let rules_file = path.join("commands.en.toml");
-        if !rules_file.is_file() {
-            eprintln!("rulesc: {} has no commands.en.toml", path.display());
-            return ExitCode::from(2);
-        }
-        return run_match_with_path(
-            &rules_file,
-            &positionals[1..],
-            json_output,
-            exact_only,
-            &facts,
-        );
-    }
     run_match_with_path(path, &positionals[1..], json_output, exact_only, &facts)
 }
 
@@ -337,18 +332,14 @@ fn run_match_with_path(
     exact_only: bool,
     facts: &BTreeMap<String, Value>,
 ) -> ExitCode {
-    let source = match std::fs::read_to_string(path) {
-        Ok(source) => source,
-        Err(error) => {
-            print_error(
-                json_output,
-                &path.display().to_string(),
-                &format!("read file: {error}"),
-            );
-            return ExitCode::from(1);
-        }
+    let compiled = if path.is_dir() {
+        compiled_extension_dir(path)
+    } else {
+        std::fs::read_to_string(path)
+            .map_err(|error| format!("read file: {error}"))
+            .and_then(|source| CompiledRules::from_source(&source))
     };
-    let compiled = match CompiledRules::from_source(&source) {
+    let compiled = match compiled {
         Ok(compiled) => compiled,
         Err(error) => {
             print_error(json_output, &path.display().to_string(), &error);
@@ -467,15 +458,20 @@ fn print_usage() {
     println!(
         "rulesc — Sailfish Rules Language compiler/checker (language_version {RULE_LANGUAGE_VERSION})\n\n\
          USAGE:\n  \
-           rulesc check [--json] <commands.en.toml | extension-dir> [...]\n  \
-           rulesc ast [--compact] [--json] <commands.en.toml>\n  \
-           rulesc match [--json] [--exact-only] [--fact name=value]... <commands.en.toml | extension-dir> [sentence...]\n  \
-           rulesc generate [--stats] [--permissive] <commands.en.toml>\n  \
-           rulesc grammar [--json] [--strict] <commands.en.toml>\n  \
+           rulesc check [--json] <template.json | extension-dir> [...]\n  \
+           rulesc ast [--compact] [--json] <template.json | extension-dir>\n  \
+           rulesc match [--json] [--exact-only] [--fact name=value]... <template.json | extension-dir> [sentence...]\n  \
+           rulesc generate [--stats] [--permissive] <template.json | extension-dir>\n  \
+           rulesc grammar [--json] [--strict] <template.json | extension-dir>\n  \
            rulesc language\n  \
            rulesc --version\n\n\
-         `check` validates a standalone rules file or a full extension directory\n\
-         with the same compiler/isolation policy used by the app on install/load.\n\
+         Templates are written in Rust with assistant-extension-sdk builders and\n\
+         embedded in extension WASM packages as JSON. A standalone `template.json`\n\
+         is the output of `RulePackSpec`/`encode_rules`; `extension-dir` reads the\n\
+         template exported by its `extension.wasm` (`rules_json`).\n\
+         `check` validates a standalone template JSON file or a full extension\n\
+         directory with the same compiler/isolation policy used by the app on\n\
+         install/load.\n\
          `ast` prints the expanded JSON AST (lexicons/macros/definitions resolved).\n\
          `match` tests raw sentences/lists and reports branch/guard results;\n\
          `--fact name=value` supplies runtime facts to guard predicates (JSON value\n\

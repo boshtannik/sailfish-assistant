@@ -165,8 +165,8 @@ same classes instead of re-declaring `a|an|the`, `to|for|about`,
       definitions and expose it through `rulesc` / docs.
 - [ ] Add an AST `group` label for single-option lexicons too and include
       standard group definitions in AST/checker introspection.
-- [ ] Refactor `notes.commands.en.toml` and `time.commands.en.toml` to consume
-      standard groups where meaning matches.
+- [x] Refactor the `notes` and `time` Rust templates to consume standard
+      groups where meaning matches.
 - [ ] Add agreement constraint checks and a template-sentence expander to
       preview/validate generated variations.
 - [ ] Add regression tests for group expansion, polarity/opposite semantics,

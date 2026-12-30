@@ -2,6 +2,13 @@ id = "timers"
 name = "Timers"
 version = "0.7.0"
 description = "English timer and wake-up alarm commands: create, wake at clock/relative time, list (generalized question/show phrasing), cancel, get."
-runtime = "rules"
-actions = []
-permissions = []
+runtime = "wasm"
+entry = "extension.wasm"
+actions = [
+  "timers_create",
+  "timers_wake",
+  "timers_list",
+  "timers_get",
+  "timers_cancel",
+]
+permissions = ["timers.read", "timers.write"]

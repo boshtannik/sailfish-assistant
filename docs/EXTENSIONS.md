@@ -1,125 +1,138 @@
-# Extensions (English PoC, release 64+)
+# Extensions (English PoC, unified WASM packages)
 
-The Sailfish Assistant PoC no longer uses an LLM or MCP tool-calling prompt in the app. One shared Rust rule parser lives in the app; extensions supply declarative English rules and a sandboxed WASM action binary. The bundled `timers`/`notes`/`time` built-ins are the only rules-only packages allowed to use host built-in actions; external skills must ship their own WASM module and may only reference their own declared actions.
+The Sailfish Assistant PoC no longer uses an LLM or MCP tool-calling prompt in the app. One shared Rust rule parser/compiler lives in the host (`assistant-extensions`), while **every extension — bundled out-of-box `notes`, `time`, `timers` and community skills alike — is a self-contained WASM extension package**. An extension supplies its English template (embedded in its WASM as `rules_json`) and its actions (`invoke`), and calls host resources only through the permission-gated `sailfish.capability` import. There are no in-memory hard-coded built-in rules and no TOML template files.
 
-**Rule language v2:** Templates are a versioned declarative DSL (`language_version = 2`; legacy `1` packs remain accepted as a checked subset) with compiler checks, static argument validation, JSON AST output and runtime predicate guards. Version 2 adds `[is]` definitions, per-command `if` guards (`all`/`any`/`not`, comparisons, `fact`, host state predicates), and optional `else` branches (alternate action, message-only, or implicit silent no-op). Use `rulesc check` to validate, `rulesc ast` to inspect expanded AST, and `rulesc match [--fact name=value]` to test raw sentences/lists including guard branches. See [`docs/RULES_LANGUAGE.md`](RULES_LANGUAGE.md) for the full grammar, slot/capture shapes, guard/predicate layer, AST schema, error behavior, and tooling.
+**Rule language v2:** Templates are a versioned declarative language (`language_version = 2`; legacy `1` packs remain accepted as a checked subset) with compiler checks, static argument validation, JSON AST output and runtime predicate guards. Version 2 adds definitions (`[is]`/`definitions`), per-command `if` guards (`all`/`any`/`not`, comparisons, `fact`, host state predicates), and optional `else` branches (alternate action, message-only, or implicit silent no-op). Templates are authored in Rust with typed builders from `assistant-extension-sdk`; the compiled WASM exports the resulting template JSON via `rules_json()`. Use `rulesc check`/`rulesc ast`/`rulesc match`/`rulesc grammar`/`rulesc generate` against either an extension package directory or a standalone JSON template exported with `template_json()`/`encode_rules()`. See [`docs/RULES_LANGUAGE.md`](RULES_LANGUAGE.md) for the full grammar, slot/capture shapes, guard/predicate layer, AST schema, error behavior, and tooling.
 
-## Package layout
+## Package layout and bundled extensions
 
-External extensions use the directory/package layout under `~/.local/share/sailfish-assistant/extensions/<id>/`. The three bundled rules-only packages — `notes`, `time`, and `timers` — are defined in Rust (`templates.rs`) and loaded directly in memory; they no longer write `commands.en.toml`/`extension.toml` package dirs. Deleted built-ins are remembered in `.deleted-builtins` (legacy seeded built-in dirs are removed during migration). Their IDs are reserved and their commands can only use that built-in's host actions. Every external/third-party skill must provide its own WASM action module and declare its own actions:
+All extensions use the same directory/package layout under `~/.local/share/sailfish-assistant/extensions/<id>/`:
 
 ```text
 extensions/hello-example/
-  extension.toml       # id, name, version, description, runtime = "wasm", entry = "extension.wasm", actions
-  commands.en.toml     # English parsing rules referencing only this skill's actions
-  extension.wasm       # required sandboxed WASM action binary for external skills
+  extension.toml       # metadata: id, name, version, description, runtime = "wasm", entry = "extension.wasm", actions, permissions
+  extension.wasm       # sandboxed WASM module embedding the template (rules_json) + actions (invoke)
 ```
 
-Example `extension.toml`:
+The bundled `notes`, `time`, and `timers` extensions are built from Rust crates in `extensions/{notes,time,timers}/`:
+
+- `src/templates.rs` defines the template with typed `RulePackBuilder`/`CommandBuilder` (`language_version`, lexicons, macros, definitions, features, commands, replies, guards/else).
+- `src/lib.rs` implements actions by calling host capabilities and exports `alloc`/`dealloc`/`invoke`/`rules_json` via `export_extension!`.
+- `package/extension.toml` and `package/extension.wasm` are the checked-in built artifacts embedded in the app and materialized into the user extensions directory as normal packages (`builtin-wasm-1` seed marker). They load through the same extension scanner/WASM runtime as downloaded extensions.
+- Deleted bundled extensions are remembered in `.deleted-builtins` and their package directories are removed; they stay deleted across restarts. Bundled IDs (`notes`, `timers`, `time`) are reserved for external installs.
+
+Run `tools/build-extension-packages.sh` after changing any extension Rust template/action code to rebuild all package WAsm binaries (the `${target}` `wasm32-unknown-unknown` target must be installed). The example package can also be built alone with `examples/wasm-extension-example/build_package.sh`.
+
+### Template authoring in Rust
+
+Developers define templates directly in Rust using `assistant-extension-sdk`:
+
+```rust
+use assistant_extension_sdk::{CommandBuilder, RulePackBuilder, RulePackSpec};
+
+pub fn template() -> RulePackSpec {
+    RulePackBuilder::new(2, "en")
+        .lexicon("greeting", &["say hello", "hello", "greet"])
+        .definition("polite", true.into())
+        .command(
+            CommandBuilder::new("hello", "hello_greet")
+                .patterns(&[
+                    "@greeting",
+                    "@greeting {name:rest}",
+                    "@greeting [to {name:rest}]",
+                ])
+                .arguments(&[("name", "{name|world}")])
+                .reply("{result.message}")
+                .condition("$polite")
+                .otherwise(assistant_extension_sdk::ElseBranchSpec {
+                    reply: Some("Not polite right now.".to_string()),
+                    ..Default::default()
+                }),
+        )
+        .build()
+}
+```
+
+The crate exports `template_json()` for tooling and `export_extension!(handle, template)` in its WASM build. `handle(action, arguments) -> ToolResult` dispatches actions; capability calls use `host_call("notes.create", arguments)`, etc. The host compiler still validates every template (syntax, version, macros/lexicons, slots, argument bindings, guards, `else` branches) when compiling `rules_json`, and rejects invalid packages on install/load.
+
+### Example package manifest and behavior
+
+`extension.toml`:
 
 ```toml
 id = "hello-example"
 name = "Hello Example"
 version = "0.1.0"
-description = "Example extension with rules and a WASM action."
+description = "Example extension with a Rust-built English template embedded in a WASM action binary."
 runtime = "wasm"
 entry = "extension.wasm"
 actions = ["hello_greet"]
 permissions = []
 ```
 
-Example `commands.en.toml`:
+`say hello to Alice` → action `hello_greet` in WASM → `Hello, Alice!`. The template JSON equivalent of the Rust builder above is:
 
-```toml
-locale = "en"
-
-[[commands]]
-name = "hello"
-action = "hello_greet"
-patterns = [
-  "(say hello|hello) [to {name:rest}]",
-  "greet {name:rest}",
-]
-arguments = { name = "{name|world}" }
-reply = "{result.message}"
+```json
+{
+  "language_version": 2,
+  "locale": "en",
+  "lexicons": { "greeting": ["say hello", "hello", "greet"] },
+  "definitions": { "polite": true },
+  "commands": [{
+    "name": "hello",
+    "action": "hello_greet",
+    "patterns": ["@greeting", "@greeting {name:rest}", "@greeting [to {name:rest}]"],
+    "arguments": { "name": "{name|world}" },
+    "reply": "{result.message}",
+    "if": "$polite",
+    "else": { "reply": "Not polite right now." }
+  }]
+}
 ```
 
-Optional v2 guard/definitions/else example (same external skill, actions must be in its own `actions` list):
+While developing from a Rust crate you can either run `rulesc check path/to/package` / `rulesc match path/to/package "sentence"` against the built package, or write `template_json()` to a `.json` file and pass that to `rulesc`.
 
-```toml
-language_version = 2
-locale = "en"
-
-[is]
-polite = true
-
-[[commands]]
-name = "hello"
-action = "hello_greet"
-patterns = ["greet {name:rest}"]
-arguments = { name = "{name}" }
-reply = "{result.message}"
-if = 'all($polite, not(equals($name, "nobody")))'
-else = { reply = "I won't greet that name." }   # `otherwise` is an accepted alias
-```
-
-**Built-in templates:** compiled from typed Rust builders in memory; external skills still ship `commands.en.toml` + `extension.wasm`. `extension.toml` remains package metadata for external skills.
-
-**Grammar diagnostics/generator:** `rulesc grammar [--json] [--strict] <file>` and
-`rulesc generate [--stats] [--permissive] <file>` preview grammar-aware warnings/generation;
-`--permissive` disables all grammar filtering. Runtime matching stays permissive by default,
-so poor-grammar/ASR templates continue to match. Built-in extension templates are authored
-in typed Rust (`assistant-extensions/src/templates.rs`) and exported to `commands.en.toml`
-when seeded.
-
-**Shared semantic groups:** every pack can use host standard lexicons such as `@article`, `@ownership`, `@prep_to`/`@prep_over`/`@prep_under`, `@verb_positive`/`@verb_negative`, `@verb_cancel`, `@verb_show`, `@verb_query`, etc. without redeclaring raw word lists; local `[lexicons]` override a standard group of the same name. AST output preserves the `group` name on lexicon alternatives. See `docs/LANGUAGE_NOTEBOOK.md` for the ontology notes and `docs/RULES_LANGUAGE.md` for the full list.
+**Shared semantic groups:** every template can use host standard lexicons such as `@article`, `@ownership`, `@prep_to`/`@prep_over`/`@prep_under`, `@verb_positive`/`@verb_negative`, `@verb_cancel`, `@verb_show`, `@verb_query`, etc. without redeclaring raw word lists; local `lexicons` override a standard group of the same name. AST output preserves the `group` name on lexicon alternatives. See `docs/LANGUAGE_NOTEBOOK.md` and `docs/RULES_LANGUAGE.md`.
 
 Pattern syntax (shared Rust parser on the host):
 
 - literal words, case-insensitive
 - alternatives: `(write|create|make)`
 - optional words/phrases: `[a|the]`, `[to {title:rest}]`
-- named **lexicons** (reusable word/phrase classes) and **macros** (reusable pattern fragments) defined once per `commands.en.toml` and referenced as `@name`:
-
-```toml
-locale = "en"
-
-[lexicons]
-article = ["a", "an", "the", "my"]
-append_verb = ["add", "append", "extend"]
-last_word = ["last", "latest", "newest"]
-
-[macros]
-last_note = "[@article] @last_word note"
-
-[[commands]]
-name = "note_append"
-action = "notes_append_latest"
-patterns = [
-  "@append_verb @last_note (with|by) {body:rest}",
-  "@append_verb {body:rest} (to|into) @last_note",
-]
-arguments = { body = "{body}" }
-reply = "Note {result.note.id} updated."
-```
-
-- slots: `{name}` (one word), `{name:rest}` (one or more words; can appear mid-pattern), `{name:number}`, `{name:duration}` (`5 seconds`, `half an hour` → `{seconds: N}`), plus **typed host parsers**:
+- named **lexicons** (reusable word/phrase classes) and **macros** (reusable pattern fragments) referenced as `@name` (defined in the Rust template via `.lexicon` / `.macro_`)
+- slots: `{name}` (one word), `{name:rest}` (one or more words; can appear mid-pattern), `{name:number}`, `{name:duration}` (`5 seconds`, `half an hour` → `{seconds: N}`), plus typed host parsers:
   - `{name:date}` — relative date phrase (`tomorrow`, `in a few months`, `a week ago`, `after a week`) → `{days, months, years}`
   - `{name:clock}` — clock phrase (`6 am`, `6 in evening`, `6:30 pm`, `six thirty pm`, `noon`) → `{hour, minute, second, period}`
   - `{name:time_offset}` — relative time (`in 2 hours`, `30 minutes ago`, `after half an hour`) → `{seconds}`
-  - `{name:digits}` — one positive numeric id token, captured as string (avoids treating words like `to` as note ids)
-- argument bindings map slots to action arguments: `"{duration.seconds}"`, `"{clock.hour}"`, `"{title|Timer}"` (fallback after `|`); an object slot can also be passed whole (`"{when}"`) for typed actions
-- reply template can use `{result....}` fields from action data; otherwise a built-in formatter is used for built-in actions
+  - `{name:digits}` — one positive numeric id token, captured as string
+- argument bindings map slots to action arguments: `"{duration.seconds}"`, `"{clock.hour}"`, `"{title|Timer}"` (fallback after `|`); an object slot can also be passed whole (`"{when}"`)
+- reply templates can use `{result....}` fields from action data; built-in extension actions return a `message` field and template replies use `{result.message}` (host fallback for extensions without a reply template is `data.message`, otherwise `Done.`)
 
 Specificity scoring prioritizes required literal words (100 each), typed/structured slots (10 × slot weight), total literal structure (5 each), and required literal characters; optional words provide small tie-breaking preference without overpowering required anchors or typed slots.
 
-**Host/skill boundary:** The parser, fuzzy fallback, typed parsers and host built-in actions live in Rust on the host and are verified by the Rust compiler. Skills/extensions provide only their own declarative templates (lexicons/macros/patterns scoped to their own file), their own WASM action binary, and manifest metadata; they do not ship parser code. An external skill may only reference actions declared in its own `actions` list and implemented by its own WASM module — referencing built-in actions (`notes_*`, `timers_*`, `system_*`) or another skill's actions is rejected, and built-in IDs (`timers`, `notes`, `time`) are reserved. There is deliberately no cross-skill dependency or shared action registry layer. When an extension is installed or loaded, the host validates it before accepting it: TOML syntax, unknown/recursive macros or lexicons, unknown slot types, duplicate commands, unknown/undeclared actions (including `else.action`), built-in action conflicts, reserved IDs, conflicting action owners, malformed guards, undefined guard references, missing definition paths, invalid `else` bindings, and WASM/module errors all reject the install or show the extension in error state with the exact message in Extensions. Valid packages are plugged in immediately and reloaded live.
+### Host/runtime boundary and capabilities
 
-Built-in actions available to built-in rule packs (per-pack allowlists apply):
+The parser, fuzzy fallback, typed parsers, compiler, clarification/confirmation flow and capability backends live in Rust in the host (`assistant-extensions`, `assistant-capabilities`). Extensions provide only their template (in WASM `rules_json`), their actions (`invoke`), manifest metadata, declared actions and declared permissions; they never ship parser code.
 
-`timers_create`, `timers_wake`, `timers_list`, `timers_get`, `timers_cancel`, `notes_create`, `notes_list`, `notes_search`, `notes_get`, `notes_append`, `notes_append_latest`, `notes_remove_text`, `notes_delete`, `notes_read_latest`, `system_time`, `system_date`, `system_reply`.
+When an extension loads, the host validates it before accepting it: manifest TOML and safe id, `runtime = "wasm"`, entry path, loadable WASM module, exported ABI including a valid `rules_json` template, template language version/macros/lexicons/slots/argument bindings/duplicate commands/guards/definitions/else bindings, duplicate declared actions, action ownership conflicts across extensions, every used action (including `else.action`) present in that extension's own `actions` list, known permission names, and reserved built-in IDs for installs. Valid packages plug in immediately and reload live; errors appear on the Extensions page.
 
-Guard predicates available in v2 packs: built-ins from `BuiltinProvider` (`fact`, `equals`/`not_equals`, `greater`/`less` and `*_or_equal`, `contains`, `exists`/`is_present`, `is_null`, `is_empty`), read-only `file_exists(path)`, and app-state predicates `note_exists(id)` and `timer_active(id)`/`timer_exists(id)`. `rulesc match --fact name=value` supplies facts for template testing; the app runtime exposes no dynamic facts by default (use `[is]` definitions for constants). Guards are evaluated after pattern selection; false/error uses `else` or an implicit empty no-op, and `notes_delete` from any branch still requires explicit confirmation.
+Extension policy is uniform: there are no special built-in allowlists or host action names. Every action belongs to exactly one extension and runs in that extension's WASM; borrowed actions from another extension are rejected. Host resources are reached only through permission-gated capabilities:
+
+| Capability | Permission | Notes |
+|---|---|---|
+| `notes.list`, `notes.search`, `notes.get`, `notes.read_latest` | `notes.read` | Jolla Notes SQLite backend |
+| `notes.create`, `notes.append`, `notes.append_latest`, `notes.remove_text`, `notes.delete` | `notes.write` | destructive flows still require host yes/no confirmation |
+| `timers.list`, `timers.get` | `timers.read` | Sailfish `timed` backend |
+| `timers.create`, `timers.wake`, `timers.cancel` | `timers.write` | timers/wake-up alarms |
+| `system.time`, `system.date` | `system.read` | device clock/calendar helpers |
+
+Bundled manifests declare exactly the permissions they need (`notes`: read+write; `timers`: read+write; `time`: `system.read`). A capability call without the matching manifest permission fails with `permission_denied` before any side effect. Manifest permissions are validated against the known set (`notes.read`, `notes.write`, `timers.read`, `timers.write`, `system.read`). Host runtime confirmations gate destructive note deletion/text removal and clarification prompts resolve missing/ambiguous ids/fields; guards are evaluated after pattern selection, false/error uses `else` or implicit empty no-op.
+
+### Grammar diagnostics/generator
+
+`rulesc grammar [--json] [--strict] <template.json | extension-dir>` and `rulesc generate [--stats] [--permissive] <template.json | extension-dir>` preview grammar-aware warnings/generation; `--permissive` disables grammar filtering. Runtime matching stays permissive by default, so poor-grammar/ASR templates continue to match. Templates are authored in typed Rust in each extension crate and embedded into `extension.wasm`; use `rulesc` on the package directory or an exported template JSON.
+
+Guard predicates available in v2 packs: built-ins from `BuiltinProvider` (`fact`, `equals`/`not_equals`, `greater`/`less` and `*_or_equal`, `contains`, `exists`/`is_present`, `is_null`, `is_empty`), read-only `file_exists(path)`, and app-state predicates `note_exists(id)` and `timer_active(id)`/`timer_exists(id)`. `rulesc match --fact name=value` supplies facts for template testing; the app runtime exposes no dynamic facts by default (use definitions for constants). Guards are evaluated after pattern selection; false/error uses `else` or an implicit empty no-op, and `notes_delete` from any branch still requires explicit confirmation.
 
 ### Approximate (best-fit) matching
 
@@ -154,16 +167,17 @@ If a matched command cannot run because a required value is missing, invalid, or
 - **Note editing:** `append that note to <text>` / `extend this note with <text>` target the recent-note context like `delete that note` does. `delete <text> from note <id>` / `from the last note` / `from that note` (or `remove line/text <text> from ...`) invokes `notes_remove_text`, which matches the phrase/line with article/plural/homophone tolerance (e.g. `by a bicycle` finds `buy a bicycle`), asks explicit yes/no confirmation after verifying the text exists, then removes it from the note body preserving id/pagenr/color. Missing note ids use the normal note clarification; absent text replies clearly without editing.
 - **Destructive note deletion** (`notes_delete`) always asks for explicit confirmation (`Delete note 45 ("buy the butter")? Say yes to confirm or no to cancel.`) before touching the database. Targets can be a numeric id, `this`/`current`/`recent` note (last note read/created/appended in this session), `last edited note` (last created/appended), `last note`, or a phrase (`delete note containing milk` / `about ...`); multiple phrase matches ask which note first. ASR `delay` is accepted as a delete verb because of the confirmation guard. Context is session-local and cleared for a deleted note.
 
-## WASM action ABI
+## Extension WASM ABI
 
-A WASM extension exports:
+All extensions (bundled and community) export:
 
 - `memory`
 - `alloc(len: i32) -> i32`
 - `dealloc(ptr: i32, len: i32)`
 - `invoke(req_ptr: i32, req_len: i32) -> i64`
+- `rules_json() -> i64` — packed `(ptr << 32) | len` JSON of the Rust-built template (`RulePackSpec`)
 
-Request JSON:
+Action request JSON:
 
 ```json
 {"action":"hello_greet","arguments":{"name":"Alice"}}
@@ -175,28 +189,39 @@ Response JSON is a `ToolResult`-shaped envelope:
 {"ok":true,"data":{"message":"Hello, Alice!"}}
 ```
 
-or `{"ok":false,"error":{"code":"failed","message":"..."}}`. The host enforces a Wasm fuel budget (`10,000,000`), 1 MiB request limit, 4 MiB response limit, bounds checks and envelope validation. Host capability imports/permissions are not yet exposed to extension WASMs in this PoC.
+or `{"ok":false,"error":{"code":"failed","message":"..."}}`. The host enforces a Wasm fuel budget (`10,000,000` per call), 1 MiB request limit, 4 MiB response limit, bounds checks and envelope validation.
+
+### Host capability import
+
+WASM modules may import:
+
+```text
+sailfish.capability(req_ptr: i32, req_len: i32, out_ptr: i32, out_cap: i32) -> i32
+```
+
+Request JSON is `{"capability":"notes.get","arguments":{"id":"1"}}`; response is a serialized `ToolResult` written into `out_ptr..out_ptr+out_cap`, returning the written length (negative on buffer/protocol failure). The SDK exposes `host_call(capability, arguments)`. The host checks the manifest permission for the capability on every call, locks the shared stores, executes the capability, and returns a structured error on denial/unknown capability. No extension can access notes/timers/clock without the declared permission.
 
 ## Install and delete from the app
 
 Open **Extensions** (pull-down menu on chat):
 
-- Each loaded extension shows name/id/version, description, runtime, actions, command rules, and a **Delete extension** button (seeded built-in `timers`, `notes`, and `time` can be deleted too; the marker keeps deleted ones deleted). Deleting removes its directory and reloads all rules.
+- Each loaded extension shows name/id/version, description, runtime (`wasm`), actions, command rules, and a **Delete extension** button (bundled `timers`, `notes`, and `time` can be deleted too; the marker keeps deleted ones deleted). Deleting removes its package directory and reloads all rules.
 - Pull down → **Install extension…** accepts:
   - `/path/to/extension.zip` or `/path/to/extension.tar.gz` downloaded on the phone
   - an extracted package directory path
   - an `https://…` URL downloaded with `curl` (archive must be `.zip` or `.tar.gz`)
-- The archive must contain `extension.toml` at its root or inside one top-level directory. Packages with duplicate ids/actions or invalid rules are rejected before install; errors appear on the Extensions page.
-- Installed extensions load immediately on success and appear in the same list; rules participate in parsing immediately.
-- Bundled built-in rules are refreshed when a release bumps them (marker generation `builtin-rules-2`), but only for directories that still exist — deleted built-ins stay deleted; downloaded extensions are untouched.
+- The archive must contain `extension.toml` at its root or inside one top-level directory. Packages with duplicate ids/actions, undeclared actions, unknown permissions, invalid templates/WASM are rejected before install; errors appear on the Extensions page.
+- Installed extensions load immediately on success and appear in the same list; templates/actions participate in parsing/execution immediately.
+- Bundled packages are refreshed when a release bumps the seed marker (`builtin-wasm-1`) or when package files are missing; deleted built-ins stay deleted; downloaded extensions are untouched.
 
 ## Build/install the example
 
 ```bash
 ./examples/wasm-extension-example/build_package.sh
+# or rebuild all bundled + example extension packages:
+./tools/build-extension-packages.sh
 # produces examples/wasm-extension-example/hello-example.zip
 # copy the zip to the phone and use Extensions → Install extension… with its path/URL,
-# or manually extract package/* into ~/.local/share/sailfish-assistant/extensions/hello-example/
+# or manually extract package/* (extension.toml + extension.wasm) into
+# ~/.local/share/sailfish-assistant/extensions/hello-example/
 ```
-
-Try: `say hello to Alice` → action `hello_greet` in the example WASM → `Hello, Alice!`.

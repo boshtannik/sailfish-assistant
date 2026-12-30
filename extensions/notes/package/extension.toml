@@ -2,6 +2,17 @@ id = "notes"
 name = "Notes"
 version = "0.11.0"
 description = "English Jolla Notes commands: create (including to-do notes), list, search, get, read, append/extend latest/by id/context note, remove text from a note, delete with confirmation/context/multiple ids, clarification/new-note follow-ups."
-runtime = "rules"
-actions = []
-permissions = []
+runtime = "wasm"
+entry = "extension.wasm"
+actions = [
+  "notes_create",
+  "notes_list",
+  "notes_search",
+  "notes_get",
+  "notes_read_latest",
+  "notes_append",
+  "notes_append_latest",
+  "notes_remove_text",
+  "notes_delete",
+]
+permissions = ["notes.read", "notes.write"]

@@ -1,12 +1,11 @@
 use std::collections::BTreeSet;
 
 use assistant_extensions::{
-    analyze_grammar, generate_constrained_sentences, timers_template, CompiledRules,
-    GrammarIssueKind,
+    analyze_grammar, generate_constrained_sentences, CompiledRules, GrammarIssueKind,
 };
 
 fn timers_source() -> String {
-    toml::to_string(&timers_template()).unwrap()
+    extension_timers::template_json()
 }
 
 #[test]

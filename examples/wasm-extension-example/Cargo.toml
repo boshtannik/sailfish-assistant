@@ -3,10 +3,11 @@ name = "wasm-extension-example"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Example WASM action extension for Sailfish Assistant English PoC"
+description = "Example WASM template+action extension for Sailfish Assistant English PoC"
 
 [lib]
-crate-type = ["cdylib"]
+crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+assistant-extension-sdk.workspace = true
 serde_json.workspace = true

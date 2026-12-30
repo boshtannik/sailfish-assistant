@@ -1,39 +1,45 @@
 use std::fs;
+use std::path::Path;
 use std::process::Command;
 
-use assistant_extensions::timers_template;
-use serde_json::Value;
+use serde_json::{json, Value};
 use tempfile::tempdir;
 
 fn rulesc() -> Command {
     Command::new(env!("CARGO_BIN_EXE_rulesc"))
 }
 
+fn write_json(dir: &Path, name: &str, value: Value) -> std::path::PathBuf {
+    let path = dir.join(name);
+    fs::write(&path, value.to_string()).unwrap();
+    path
+}
+
 #[test]
 fn rulesc_reports_v2_language_and_guard_ast() {
     let dir = tempdir().unwrap();
-    let path = dir.path().join("commands.en.toml");
-    fs::write(
-        &path,
-        r#"
-language_version = 2
-locale = "en"
-
-[is]
-allow = true
-fallback = "fallback_action"
-
-[[commands]]
-name = "demo"
-action = "primary_action"
-patterns = ["run {item}"]
-arguments = { item = "{item}" }
-reply = "ran {item}"
-if = 'all($allow, fact("enabled"), not(equals($item, "blocked")))'
-else = { action = "fallback_action", arguments = { item = "{item}" }, reply = "blocked {item}" }
-"#,
-    )
-    .unwrap();
+    let path = write_json(
+        dir.path(),
+        "template.json",
+        json!({
+            "language_version": 2,
+            "locale": "en",
+            "definitions": {"allow": true, "fallback": "fallback_action"},
+            "commands": [{
+                "name": "demo",
+                "action": "primary_action",
+                "patterns": ["run {item}"],
+                "arguments": {"item": "{item}"},
+                "reply": "ran {item}",
+                "if": "all($allow, fact(\"enabled\"), not(equals($item, \"blocked\")))",
+                "else": {
+                    "action": "fallback_action",
+                    "arguments": {"item": "{item}"},
+                    "reply": "blocked {item}"
+                }
+            }]
+        }),
+    );
 
     let output = rulesc().args(["language"]).output().unwrap();
     assert!(output.status.success());
@@ -69,27 +75,28 @@ else = { action = "fallback_action", arguments = { item = "{item}" }, reply = "b
 #[test]
 fn rulesc_match_facts_and_guard_branches() {
     let dir = tempdir().unwrap();
-    let path = dir.path().join("commands.en.toml");
-    fs::write(
-        &path,
-        r#"
-language_version = 2
-locale = "en"
-
-[is]
-allow = true
-
-[[commands]]
-name = "demo"
-action = "primary_action"
-patterns = ["run {item}"]
-arguments = { item = "{item}" }
-reply = "ran {item}"
-if = 'all($allow, fact("enabled"), not(equals($item, "blocked")))'
-else = { action = "fallback_action", arguments = { item = "{item}" }, reply = "blocked {item}" }
-"#,
-    )
-    .unwrap();
+    let path = write_json(
+        dir.path(),
+        "template.json",
+        json!({
+            "language_version": 2,
+            "locale": "en",
+            "definitions": {"allow": true},
+            "commands": [{
+                "name": "demo",
+                "action": "primary_action",
+                "patterns": ["run {item}"],
+                "arguments": {"item": "{item}"},
+                "reply": "ran {item}",
+                "if": "all($allow, fact(\"enabled\"), not(equals($item, \"blocked\")))",
+                "else": {
+                    "action": "fallback_action",
+                    "arguments": {"item": "{item}"},
+                    "reply": "blocked {item}"
+                }
+            }]
+        }),
+    );
 
     let output = rulesc()
         .args([
@@ -143,24 +150,25 @@ fn rulesc_file_exists_guard_and_v1_rejection() {
     let dir = tempdir().unwrap();
     let marker = dir.path().join("marker.txt");
     fs::write(&marker, "ok").unwrap();
-    let path = dir.path().join("commands.en.toml");
-    fs::write(
-        &path,
-        format!(
-            r#"
-language_version = 2
-[[commands]]
-name = "probe"
-action = "primary_action"
-patterns = ["probe file"]
-arguments = {{ item = "x" }}
-if = 'file_exists("{}")'
-else = {{ reply = "missing" }}
-"#,
-            marker.display()
-        ),
-    )
-    .unwrap();
+    let condition = format!(
+        "file_exists({})",
+        serde_json::to_string(marker.to_str().unwrap()).unwrap()
+    );
+    let path = write_json(
+        dir.path(),
+        "template.json",
+        json!({
+            "language_version": 2,
+            "commands": [{
+                "name": "probe",
+                "action": "primary_action",
+                "patterns": ["probe file"],
+                "arguments": {"item": "x"},
+                "if": condition,
+                "else": {"reply": "missing"}
+            }]
+        }),
+    );
     let output = rulesc()
         .args(["match", path.to_str().unwrap(), "probe", "file"])
         .output()
@@ -180,19 +188,19 @@ else = {{ reply = "missing" }}
     assert_eq!(value["results"][0]["action"], "");
     assert_eq!(value["results"][0]["condition"], false);
 
-    let v1_path = dir.path().join("v1.toml");
-    fs::write(
-        &v1_path,
-        r#"
-language_version = 1
-[[commands]]
-name = "old"
-action = "primary_action"
-patterns = ["hello"]
-if = "true"
-"#,
-    )
-    .unwrap();
+    let v1_path = write_json(
+        dir.path(),
+        "v1.json",
+        json!({
+            "language_version": 1,
+            "commands": [{
+                "name": "old",
+                "action": "primary_action",
+                "patterns": ["hello"],
+                "if": "true"
+            }]
+        }),
+    );
     let output = rulesc()
         .args(["check", v1_path.to_str().unwrap()])
         .output()
@@ -208,8 +216,8 @@ if = "true"
 #[test]
 fn rulesc_generate_and_grammar_warnings() {
     let dir = tempdir().unwrap();
-    let timers_path = dir.path().join("timers.commands.en.toml");
-    fs::write(&timers_path, toml::to_string(&timers_template()).unwrap()).unwrap();
+    let timers_path = dir.path().join("timers.template.json");
+    fs::write(&timers_path, extension_timers::template_json()).unwrap();
     let timers = timers_path.to_str().unwrap();
 
     let output = rulesc()
@@ -260,4 +268,59 @@ fn rulesc_generate_and_grammar_warnings() {
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(stdout.contains("WARN [article_agreement]"), "{stdout}");
     assert!(stdout.contains("SUMMARY raw_sentences="), "{stdout}");
+}
+
+#[test]
+fn rulesc_checks_and_matches_extension_package_directory() {
+    let package = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../extensions/timers/package");
+    let output = rulesc()
+        .args(["check", package.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("OK extension timers"), "{stdout}");
+    assert!(stdout.contains("runtime=wasm"), "{stdout}");
+    assert!(stdout.contains("wasm=true"), "{stdout}");
+
+    let output = rulesc()
+        .args([
+            "match",
+            package.to_str().unwrap(),
+            "set",
+            "a",
+            "timer",
+            "for",
+            "5",
+            "minutes",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("command=timer_create"), "{stdout}");
+
+    let output = rulesc()
+        .args(["ast", package.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let ast: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(ast["language_version"], 1);
+
+    let output = rulesc()
+        .args(["grammar", "--json", package.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(report["raw_sentences"].as_u64().unwrap() > 0);
+
+    let output = rulesc()
+        .args(["generate", "--stats", package.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let stats = String::from_utf8(output.stdout).unwrap();
+    assert!(stats.contains("timer_create "), "{stats}");
 }

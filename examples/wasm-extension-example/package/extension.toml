@@ -1,7 +1,7 @@
 id = "hello-example"
 name = "Hello Example"
 version = "0.1.0"
-description = "Example extension with declarative English command rules and a WASM action binary."
+description = "Example extension with a Rust-built English template embedded in a WASM action binary."
 runtime = "wasm"
 entry = "extension.wasm"
 actions = ["hello_greet"]

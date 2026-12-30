@@ -11,14 +11,17 @@ pub enum Permission {
     NotesRead,
     #[serde(rename = "notes.write")]
     NotesWrite,
+    #[serde(rename = "system.read")]
+    SystemRead,
 }
 
 impl Permission {
-    pub const ALL: [Permission; 4] = [
+    pub const ALL: [Permission; 5] = [
         Permission::TimersRead,
         Permission::TimersWrite,
         Permission::NotesRead,
         Permission::NotesWrite,
+        Permission::SystemRead,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -27,6 +30,7 @@ impl Permission {
             Permission::TimersWrite => "timers.write",
             Permission::NotesRead => "notes.read",
             Permission::NotesWrite => "notes.write",
+            Permission::SystemRead => "system.read",
         }
     }
 
@@ -36,6 +40,7 @@ impl Permission {
             "timers.write" => Some(Permission::TimersWrite),
             "notes.read" => Some(Permission::NotesRead),
             "notes.write" => Some(Permission::NotesWrite),
+            "system.read" => Some(Permission::SystemRead),
             _ => None,
         }
     }

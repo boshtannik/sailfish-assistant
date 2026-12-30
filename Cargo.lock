@@ -142,11 +142,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "assistant-extension-sdk"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "assistant-extensions"
 version = "0.1.0"
 dependencies = [
  "assistant-capabilities",
  "assistant-contract",
+ "extension-timers",
  "serde",
  "serde_json",
  "tempfile",
@@ -791,6 +800,30 @@ dependencies = [
  "assistant-wasm-sdk",
  "schemars",
  "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "extension-notes"
+version = "0.1.0"
+dependencies = [
+ "assistant-extension-sdk",
+ "serde_json",
+]
+
+[[package]]
+name = "extension-time"
+version = "0.1.0"
+dependencies = [
+ "assistant-extension-sdk",
+ "serde_json",
+]
+
+[[package]]
+name = "extension-timers"
+version = "0.1.0"
+dependencies = [
+ "assistant-extension-sdk",
  "serde_json",
 ]
 
@@ -2469,6 +2502,7 @@ dependencies = [
 name = "wasm-extension-example"
 version = "0.1.0"
 dependencies = [
+ "assistant-extension-sdk",
  "serde_json",
 ]
 

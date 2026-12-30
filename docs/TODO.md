@@ -1,22 +1,29 @@
 # TODO
 
 
+## Unified WASM extensions architecture (release 0.1.0-97, D-073)
+
+- [x] All extensions (bundled `notes`/`time`/`timers` + community) are self-contained Rust→WASM packages (`extension.toml` + `extension.wasm`) loaded by the same extension runtime.
+- [x] Removed in-memory hard-coded built-in templates and host `invoke_builtin`/allowlist special cases; seeded WASM packages into the user extensions directory (`builtin-wasm-1`), preserving deletions and migrating release-96/legacy state.
+- [x] Replaced TOML template files with Rust-authored templates using `assistant-extension-sdk` builders (`RulePackBuilder`/`CommandBuilder`), embedded in WASM `rules_json`.
+- [x] Fixed WASM `sailfish.capability` host bridge: notes/timers/system capabilities gated by manifest permissions (`notes.read`/`notes.write`/`timers.read`/`timers.write`/`system.read`); added `system.read` permission; unit test for denial/allow.
+- [x] Updated `rulesc` CLI/tooling and tests to JSON templates + extension package dirs; `rulesc check`/`match`/`grammar`/`generate` support package dirs; workspace 147 tests passing.
+
 ## Semantic features and constraints (merged from `experiment/semantic-features`)
 
-Merged into `master` and released in `0.1.0-96`. Runtime matching stays permissive; grammar checks are optional tooling/diagnostics.
+Merged into `master` and released in `0.1.0-95`; templates unified into Rust→WASM extension packages in `0.1.0-97`. Runtime matching stays permissive; grammar checks are optional tooling/diagnostics.
 
 - [x] Start branch + initial `grammar.rs` prototype: article sound agreement, number/determiner compatibility, subject–auxiliary agreement, frame prepositions/verbs, tests.
-- [x] Attach feature annotations (`number`, `vowel_sound`, `animacy`) to standard/host feature overrides and local nouns via optional TOML `[features]`; expose merged feature table in `rules_ast` and `CompiledRules::features()`; annotate built-in timers/notes nouns.
+- [x] Attach feature annotations (`number`, `vowel_sound`, `animacy`) to standard/host feature overrides and local nouns via template `features`; expose merged feature table in `rules_ast` and `CompiledRules::features()`; annotate bundled timers/notes nouns.
 - [x] Add constrained sentence generator applying feature/agreement checks; compare filtered output with `/tmp/generated_sentences.txt` (13,120 raw expansions → **2,297** filtered after frame/quantifier/incomplete-sentence tightening; `/tmp/generated_sentences2.txt`). `generator.rs` filters article/determiner/number/auxiliary agreement, did+is/are ASR repair combinations, quantifier+id conflicts, and timer_create/timer_title/timer_list/timer_get/wake_up/note frame constraints.
-- [x] Add `rulesc generate [--stats] <commands.en.toml>` generator preview CLI.
-- [x] Add `rulesc grammar [--json] [--strict] <commands.en.toml>` warnings/diagnostics without rejecting permissive runtime matching (strict mode only makes the diagnostic command exit non-zero).
+- [x] Add `rulesc generate [--stats] <template.json|extension-dir>` generator preview CLI.
+- [x] Add `rulesc grammar [--json] [--strict] <template.json|extension-dir>` warnings/diagnostics without rejecting permissive runtime matching (strict mode only makes the diagnostic command exit non-zero).
 - [x] Model agreement/conflict diagnostics in AST/compiler (`analyze_grammar` → `GrammarReport`/`GrammarDiagnostic` with article/determiner/auxiliary/asr-repair/frame-preposition/frame-verb/quantifier-target/incomplete-sentence kinds) without rejecting runtime matching by default.
 - [x] Expand frame specs (`timer_title`, `timer_create`, `timer_list`, `wake_up`, `note_append`, `note_remove`) and collocation metadata (quantified targets cannot take a specific id).
 - [x] Build regression corpus of accepted/rejected generated examples (`tests/grammar_corpus.rs`) plus rulesc generate/grammar CLI test.
 - [x] Replace raw string literals in new match/matches blocks with constants/enums (`grammar.rs` words/articles/aux/frames/prefixes, `generator.rs` commands/groups/slots/parsers, `FrameId` enum, `GrammarIssueKind` enum).
 - [x] Make grammar filtering optional: `GrammarMode::{Strict, Permissive}`, `generate_sentences(source, mode)`, `generate_permissive_sentences`, and `rulesc generate --permissive`; runtime matcher remains permissive and poor grammar still matches (e.g. `set an timer`, `what did the timer are?`).
-- [x] Add typed `RulePackBuilder`/`CommandBuilder` and migrate timers/notes/time templates + hello example into Rust (`templates::*_template()`), verified structurally identical to old TOML; built-ins now compile directly in memory and no seeded `commands.en.toml` files are written; raw built-in `rules/*.commands.en.toml` removed. External extensions still ship TOML+WASM packages.
-- [x] Removed seeded built-in package dirs/TOML files too: built-ins load in memory from Rust; `.deleted-builtins` persists deletions and legacy seeded dirs are migrated/removed. Example external package TOML remains as packaged artifact verified identical to Rust template.
+- [x] Add typed Rust template builders in `assistant-extension-sdk` and migrate bundled timers/notes/time + hello example into Rust; templates compile into each extension WASM (`rules_json`), with no TOML template files. Bundled + community packages share one loader/runtime and capability/permission bridge (D-073).
 
 ## Documentation / contract
 

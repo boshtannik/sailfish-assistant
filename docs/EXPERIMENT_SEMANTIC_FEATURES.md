@@ -1,7 +1,7 @@
 # Experiment: semantic features, agreement rules and frame constraints
 
 **Branch:** `experiment/semantic-features` (merged into `master`)
-**Status:** experimental feature set merged in release `0.1.0-95`; runtime matching remains permissive by default
+**Status:** experimental feature set merged in release `0.1.0-95`; templates now live in Rust→WASM extension packages (release `0.1.0-97`, D-073); runtime matching remains permissive by default
 
 ## Why this experiment exists
 
@@ -84,10 +84,10 @@ error in matching or package install.
       frame/quantifier/incomplete-sentence tightening (down from 13,120 raw
       expansions); `rulesc grammar` reports 41 aggregated warnings across seven
       diagnostic kinds.
-- [x] Add `rulesc generate [--stats] <commands.en.toml>` preview CLI (unfiltered
+- [x] Add `rulesc generate [--stats] <template.json|extension-dir>` preview CLI (unfiltered
       reference remains `/tmp/generated_sentences.txt`; filtered output is
       `/tmp/generated_sentences2.txt`).
-- [x] Add `rulesc grammar [--json] [--strict] <commands.en.toml>` warnings/diagnostics
+- [x] Add `rulesc grammar [--json] [--strict] <template.json|extension-dir>` warnings/diagnostics
       for templates (non-rejecting by default; `--strict` exits 1).
 - [x] Model agreement/conflict diagnostics in AST/compiler (`analyze_grammar` →
       `GrammarReport`/`GrammarDiagnostic` with `article_agreement`,
@@ -105,15 +105,14 @@ error in matching or package install.
 - [x] Optional permissive mode: `GrammarMode::{Strict, Permissive}` and
       `rulesc generate --permissive` produce every raw expansion, while runtime
       matching remains permissive by default (poor grammar still matches).
-- [x] Add typed `RulePackBuilder`/`CommandBuilder` and migrate the timers (and
-      notes/time/hello) templates into Rust; built-ins compile directly in memory
-      and no seeded built-in TOML files are written.
-- [x] Migrate remaining built-in templates (notes, time) and example template to
-      typed Rust builders (`notes_template`, `time_template`,
-      `hello_example_template`); built-ins are compiled directly in memory with
-      no seeded `commands.en.toml` files; raw built-in
-      `rules/*.commands.en.toml` files removed. External example package keeps
-      its TOML artifact, verified identical to the Rust template.
+- [x] Add typed `RulePackBuilder`/`CommandBuilder` in `assistant-extension-sdk`
+      and migrate the bundled timers/notes/time and example templates into Rust;
+      each extension compiles its template into its WASM (`rules_json`).
+- [x] Unified architecture (D-073): all bundled and community extensions are
+      self-contained Rust→WASM packages (`extension.toml` + `extension.wasm`)
+      seeded/loaded through the same runtime; no TOML template files; host
+      capabilities (notes/timers/system time+date) are permission-gated through
+      `sailfish.capability`.
 
 ## Files touched on this branch
 
@@ -122,12 +121,10 @@ error in matching or package install.
   `[features]` merge helpers, `FRAME_WAKE_UP`).
 - `crates/assistant-extensions/src/generator.rs` — constrained AST sentence
   generator + grammar diagnostics + tests (`GrammarMode::{Strict, Permissive}`).
-- `crates/assistant-extensions/src/template_builder.rs` — typed Rust
-  `RulePackBuilder` / `CommandBuilder`.
-- `crates/assistant-extensions/src/templates.rs` — Rust-defined templates
-  (`timers_template`, `notes_template`, `time_template`,
-  `hello_example_template`); built-in seeding exports all three built-ins from
-  Rust to extension TOML at runtime; raw built-in command TOML files removed.
+- `crates/assistant-extension-sdk/src/template.rs` — typed Rust
+  `RulePackBuilder` / `CommandBuilder` template builders embedded into WASM.
+- `extensions/{notes,time,timers}/src/templates.rs` — bundled Rust-defined
+  templates and WASM package artifacts (`package/extension.toml` + `.wasm`).
 - `crates/assistant-extensions/src/bin/rulesc.rs` — `rulesc generate [--stats]`,
   `rulesc grammar [--json] [--strict]`.
 - `crates/assistant-extensions/tests/grammar_corpus.rs` — accepted/rejected
@@ -136,17 +133,20 @@ error in matching or package install.
 - `crates/assistant-extensions/src/lib.rs` — exposes `pub mod grammar`,
   re-exports feature types/checks, exposes features in `RulePackAst` and
   `CompiledRules::features()`.
-- `crates/assistant-extensions/rules/{timers,notes}.commands.en.toml` — local
-  noun feature annotations.
+- `extensions/{timers,notes}/src/templates.rs` — local noun feature annotations
+  (embedded in the WASM template JSON).
 - `docs/EXPERIMENT_SEMANTIC_FEATURES.md` — this note.
 
-## `[features]` TOML syntax
+## Feature annotations
 
-```toml
-[features]
-timer = { number = "singular", vowel_sound = false, animacy = "inanimate" }
-timers = { number = "plural", vowel_sound = false, animacy = "inanimate" }
-alarm = { number = "singular", vowel_sound = true, animacy = "inanimate" }
+Rust builder (`.feature(word, inanimate_number(Number::Singular, false))`), serialized in template JSON as:
+
+```json
+"features": {
+  "timer": { "number": "singular", "vowel_sound": false, "animacy": "inanimate" },
+  "timers": { "number": "plural", "vowel_sound": false, "animacy": "inanimate" },
+  "alarm": { "number": "singular", "vowel_sound": true, "animacy": "inanimate" }
+}
 ```
 
 - `number`: `"singular" | "plural" | "mass"`

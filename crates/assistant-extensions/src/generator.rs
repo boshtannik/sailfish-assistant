@@ -510,7 +510,7 @@ mod tests {
     use super::*;
 
     fn timers_source() -> String {
-        toml::to_string(&crate::templates::timers_template()).unwrap()
+        extension_timers::template_json()
     }
 
     #[test]

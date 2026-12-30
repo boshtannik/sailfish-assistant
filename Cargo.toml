@@ -3,6 +3,7 @@ resolver = "2"
 exclude = ["gui", "vendor"]
 members = [
     "crates/assistant-contract",
+    "crates/assistant-extension-sdk",
     "crates/assistant-extensions",
     "crates/assistant-core",
     "crates/assistant-capabilities",
@@ -18,6 +19,9 @@ members = [
     "crates/assistant-cli",
     "examples/wasm-example-plugin",
     "examples/wasm-extension-example",
+    "extensions/notes",
+    "extensions/time",
+    "extensions/timers",
     "examples/native-example-plugin",
 ]
 
@@ -45,6 +49,7 @@ ureq = { version = "2.12", default-features = false, features = ["json"] }
 wasmi = "2"
 
 assistant-contract = { path = "crates/assistant-contract" }
+assistant-extension-sdk = { path = "crates/assistant-extension-sdk" }
 assistant-core = { path = "crates/assistant-core" }
 assistant-capabilities = { path = "crates/assistant-capabilities" }
 assistant-plugins = { path = "crates/assistant-plugins" }

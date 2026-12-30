@@ -1,0 +1,10 @@
+[package]
+name = "assistant-extension-sdk"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "SDK for Sailfish Assistant WASM extensions: Rust template builder, AWASM ABI exports and host capability calls"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true

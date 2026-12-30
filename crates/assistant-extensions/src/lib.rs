@@ -1,18 +1,18 @@
 //! Shared English command-rule parser and extension action runtime.
 //!
-//! The host compiles declarative rules from the built-in extension and optional
-//! external extension packages, matches user text in one pass, validates the
-//! bound arguments, and invokes either a built-in host action or an optional
-//! WASM extension action binary. No LLM or MCP tool-calling prompt is involved.
+//! The host compiles declarative templates embedded in WASM extension packages
+//! (bundled and community alike), matches user text in one pass, validates the
+//! bound arguments, and invokes the owning extension's WASM action through the
+//! permission-gated host capability bridge. No LLM or MCP tool-calling prompt
+//! is involved.
 
 mod datetime;
 pub mod generator;
 pub mod grammar;
+mod host_services;
 mod lexicon;
 mod predicate;
 mod rules;
-pub mod template_builder;
-pub mod templates;
 mod wasm;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -24,10 +24,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use assistant_capabilities::{
-    EmptyArgs, NotesAppendArgs, NotesCreateArgs, NotesGetArgs, NotesListArgs, NotesRemoveTextArgs,
-    NotesSearchArgs, NotesStore, TimerCreateArgs, TimerIdArgs, TimerStore,
+    NotesGetArgs, NotesListArgs, NotesSearchArgs, NotesStore, TimerIdArgs, TimerStore,
 };
-use assistant_contract::{parse_tool_args, ErrorCode, ToolError, ToolResult};
+use assistant_contract::{ErrorCode, Permission, ToolError, ToolResult};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -43,6 +42,7 @@ pub use crate::grammar::{
     merged_feature_table, noun_features_for_word, standard_word_features, word_features, Animacy,
     FeatureTable, NounFeatures, Number, WordFeatures,
 };
+use crate::host_services::HostServices;
 pub use crate::lexicon::standard_lexicons;
 pub use crate::predicate::{
     evaluate_condition, evaluate_value, parse_condition, BuiltinProvider, HostPredicateProvider,
@@ -56,33 +56,32 @@ use crate::rules::{
 pub use crate::rules::{
     ElseBranchRule, RuleMatch, MIN_RULE_LANGUAGE_VERSION, RULE_LANGUAGE_VERSION,
 };
-pub use crate::template_builder::{CommandBuilder, RulePackBuilder};
-pub use crate::templates::{
-    hello_example_template, notes_template, time_template, timers_template,
-};
 use crate::wasm::WasmExtension;
 
+/// Bundled extensions are ordinary WASM packages shipped with the app. Their
+/// packages are materialized as files under the user extensions directory so
+/// they load through exactly the same path as downloaded extensions.
 struct BuiltinPackage {
     id: &'static str,
     manifest: &'static str,
-    template: fn() -> RulePack,
+    wasm: &'static [u8],
 }
 
 const BUILTIN_PACKAGES: &[BuiltinPackage] = &[
     BuiltinPackage {
         id: "notes",
-        manifest: include_str!("../rules/notes.extension.toml"),
-        template: crate::templates::notes_template,
+        manifest: include_str!("../../../extensions/notes/package/extension.toml"),
+        wasm: include_bytes!("../../../extensions/notes/package/extension.wasm"),
     },
     BuiltinPackage {
         id: "time",
-        manifest: include_str!("../rules/time.extension.toml"),
-        template: crate::templates::time_template,
+        manifest: include_str!("../../../extensions/time/package/extension.toml"),
+        wasm: include_bytes!("../../../extensions/time/package/extension.wasm"),
     },
     BuiltinPackage {
         id: "timers",
-        manifest: include_str!("../rules/timers.extension.toml"),
-        template: crate::templates::timers_template,
+        manifest: include_str!("../../../extensions/timers/package/extension.toml"),
+        wasm: include_bytes!("../../../extensions/timers/package/extension.wasm"),
     },
 ];
 
@@ -158,11 +157,15 @@ pub struct ExtensionCheck {
     pub has_wasm: bool,
 }
 
-/// Validate a standalone `commands.en.toml` draft against the host rule
-/// compiler (syntax, language version, macros/lexicons, slots, argument bindings).
+fn parse_rule_pack(source: &str) -> Result<RulePack, String> {
+    serde_json::from_str(source).map_err(|error| format!("parse template JSON: {error}"))
+}
+
+/// Validate a standalone template JSON draft (as exported by the Rust
+/// extension SDK) against the host rule compiler (syntax, language version,
+/// macros/lexicons, slots, argument bindings).
 pub fn check_rules_source(source: &str) -> Result<RulesFileCheck, String> {
-    let pack: RulePack =
-        toml::from_str(source).map_err(|error| format!("parse commands.en.toml: {error}"))?;
+    let pack = parse_rule_pack(source)?;
     let compiled = compile_pack("draft", &pack)?;
     Ok(RulesFileCheck {
         language_version: pack.language_version,
@@ -182,43 +185,39 @@ pub fn check_rules_source(source: &str) -> Result<RulesFileCheck, String> {
 /// Validate an extracted extension directory against the same compiler and
 /// isolation policy used for install/load.
 pub fn check_extension_dir(dir: &Path) -> Result<ExtensionCheck, String> {
-    let (manifest, compiled, wasm) = read_extension_dir(dir)?;
-    validate_extension_policy(&manifest, &compiled, wasm.is_some(), &BTreeMap::new())?;
-    let rules_path = dir.join("commands.en.toml");
-    let (lexicons, macros, definitions) = if rules_path.exists() {
-        let text = fs::read_to_string(&rules_path)
-            .map_err(|error| format!("read commands.en.toml: {error}"))?;
-        let pack: RulePack =
-            toml::from_str(&text).map_err(|error| format!("parse commands.en.toml: {error}"))?;
-        (
-            pack.lexicons.len(),
-            pack.macros.len(),
-            pack.definitions.len(),
-        )
-    } else {
-        (0, 0, 0)
-    };
+    let package = read_extension_dir(dir, None)?;
+    validate_extension_policy(
+        &package.manifest,
+        &package.compiled,
+        package.wasm.is_some(),
+        &BTreeMap::new(),
+    )?;
     Ok(ExtensionCheck {
-        id: manifest.id,
-        name: manifest.name,
-        version: manifest.version,
-        runtime: manifest.runtime,
-        entries: manifest.entry.iter().count(),
-        actions: manifest.actions,
-        commands: compiled.len(),
-        patterns: compiled.iter().map(|rule| rule.patterns.len()).sum(),
-        lexicons,
-        macros,
-        definitions,
-        guards: compiled
+        id: package.manifest.id,
+        name: package.manifest.name,
+        version: package.manifest.version,
+        runtime: package.manifest.runtime,
+        entries: package.manifest.entry.iter().count(),
+        actions: package.manifest.actions,
+        commands: package.compiled.len(),
+        patterns: package
+            .compiled
+            .iter()
+            .map(|rule| rule.patterns.len())
+            .sum(),
+        lexicons: package.lexicons,
+        macros: package.macros,
+        definitions: package.definitions,
+        guards: package
+            .compiled
             .iter()
             .filter(|rule| rule.condition.is_some())
             .count(),
-        has_wasm: wasm.is_some(),
+        has_wasm: package.wasm.is_some(),
     })
 }
 
-/// Compiled rules loaded from one `commands.en.toml` source, for CLI/tooling.
+/// Compiled rules loaded from one template JSON source, for CLI/tooling.
 pub struct CompiledRules {
     rules: Vec<rules::CompiledRule>,
     features: FeatureTable,
@@ -226,8 +225,7 @@ pub struct CompiledRules {
 
 impl CompiledRules {
     pub fn from_source(source: &str) -> Result<Self, String> {
-        let pack: RulePack =
-            toml::from_str(source).map_err(|error| format!("parse commands.en.toml: {error}"))?;
+        let pack = parse_rule_pack(source)?;
         let features = grammar::merged_feature_table(&pack.features);
         let compiled = compile_pack("rules", &pack)?;
         Ok(Self {
@@ -263,6 +261,22 @@ impl CompiledRules {
     ) -> Option<RuleMatch> {
         find_exact_text_with_provider(&self.rules, input, provider)
     }
+}
+
+/// Compiled rules loaded from an extension package directory (template read
+/// from its WASM module), for CLI/tooling.
+pub fn compiled_extension_dir(dir: &Path) -> Result<CompiledRules, String> {
+    let package = read_extension_dir(dir, None)?;
+    validate_extension_policy(
+        &package.manifest,
+        &package.compiled,
+        package.wasm.is_some(),
+        &BTreeMap::new(),
+    )?;
+    Ok(CompiledRules {
+        rules: package.compiled,
+        features: package.features,
+    })
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -320,11 +334,22 @@ pub enum PatternAstNode {
     },
 }
 
-/// Parse and validate a `commands.en.toml` draft and return its expanded AST
+/// Read the template JSON embedded in an extension package's WASM module.
+pub fn extension_template_json(dir: &Path) -> Result<String, String> {
+    let package = read_extension_dir(dir, None)?;
+    validate_extension_policy(
+        &package.manifest,
+        &package.compiled,
+        package.wasm.is_some(),
+        &BTreeMap::new(),
+    )?;
+    Ok(package.template_json)
+}
+
+/// Parse and validate a template JSON draft and return its expanded AST
 /// (lexicons/macros resolved) with original source patterns preserved.
 pub fn rules_ast(source: &str) -> Result<RulePackAst, String> {
-    let pack: RulePack =
-        toml::from_str(source).map_err(|error| format!("parse commands.en.toml: {error}"))?;
+    let pack = parse_rule_pack(source)?;
     let compiled = compile_pack("draft", &pack)?;
     let commands = pack
         .commands
@@ -547,67 +572,14 @@ impl ExtensionRuntime {
         self.extensions.clear();
         self.action_owners.clear();
         self.pending = None;
-        self.load_builtins();
-        self.load_external();
+        self.load_extensions();
     }
 
-    fn load_builtins(&mut self) {
-        let deleted = read_deleted_builtins(&self.extensions_dir);
-        for package in BUILTIN_PACKAGES {
-            if deleted.contains(package.id) {
-                continue;
-            }
-            let manifest: ExtensionManifest = match toml::from_str(package.manifest) {
-                Ok(manifest) => manifest,
-                Err(error) => {
-                    eprintln!(
-                        "built-in extension `{}` manifest error: {error}",
-                        package.id
-                    );
-                    continue;
-                }
-            };
-            let compiled = match compile_pack(package.id, &(package.template)()) {
-                Ok(compiled) => compiled,
-                Err(error) => {
-                    eprintln!("built-in extension `{}` rules error: {error}", package.id);
-                    self.extensions.push(LoadedExtension {
-                        manifest,
-                        rules: Vec::new(),
-                        wasm: None,
-                        dir: None,
-                        error: Some(error),
-                    });
-                    continue;
-                }
-            };
-            if let Err(error) =
-                validate_extension_policy(&manifest, &compiled, false, &self.action_owners)
-            {
-                self.extensions.push(LoadedExtension {
-                    manifest,
-                    rules: Vec::new(),
-                    wasm: None,
-                    dir: None,
-                    error: Some(error),
-                });
-                continue;
-            }
-            self.rules.extend(compiled.clone());
-            self.extensions.push(LoadedExtension {
-                manifest,
-                rules: compiled,
-                wasm: None,
-                dir: None,
-                error: None,
-            });
-        }
-    }
-
-    fn load_external(&mut self) {
+    fn load_extensions(&mut self) {
         let Ok(entries) = fs::read_dir(&self.extensions_dir) else {
             return;
         };
+        let deleted = read_deleted_builtins(&self.extensions_dir);
         let mut paths: Vec<PathBuf> = entries
             .filter_map(|entry| entry.ok().map(|item| item.path()))
             .filter(|path| path.is_dir())
@@ -618,7 +590,7 @@ impl ExtensionRuntime {
                 .file_name()
                 .and_then(|name| name.to_str())
                 .unwrap_or_default();
-            if is_reserved_builtin_id(id) {
+            if id.starts_with('.') || deleted.contains(id) {
                 continue;
             }
             if let Err(error) = self.add_extension_dir(&dir) {
@@ -628,24 +600,30 @@ impl ExtensionRuntime {
     }
 
     fn add_extension_dir(&mut self, dir: &Path) -> Result<(), String> {
-        let (manifest, compiled, wasm) = read_extension_dir(dir)?;
+        let services = HostServices::new(self.timers.clone(), self.notes.clone());
+        let package = read_extension_dir(dir, Some(services))?;
         if self
             .extensions
             .iter()
-            .any(|ext| ext.manifest.id == manifest.id)
+            .any(|ext| ext.manifest.id == package.manifest.id)
         {
-            return Err(format!("duplicate extension id `{}`", manifest.id));
+            return Err(format!("duplicate extension id `{}`", package.manifest.id));
         }
-        validate_extension_policy(&manifest, &compiled, wasm.is_some(), &self.action_owners)?;
-        for action in &manifest.actions {
+        validate_extension_policy(
+            &package.manifest,
+            &package.compiled,
+            package.wasm.is_some(),
+            &self.action_owners,
+        )?;
+        for action in &package.manifest.actions {
             self.action_owners
-                .insert(action.clone(), manifest.id.clone());
+                .insert(action.clone(), package.manifest.id.clone());
         }
-        self.rules.extend(compiled.clone());
+        self.rules.extend(package.compiled.clone());
         self.extensions.push(LoadedExtension {
-            manifest,
-            rules: compiled,
-            wasm,
+            manifest: package.manifest,
+            rules: package.compiled,
+            wasm: package.wasm,
             dir: Some(dir.to_path_buf()),
             error: None,
         });
@@ -775,14 +753,21 @@ impl ExtensionRuntime {
     }
 
     fn install_dir(&mut self, source: &Path) -> Result<String, String> {
-        let (manifest, compiled, wasm) = read_extension_dir(source)?;
+        let services = HostServices::new(self.timers.clone(), self.notes.clone());
+        let package = read_extension_dir(source, Some(services))?;
+        let manifest = package.manifest;
         if is_reserved_builtin_id(&manifest.id) {
             return Err(format!(
                 "extension id `{}` is reserved for the bundled built-in extension",
                 manifest.id
             ));
         }
-        validate_extension_policy(&manifest, &compiled, wasm.is_some(), &self.action_owners)?;
+        validate_extension_policy(
+            &manifest,
+            &package.compiled,
+            package.wasm.is_some(),
+            &self.action_owners,
+        )?;
         let target = self.extensions_dir.join(&manifest.id);
         if target.exists() {
             return Err(format!(
@@ -814,6 +799,10 @@ impl ExtensionRuntime {
                 return Err(format!("extension `{id}` is not loaded"));
             }
             mark_builtin_deleted(&self.extensions_dir, id)?;
+            let dir = self.extensions_dir.join(id);
+            if dir.exists() {
+                fs::remove_dir_all(&dir).map_err(|error| format!("remove extension: {error}"))?;
+            }
             self.reload();
             return Ok(id.to_string());
         }
@@ -1433,34 +1422,40 @@ impl ExtensionRuntime {
         arguments: Value,
         reply_template: Option<&str>,
     ) -> Result<TurnResult, String> {
-        let result = if let Some(owner) = self.action_owners.get(action).cloned() {
-            let Some(extension) = self
-                .extensions
-                .iter_mut()
-                .find(|ext| ext.manifest.id == owner)
-            else {
-                return Ok(TurnResult {
-                    reply: format!("Extension `{owner}` is not loaded."),
-                    trace: None,
-                });
-            };
-            let Some(wasm) = extension.wasm.as_mut() else {
-                return Ok(TurnResult {
-                    reply: format!("Extension `{owner}` has no WASM action module."),
-                    trace: None,
-                });
-            };
-            wasm.invoke(action, arguments.clone())
-        } else {
-            self.invoke_builtin(action, arguments.clone())
+        let Some(owner) = self.action_owners.get(action).cloned() else {
+            return Ok(TurnResult {
+                reply: format!("Unknown action `{action}`."),
+                trace: None,
+            });
         };
+        let Some(extension) = self
+            .extensions
+            .iter_mut()
+            .find(|ext| ext.manifest.id == owner)
+        else {
+            return Ok(TurnResult {
+                reply: format!("Extension `{owner}` is not loaded."),
+                trace: None,
+            });
+        };
+        let Some(wasm) = extension.wasm.as_mut() else {
+            return Ok(TurnResult {
+                reply: format!("Extension `{owner}` has no WASM action module."),
+                trace: None,
+            });
+        };
+        let result = wasm.invoke(action, arguments.clone());
 
         if result.ok {
             let data = result.data.clone().unwrap_or(Value::Null);
             self.update_note_context(action, &data);
             let reply = match reply_template {
                 Some(template) => render_reply(template, &data),
-                None => format_builtin_reply(action, &data),
+                None => data
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                    .unwrap_or_else(|| "Done.".to_string()),
             };
             let trace = if action.starts_with("system_") {
                 None
@@ -1689,9 +1684,6 @@ impl ExtensionRuntime {
                 let prompt = "What should I call the timer?".to_string();
                 let pending = make_pending(args, PendingMissing::Field("title".into()), &prompt);
                 Some(Clarification::Ask(pending, prompt))
-            }
-            "system_reply" if field == Some("text") => {
-                Some(Clarification::Reply("Could you rephrase that?".to_string()))
             }
             "system_date" if field == Some("when") => Some(Clarification::Reply(
                 "I couldn't understand that date. Try: today, tomorrow, yesterday, in a week, in a month, or in a few months."
@@ -2071,292 +2063,9 @@ impl ExtensionRuntime {
             .cloned()
             .unwrap_or_default()
     }
-
-    fn invoke_builtin(&mut self, action: &str, arguments: Value) -> ToolResult {
-        let result: Result<Value, ToolError> = match action {
-            "timers_create" => parse_tool_args("timers_create", arguments)
-                .and_then(|args: TimerCreateArgs| lock(&self.timers).create(args)),
-            "timers_list" => parse_tool_args::<EmptyArgs>("timers_list", arguments)
-                .and_then(|_| lock(&self.timers).list()),
-            "timers_get" => parse_tool_args("timers_get", arguments)
-                .and_then(|args: TimerIdArgs| lock(&self.timers).get(args)),
-            "timers_cancel" => parse_tool_args("timers_cancel", arguments)
-                .and_then(|args: TimerIdArgs| lock(&self.timers).cancel(args)),
-            "notes_create" => parse_tool_args("notes_create", arguments)
-                .and_then(|args: NotesCreateArgs| lock(&self.notes).create(args)),
-            "notes_list" => parse_tool_args("notes_list", arguments)
-                .and_then(|args: NotesListArgs| lock(&self.notes).list(args)),
-            "notes_search" => parse_tool_args("notes_search", arguments)
-                .and_then(|args: NotesSearchArgs| lock(&self.notes).search(args)),
-            "notes_get" => parse_tool_args("notes_get", arguments)
-                .and_then(|args: NotesGetArgs| lock(&self.notes).get(args)),
-            "notes_delete" => match arguments.get("id").and_then(Value::as_str) {
-                Some(id) => lock(&self.notes).delete(id),
-                None => Err(ToolError::new(
-                    ErrorCode::InvalidArgument,
-                    "missing `id` for notes_delete.",
-                )
-                .with_field("id")),
-            },
-            "notes_append" => parse_tool_args("notes_append", arguments)
-                .and_then(|args: NotesAppendArgs| lock(&self.notes).append(args)),
-            "notes_remove_text" => parse_tool_args("notes_remove_text", arguments)
-                .and_then(|args: NotesRemoveTextArgs| lock(&self.notes).remove_text(args)),
-            "notes_append_latest" => match arguments
-                .get("body")
-                .and_then(Value::as_str)
-                .filter(|text| !text.trim().is_empty())
-                .map(str::to_string)
-            {
-                Some(body) => {
-                    let list = lock(&self.notes).list(NotesListArgs { limit: Some(1) });
-                    match list {
-                        Ok(data) => {
-                            let Some(id) = data
-                                .get("notes")
-                                .and_then(Value::as_array)
-                                .and_then(|notes| notes.first())
-                                .and_then(|note| note.get("id"))
-                                .and_then(Value::as_str)
-                                .map(str::to_string)
-                            else {
-                                return ToolResult::failure(
-                                    ToolError::new(
-                                        ErrorCode::NotFound,
-                                        "there are no notes in Jolla Notes.",
-                                    )
-                                    .with_hint("tell the user there are no notes yet."),
-                                );
-                            };
-                            lock(&self.notes).append(NotesAppendArgs { id, body })
-                        }
-                        Err(error) => Err(error),
-                    }
-                }
-                None => Err(ToolError::new(
-                    ErrorCode::InvalidArgument,
-                    "missing `body` for notes_append_latest.",
-                )
-                .with_field("body")),
-            },
-            "notes_read_latest" => {
-                let list = lock(&self.notes).list(NotesListArgs { limit: None });
-                match list {
-                    Ok(data) => {
-                        let Some(id) = data
-                            .get("notes")
-                            .and_then(Value::as_array)
-                            .and_then(|notes| notes.first())
-                            .and_then(|note| note.get("id"))
-                            .and_then(Value::as_str)
-                            .map(str::to_string)
-                        else {
-                            return ToolResult::failure(
-                                ToolError::new(
-                                    ErrorCode::NotFound,
-                                    "there are no notes in Jolla Notes.",
-                                )
-                                .with_hint("tell the user there are no notes yet."),
-                            );
-                        };
-                        lock(&self.notes).get(NotesGetArgs { id })
-                    }
-                    Err(error) => Err(error),
-                }
-            }
-            "system_time" => (|| -> Result<Value, ToolError> {
-                let now = local_date("+%H:%M:%S").ok_or_else(|| {
-                    ToolError::new(ErrorCode::Unavailable, "could not read current time.")
-                })?;
-                let time = match arguments.get("when") {
-                    None | Some(Value::Null) => now.chars().take(5).collect(),
-                    Some(value) => {
-                        let offset = match value {
-                            Value::Object(map) => map.get("seconds").and_then(Value::as_i64),
-                            Value::Number(number) => number.as_i64(),
-                            Value::String(phrase) if !phrase.trim().is_empty() => {
-                                datetime::parse_time_offset_phrase(phrase.trim())
-                            }
-                            _ => None,
-                        }
-                        .ok_or_else(|| {
-                            ToolError::new(
-                                ErrorCode::InvalidArgument,
-                                "could not understand the relative time.",
-                            )
-                            .with_field("when")
-                        })?;
-                        datetime::local_time_plus(&now, offset).ok_or_else(|| {
-                            ToolError::new(
-                                ErrorCode::InvalidArgument,
-                                "could not calculate the relative time.",
-                            )
-                            .with_field("when")
-                        })?
-                    }
-                };
-                Ok(json!({ "time": time }))
-            })(),
-            "system_date" => (|| -> Result<Value, ToolError> {
-                let today = local_date("+%Y-%m-%d").ok_or_else(|| {
-                    ToolError::new(ErrorCode::Unavailable, "could not read current date.")
-                })?;
-                let resolved = match arguments.get("when") {
-                    None | Some(Value::Null) => datetime::resolve_date_offset(&today, 0, 0, 0),
-                    Some(Value::Object(map)) => {
-                        let days = map.get("days").and_then(Value::as_i64).unwrap_or(0);
-                        let months = map.get("months").and_then(Value::as_i64).unwrap_or(0);
-                        let years = map.get("years").and_then(Value::as_i64).unwrap_or(0);
-                        datetime::resolve_date_offset(&today, days, months, years)
-                    }
-                    Some(Value::String(phrase)) if !phrase.trim().is_empty() => {
-                        datetime::resolve_date_phrase(&today, phrase.trim())
-                    }
-                    _ => None,
-                }
-                .ok_or_else(|| {
-                    ToolError::new(
-                        ErrorCode::InvalidArgument,
-                        "could not understand the relative date.",
-                    )
-                    .with_field("when")
-                })?;
-                let (date, label, verb) = resolved;
-                Ok(json!({ "date": date, "label": label, "verb": verb }))
-            })(),
-            "timers_wake" => (|| -> Result<Value, ToolError> {
-                let when_value = arguments.get("when").ok_or_else(|| {
-                    ToolError::new(ErrorCode::InvalidArgument, "missing `when` for alarm.")
-                        .with_field("when")
-                })?;
-                let title = arguments
-                    .get("title")
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|value| !value.is_empty())
-                    .unwrap_or("Wake up");
-                let (created, seconds) = match when_value {
-                    Value::Object(map) if map.contains_key("seconds") => {
-                        let seconds = map
-                            .get("seconds")
-                            .and_then(Value::as_u64)
-                            .filter(|value| *value > 0)
-                            .ok_or_else(|| {
-                                ToolError::new(
-                                    ErrorCode::InvalidArgument,
-                                    "wake-up duration must be positive.",
-                                )
-                                .with_field("when")
-                            })?;
-                        let created = lock(&self.timers).create(TimerCreateArgs {
-                            title: title.to_string(),
-                            duration_seconds: seconds,
-                        })?;
-                        (created, seconds)
-                    }
-                    Value::Object(map) if map.contains_key("hour") => {
-                        let hour = map
-                            .get("hour")
-                            .and_then(Value::as_u64)
-                            .and_then(|value| u32::try_from(value).ok())
-                            .ok_or_else(|| {
-                                ToolError::new(ErrorCode::InvalidArgument, "invalid alarm hour.")
-                                    .with_field("when")
-                            })?;
-                        let minute = map.get("minute").and_then(Value::as_u64).unwrap_or(0) as u32;
-                        let second = map.get("second").and_then(Value::as_u64).unwrap_or(0) as u32;
-                        let period = map
-                            .get("period")
-                            .and_then(Value::as_str)
-                            .filter(|text| !text.is_empty());
-                        let now = local_date("+%H:%M:%S").ok_or_else(|| {
-                            ToolError::new(ErrorCode::Unavailable, "could not read current time.")
-                        })?;
-                        let (resolved_hour, resolved_minute, resolved_second, seconds) =
-                            datetime::clock_alarm_from_parts(&now, hour, minute, period)
-                                .ok_or_else(|| {
-                                    ToolError::new(
-                                        ErrorCode::InvalidArgument,
-                                        "could not understand the wake-up time.",
-                                    )
-                                    .with_field("when")
-                                })?;
-                        let created = lock(&self.timers).create_alarm(
-                            title,
-                            resolved_hour,
-                            resolved_minute,
-                            resolved_second,
-                            seconds,
-                        )?;
-                        let _ = second;
-                        (created, seconds)
-                    }
-                    Value::String(phrase) if !phrase.trim().is_empty() => {
-                        let when = phrase.trim();
-                        if let Some(seconds) = rules::parse_duration_text(when) {
-                            let created = lock(&self.timers).create(TimerCreateArgs {
-                                title: title.to_string(),
-                                duration_seconds: seconds,
-                            })?;
-                            (created, seconds)
-                        } else {
-                            let now = local_date("+%H:%M:%S").ok_or_else(|| {
-                                ToolError::new(
-                                    ErrorCode::Unavailable,
-                                    "could not read current time.",
-                                )
-                            })?;
-                            let (hour, minute, second, seconds) =
-                                datetime::clock_alarm_from_now(&now, when).ok_or_else(|| {
-                                    ToolError::new(
-                                        ErrorCode::InvalidArgument,
-                                        "could not understand the wake-up time.",
-                                    )
-                                    .with_field("when")
-                                })?;
-                            let created = lock(&self.timers)
-                                .create_alarm(title, hour, minute, second, seconds)?;
-                            (created, seconds)
-                        }
-                    }
-                    _ => {
-                        return Err(ToolError::new(
-                            ErrorCode::InvalidArgument,
-                            "could not understand the wake-up time.",
-                        )
-                        .with_field("when"));
-                    }
-                };
-                let timer = created.get("timer").cloned().unwrap_or(Value::Null);
-                Ok(json!({
-                    "timer": timer,
-                    "wake_in": datetime::format_duration_human(seconds)
-                }))
-            })(),
-            "system_reply" => arguments
-                .get("text")
-                .and_then(Value::as_str)
-                .map(|text| json!({"text": text}))
-                .ok_or_else(|| {
-                    ToolError::new(
-                        ErrorCode::InvalidArgument,
-                        "missing `text` for system_reply.",
-                    )
-                    .with_field("text")
-                }),
-            other => Err(ToolError::new(
-                ErrorCode::NotFound,
-                format!("unknown built-in action `{other}`."),
-            )),
-        };
-        match result {
-            Ok(data) => ToolResult::success(data),
-            Err(error) => ToolResult::failure(error),
-        }
-    }
 }
 
-const BUILTIN_SEED_GENERATION: &str = "builtin-in-memory-1";
+const BUILTIN_SEED_GENERATION: &str = "builtin-wasm-1";
 const DELETED_BUILTINS_FILE: &str = ".deleted-builtins";
 
 fn read_deleted_builtins(extensions_dir: &Path) -> BTreeSet<String> {
@@ -2387,9 +2096,10 @@ fn mark_builtin_deleted(extensions_dir: &Path, id: &str) -> Result<(), String> {
     write_deleted_builtins(extensions_dir, &deleted)
 }
 
-/// Prepare built-in state. Built-ins are now compiled directly from Rust
-/// templates in memory; this only migrates/removes legacy seeded package files
-/// and persists which built-ins the user deleted.
+/// Materialize bundled WASM packages into the extensions directory so they
+/// load and run through exactly the same runtime path as downloaded extensions.
+/// Deleted built-ins stay deleted via `.deleted-builtins`; legacy seeded dirs
+/// from versions before the WASM package architecture are migrated/refreshed.
 fn seed_builtin_extensions(extensions_dir: &Path) {
     let legacy_marker = extensions_dir.join(".core-en.seeded");
     let legacy_dir = extensions_dir.join("core-en");
@@ -2398,45 +2108,77 @@ fn seed_builtin_extensions(extensions_dir: &Path) {
     }
     let _ = fs::remove_file(&legacy_marker);
 
+    let marker_path = extensions_dir.join(".builtin-extensions.seeded");
+    let previous_marker = fs::read_to_string(&marker_path)
+        .unwrap_or_default()
+        .trim()
+        .to_string();
     let deleted_path = extensions_dir.join(DELETED_BUILTINS_FILE);
     if !deleted_path.exists() {
-        let had_legacy_seed = extensions_dir.join(".builtin-extensions.seeded").exists();
-        if had_legacy_seed {
-            let mut deleted = BTreeSet::new();
+        let mut deleted = BTreeSet::new();
+        // Older releases seeded package dirs; a missing dir meant the user
+        // deleted that built-in extension. Release 96's in-memory marker did
+        // not have dirs, so it must not mark everything deleted.
+        if !previous_marker.is_empty() && previous_marker != "builtin-in-memory-1" {
             for package in BUILTIN_PACKAGES {
-                let dir = extensions_dir.join(package.id);
-                if !dir.exists() {
+                if !extensions_dir.join(package.id).exists() {
                     deleted.insert(package.id.to_string());
                 }
             }
-            let _ = write_deleted_builtins(extensions_dir, &deleted);
-        } else {
-            let _ = write_deleted_builtins(extensions_dir, &BTreeSet::new());
         }
+        let _ = write_deleted_builtins(extensions_dir, &deleted);
     }
-    // Drop legacy seeded package dirs; built-ins now live in memory.
+    let deleted = read_deleted_builtins(extensions_dir);
+    let refresh = previous_marker != BUILTIN_SEED_GENERATION;
     for package in BUILTIN_PACKAGES {
         let dir = extensions_dir.join(package.id);
+        if deleted.contains(package.id) {
+            if dir.exists() {
+                let _ = fs::remove_dir_all(&dir);
+            }
+            continue;
+        }
+        if !refresh && dir.join("extension.toml").is_file() && dir.join("extension.wasm").is_file()
+        {
+            continue;
+        }
         if dir.exists() {
             let _ = fs::remove_dir_all(&dir);
         }
+        if let Err(error) = fs::create_dir_all(&dir) {
+            eprintln!(
+                "seed built-in extension `{}` directory: {error}",
+                package.id
+            );
+            continue;
+        }
+        if let Err(error) = fs::write(dir.join("extension.toml"), package.manifest) {
+            eprintln!("seed built-in extension `{}` manifest: {error}", package.id);
+            continue;
+        }
+        if let Err(error) = fs::write(dir.join("extension.wasm"), package.wasm) {
+            eprintln!("seed built-in extension `{}` wasm: {error}", package.id);
+            continue;
+        }
     }
-    let _ = fs::write(
-        extensions_dir.join(".builtin-extensions.seeded"),
-        BUILTIN_SEED_GENERATION,
-    );
+    let _ = fs::write(marker_path, BUILTIN_SEED_GENERATION);
+}
+
+struct ReadExtensionPackage {
+    manifest: ExtensionManifest,
+    compiled: Vec<rules::CompiledRule>,
+    wasm: Option<WasmExtension>,
+    template_json: String,
+    features: FeatureTable,
+    lexicons: usize,
+    macros: usize,
+    definitions: usize,
 }
 
 fn read_extension_dir(
     dir: &Path,
-) -> Result<
-    (
-        ExtensionManifest,
-        Vec<rules::CompiledRule>,
-        Option<WasmExtension>,
-    ),
-    String,
-> {
+    services: Option<HostServices>,
+) -> Result<ReadExtensionPackage, String> {
     let manifest_path = dir.join("extension.toml");
     let manifest_text = fs::read_to_string(&manifest_path)
         .map_err(|error| format!("could not read {}: {error}", manifest_path.display()))?;
@@ -2446,6 +2188,8 @@ fn read_extension_dir(
         return Err(format!("invalid extension id `{}`", manifest.id));
     }
     let mut wasm = None;
+    let mut pack = RulePack::default();
+    let mut template_json = String::new();
     if let Some(entry) = &manifest.entry {
         let relative = Path::new(entry);
         if relative.is_absolute()
@@ -2455,20 +2199,36 @@ fn read_extension_dir(
         {
             return Err(format!("invalid wasm entry `{entry}`"));
         }
-        let module = WasmExtension::load(&dir.join(relative))
-            .map_err(|error| format!("could not load `{entry}`: {error}"))?;
+        let mut module = WasmExtension::load(
+            &dir.join(relative),
+            services,
+            &manifest.id,
+            &manifest.permissions,
+        )
+        .map_err(|error| format!("could not load `{entry}`: {error}"))?;
+        let rules_json = module
+            .rules_json()
+            .map_err(|error| format!("could not read template from `{entry}`: {error}"))?;
+        pack = parse_rule_pack(&rules_json)
+            .map_err(|error| format!("invalid template in `{entry}`: {error}"))?;
+        template_json = rules_json;
         wasm = Some(module);
     }
-    let rules_path = dir.join("commands.en.toml");
-    let pack: RulePack = if rules_path.exists() {
-        let text = fs::read_to_string(&rules_path)
-            .map_err(|error| format!("read commands.en.toml: {error}"))?;
-        toml::from_str(&text).map_err(|error| format!("parse commands.en.toml: {error}"))?
-    } else {
-        RulePack::default()
-    };
     let compiled = compile_pack(&manifest.id, &pack)?;
-    Ok((manifest, compiled, wasm))
+    let features = grammar::merged_feature_table(&pack.features);
+    let lexicons = pack.lexicons.len();
+    let macros = pack.macros.len();
+    let definitions = pack.definitions.len();
+    Ok(ReadExtensionPackage {
+        manifest,
+        compiled,
+        wasm,
+        template_json,
+        features,
+        lexicons,
+        macros,
+        definitions,
+    })
 }
 
 fn is_safe_id(id: &str) -> bool {
@@ -2528,54 +2288,8 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-fn is_builtin_action(action: &str) -> bool {
-    matches!(
-        action,
-        "timers_create"
-            | "timers_wake"
-            | "timers_list"
-            | "timers_get"
-            | "timers_cancel"
-            | "notes_create"
-            | "notes_list"
-            | "notes_search"
-            | "notes_get"
-            | "notes_append"
-            | "notes_append_latest"
-            | "notes_remove_text"
-            | "notes_delete"
-            | "notes_read_latest"
-            | "system_time"
-            | "system_date"
-            | "system_reply"
-    )
-}
-
 fn is_reserved_builtin_id(id: &str) -> bool {
     matches!(id, "timers" | "notes" | "time")
-}
-
-fn builtin_allowed_action(id: &str, action: &str) -> bool {
-    match id {
-        "timers" => matches!(
-            action,
-            "timers_create" | "timers_wake" | "timers_list" | "timers_get" | "timers_cancel"
-        ),
-        "notes" => matches!(
-            action,
-            "notes_create"
-                | "notes_list"
-                | "notes_search"
-                | "notes_get"
-                | "notes_append"
-                | "notes_append_latest"
-                | "notes_read_latest"
-                | "notes_remove_text"
-                | "notes_delete"
-        ),
-        "time" => matches!(action, "system_time" | "system_date"),
-        _ => false,
-    }
 }
 
 fn validate_extension_policy(
@@ -2584,59 +2298,45 @@ fn validate_extension_policy(
     has_wasm: bool,
     action_owners: &BTreeMap<String, String>,
 ) -> Result<(), String> {
-    if is_reserved_builtin_id(&manifest.id) {
-        for command in compiled {
-            if !builtin_allowed_action(&manifest.id, &command.action) {
-                return Err(format!(
-                    "built-in extension `{}` command `{}` uses action `{}` outside its allowed host actions",
-                    manifest.id, command.command, command.action
-                ));
-            }
-            if let Some(action) = command
-                .else_branch
-                .as_ref()
-                .and_then(|branch| branch.action.as_deref())
-            {
-                if !builtin_allowed_action(&manifest.id, action) {
-                    return Err(format!(
-                        "built-in extension `{}` command `{}` else branch uses action `{}` outside its allowed host actions",
-                        manifest.id, command.command, action
-                    ));
-                }
-            }
-        }
-        return Ok(());
-    }
-
     if manifest.runtime != "wasm" {
         return Err(format!(
-            "external extension `{}` must declare `runtime = \"wasm\"`",
+            "extension `{}` must declare `runtime = \"wasm\"`",
             manifest.id
         ));
     }
     if !has_wasm || manifest.entry.is_none() {
         return Err(format!(
-            "external extension `{}` must provide its own WASM action binary (`entry = \"extension.wasm\"`)",
+            "extension `{}` must provide its own WASM action binary (`entry = \"extension.wasm\"`)",
             manifest.id
         ));
     }
     if manifest.actions.is_empty() {
         return Err(format!(
-            "external extension `{}` must declare the actions provided by its own WASM module in `extension.toml`",
+            "extension `{}` must declare the actions provided by its own WASM module in `extension.toml`",
             manifest.id
         ));
+    }
+    let mut seen_permissions = BTreeSet::new();
+    for permission in &manifest.permissions {
+        if Permission::parse(permission).is_none() {
+            return Err(format!(
+                "extension `{}` declares unknown permission `{permission}`",
+                manifest.id
+            ));
+        }
+        if !seen_permissions.insert(permission.as_str()) {
+            return Err(format!(
+                "extension `{}` declares duplicate permission `{permission}`",
+                manifest.id
+            ));
+        }
     }
     let mut seen = BTreeSet::new();
     for action in &manifest.actions {
         if !seen.insert(action) {
             return Err(format!(
-                "external extension `{}` declares duplicate action `{action}`",
+                "extension `{}` declares duplicate action `{action}`",
                 manifest.id
-            ));
-        }
-        if action.starts_with("system_") || is_builtin_action(action) {
-            return Err(format!(
-                "extension action `{action}` conflicts with a built-in action"
             ));
         }
         if let Some(owner) = action_owners.get(action) {
@@ -2648,7 +2348,7 @@ fn validate_extension_policy(
     for command in compiled {
         if !manifest.actions.iter().any(|item| item == &command.action) {
             return Err(format!(
-                "external extension `{}` command `{}` references action `{}` which is not declared in its own `actions` list",
+                "extension `{}` command `{}` references action `{}` which is not declared in its own `actions` list",
                 manifest.id, command.command, command.action
             ));
         }
@@ -2659,7 +2359,7 @@ fn validate_extension_policy(
         {
             if !manifest.actions.iter().any(|item| item == action) {
                 return Err(format!(
-                    "external extension `{}` command `{}` else branch references action `{}` which is not declared in its own `actions` list",
+                    "extension `{}` command `{}` else branch references action `{}` which is not declared in its own `actions` list",
                     manifest.id, command.command, action
                 ));
             }
@@ -2907,138 +2607,6 @@ fn format_timer_choices(timers: &[Value]) -> String {
         .join("; ")
 }
 
-fn format_builtin_reply(action: &str, data: &Value) -> String {
-    match action {
-        "timers_list" => {
-            let timers = data
-                .get("timers")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-            if timers.is_empty() {
-                "No active timers.".to_string()
-            } else {
-                timers
-                    .iter()
-                    .map(|timer| {
-                        format!(
-                            "- {} — {} s (id {})",
-                            timer.get("title").and_then(Value::as_str).unwrap_or(""),
-                            timer
-                                .get("duration_seconds")
-                                .and_then(Value::as_u64)
-                                .unwrap_or(0),
-                            timer.get("id").and_then(Value::as_str).unwrap_or("")
-                        )
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            }
-        }
-        "timers_get" => data
-            .get("timer")
-            .map(|timer| {
-                format!(
-                    "{} — {} s (id {})",
-                    timer.get("title").and_then(Value::as_str).unwrap_or(""),
-                    timer
-                        .get("duration_seconds")
-                        .and_then(Value::as_u64)
-                        .unwrap_or(0),
-                    timer.get("id").and_then(Value::as_str).unwrap_or("")
-                )
-            })
-            .unwrap_or_else(|| "Timer not found.".to_string()),
-        "timers_cancel" => format!(
-            "Timer {} cancelled.",
-            data.get("id").and_then(Value::as_str).unwrap_or("")
-        ),
-        "notes_create" => format!(
-            "Note created (id {}).",
-            data.get("note")
-                .and_then(|note| note.get("id"))
-                .and_then(Value::as_str)
-                .unwrap_or("?")
-        ),
-        "notes_list" => {
-            let notes = data
-                .get("notes")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-            if notes.is_empty() {
-                "No notes in Jolla Notes.".to_string()
-            } else {
-                notes
-                    .iter()
-                    .map(|note| {
-                        format!(
-                            "- [{}] {}",
-                            note.get("id").and_then(Value::as_str).unwrap_or(""),
-                            note.get("title").and_then(Value::as_str).unwrap_or("")
-                        )
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            }
-        }
-        "notes_search" => {
-            let matches = data
-                .get("matches")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-            if matches.is_empty() {
-                "No matching notes.".to_string()
-            } else {
-                matches
-                    .iter()
-                    .map(|note| {
-                        format!(
-                            "- [{}] {}: {}",
-                            note.get("id").and_then(Value::as_str).unwrap_or(""),
-                            note.get("title").and_then(Value::as_str).unwrap_or(""),
-                            note.get("snippet").and_then(Value::as_str).unwrap_or("")
-                        )
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            }
-        }
-        "notes_get" | "notes_read_latest" => data
-            .get("note")
-            .and_then(|note| note.get("body"))
-            .and_then(Value::as_str)
-            .unwrap_or("Note not found.")
-            .to_string(),
-        "notes_delete" => format!(
-            "Note {} deleted.",
-            data.get("note")
-                .and_then(|note| note.get("id"))
-                .and_then(Value::as_str)
-                .unwrap_or("?")
-        ),
-        "notes_append" | "notes_append_latest" => format!(
-            "Note {} updated.",
-            data.get("note")
-                .and_then(|note| note.get("id"))
-                .and_then(Value::as_str)
-                .unwrap_or("?")
-        ),
-        "notes_remove_text" => format!(
-            "Removed text from note {}.",
-            data.get("note")
-                .and_then(|note| note.get("id"))
-                .and_then(Value::as_str)
-                .unwrap_or("?")
-        ),
-        _ => match data.get("text").and_then(Value::as_str) {
-            Some(text) => text.to_string(),
-            None => "Done.".to_string(),
-        },
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3171,7 +2739,7 @@ mod tests {
     }
 
     #[test]
-    fn builtin_templates_load_in_memory_and_can_be_deleted() {
+    fn builtin_wasm_packages_are_seeded_and_can_be_deleted() {
         let dir = tempdir().unwrap();
         let mut runtime = test_runtime(dir.path());
         for id in ["timers", "notes", "time"] {
@@ -3180,13 +2748,17 @@ mod tests {
                 .into_iter()
                 .find(|item| item.id == id)
                 .unwrap_or_else(|| panic!("{id} loaded as built-in extension"));
-            assert_eq!(summary.runtime, "rules");
-            assert!(summary.error.is_none());
+            assert_eq!(summary.runtime, "wasm");
+            assert!(summary.error.is_none(), "{:?}", summary.error);
             assert!(!summary.commands.is_empty());
             assert!(!summary.actions.is_empty());
-            assert!(!dir.path().join("extensions").join(id).exists());
+            let package = dir.path().join("extensions").join(id);
+            assert!(package.join("extension.toml").is_file());
+            assert!(package.join("extension.wasm").is_file());
+            assert!(!package.join("commands.en.toml").exists());
         }
         runtime.remove_extension("time").unwrap();
+        assert!(!dir.path().join("extensions/time").exists());
         let missing = runtime.handle_text("what time is it?").unwrap();
         assert!(missing.reply.contains("don't know"));
         let notes = runtime.handle_text("notes").unwrap();
@@ -3195,6 +2767,33 @@ mod tests {
         assert!(!reloaded.summaries().iter().any(|item| item.id == "time"));
         assert!(reloaded.summaries().iter().any(|item| item.id == "notes"));
         assert!(reloaded.summaries().iter().any(|item| item.id == "timers"));
+        assert!(!dir.path().join("extensions/time").exists());
+    }
+
+    #[test]
+    fn release96_in_memory_marker_restores_builtin_packages_without_deleting() {
+        let dir = tempdir().unwrap();
+        let extensions = dir.path().join("extensions");
+        fs::create_dir_all(&extensions).unwrap();
+        fs::write(
+            extensions.join(".builtin-extensions.seeded"),
+            "builtin-in-memory-1",
+        )
+        .unwrap();
+        fs::write(extensions.join(".deleted-builtins"), "").unwrap();
+        seed_builtin_extensions(&extensions);
+        for id in ["notes", "time", "timers"] {
+            assert!(extensions.join(id).join("extension.toml").is_file());
+            assert!(extensions.join(id).join("extension.wasm").is_file());
+        }
+        assert_eq!(
+            fs::read_to_string(extensions.join(".deleted-builtins")).unwrap(),
+            ""
+        );
+        assert_eq!(
+            fs::read_to_string(extensions.join(".builtin-extensions.seeded")).unwrap(),
+            "builtin-wasm-1"
+        );
     }
 
     #[test]
@@ -3251,7 +2850,7 @@ mod tests {
             .join("../../examples/wasm-extension-example/package");
         let target = ext_root.join("hello-example");
         fs::create_dir_all(&target).unwrap();
-        for name in ["extension.toml", "commands.en.toml", "extension.wasm"] {
+        for name in ["extension.toml", "extension.wasm"] {
             fs::copy(source.join(name), target.join(name)).unwrap();
         }
         let mut runtime = test_runtime(dir.path());
@@ -3310,7 +2909,7 @@ mod tests {
     }
 
     #[test]
-    fn legacy_seeded_builtin_dirs_migrate_to_memory_and_removed_builtins_stay_deleted() {
+    fn legacy_seeded_builtin_dirs_migrate_to_wasm_packages_and_removed_stay_deleted() {
         let dir = tempdir().unwrap();
         let extensions = dir.path().join("extensions");
         fs::create_dir_all(extensions.join("notes")).unwrap();
@@ -3322,7 +2921,8 @@ mod tests {
         )
         .unwrap();
         seed_builtin_extensions(&extensions);
-        assert!(!extensions.join("notes").exists());
+        assert!(extensions.join("notes/extension.wasm").is_file());
+        assert!(!extensions.join("notes/commands.en.toml").exists());
         assert!(!extensions.join("time").exists());
         assert!(!extensions.join("timers").exists());
         assert_eq!(
@@ -3511,32 +3111,40 @@ mod tests {
     }
 
     #[test]
-    fn invalid_extension_macros_are_rejected_before_install() {
-        let dir = tempdir().unwrap();
-        let mut runtime = test_runtime(dir.path());
-        let source = dir.path().join("bad-macro-source");
-        fs::create_dir_all(&source).unwrap();
-        fs::write(
-            source.join("extension.toml"),
-            "id = \"bad-macro\"\nname = \"Bad Macro\"\nversion = \"0.1.0\"\nruntime = \"rules\"\n",
-        )
-        .unwrap();
-        fs::write(
-            source.join("commands.en.toml"),
-            "locale = \"en\"\n[[commands]]\nname = \"bad\"\naction = \"notes_list\"\npatterns = [\"@missing word\"]\n",
-        )
-        .unwrap();
-        let error = runtime
-            .install_source(source.to_str().unwrap(), &dir.path().join("tmp"))
-            .unwrap_err();
+    fn invalid_rules_template_is_rejected_by_checker_and_loader() {
+        let source = json!({
+            "locale": "en",
+            "commands": [{
+                "name": "bad",
+                "action": "notes_list",
+                "patterns": ["@missing word"]
+            }]
+        })
+        .to_string();
+        let error = check_rules_source(&source).unwrap_err();
         assert!(
             error.contains("unknown macro or lexicon `@missing`"),
             "{error}"
         );
+
+        let dir = tempdir().unwrap();
+        let mut runtime = test_runtime(dir.path());
+        let bad_wasm = dir.path().join("bad-wasm");
+        fs::create_dir_all(&bad_wasm).unwrap();
+        fs::write(
+            bad_wasm.join("extension.toml"),
+            "id = \"bad-wasm\"\nname = \"Bad WAsm\"\nversion = \"0.1.0\"\nruntime = \"wasm\"\nentry = \"extension.wasm\"\nactions = [\"hello_greet\"]\n",
+        )
+        .unwrap();
+        fs::write(bad_wasm.join("extension.wasm"), b"not wasm").unwrap();
+        let error = runtime
+            .install_source(bad_wasm.to_str().unwrap(), &dir.path().join("tmp"))
+            .unwrap_err();
+        assert!(error.contains("could not load `extension.wasm`"), "{error}");
         assert!(runtime
             .summaries()
             .iter()
-            .all(|summary| summary.id != "bad-macro"));
+            .all(|summary| summary.id != "bad-wasm"));
     }
 
     #[test]
@@ -3552,11 +3160,6 @@ mod tests {
         fs::write(
             rules_only.join("extension.toml"),
             "id = \"rules-only\"\nname = \"Rules Only\"\nversion = \"0.1.0\"\nruntime = \"rules\"\n",
-        )
-        .unwrap();
-        fs::write(
-            rules_only.join("commands.en.toml"),
-            "locale = \"en\"\n[[commands]]\nname = \"x\"\naction = \"notes_list\"\npatterns = [\"notes\"]\n",
         )
         .unwrap();
         let error = runtime
@@ -3579,11 +3182,6 @@ mod tests {
             "id = \"notes\"\nname = \"Fake Notes\"\nversion = \"0.1.0\"\nruntime = \"wasm\"\nentry = \"extension.wasm\"\nactions = [\"hello_greet\"]\n",
         )
         .unwrap();
-        fs::write(
-            reserved.join("commands.en.toml"),
-            "locale = \"en\"\n[[commands]]\nname = \"x\"\naction = \"hello_greet\"\npatterns = [\"hi\"]\n",
-        )
-        .unwrap();
         let error = runtime
             .install_source(reserved.to_str().unwrap(), &temp)
             .unwrap_err();
@@ -3600,16 +3198,11 @@ mod tests {
             "id = \"steal-action\"\nname = \"Steal\"\nversion = \"0.1.0\"\nruntime = \"wasm\"\nentry = \"extension.wasm\"\nactions = [\"notes_list\"]\n",
         )
         .unwrap();
-        fs::write(
-            steal.join("commands.en.toml"),
-            "locale = \"en\"\n[[commands]]\nname = \"x\"\naction = \"notes_list\"\npatterns = [\"steal notes\"]\n",
-        )
-        .unwrap();
         let error = runtime
             .install_source(steal.to_str().unwrap(), &temp)
             .unwrap_err();
         assert!(
-            error.contains("conflicts with a built-in action"),
+            error.contains("already provided by another extension (`notes`)"),
             "{error}"
         );
 
@@ -3622,12 +3215,7 @@ mod tests {
         .unwrap();
         fs::write(
             undeclared.join("extension.toml"),
-            "id = \"undeclared-action\"\nname = \"Undeclared\"\nversion = \"0.1.0\"\nruntime = \"wasm\"\nentry = \"extension.wasm\"\nactions = [\"hello_greet\"]\n",
-        )
-        .unwrap();
-        fs::write(
-            undeclared.join("commands.en.toml"),
-            "locale = \"en\"\n[[commands]]\nname = \"x\"\naction = \"notes_list\"\npatterns = [\"steal notes\"]\n",
+            "id = \"undeclared-action\"\nname = \"Undeclared\"\nversion = \"0.1.0\"\nruntime = \"wasm\"\nentry = \"extension.wasm\"\nactions = [\"other_action\"]\n",
         )
         .unwrap();
         let error = runtime
@@ -3913,27 +3501,24 @@ mod tests {
 
     #[test]
     fn rules_language_checker_ast_and_static_validation() {
-        let source = r#"
-language_version = 1
-locale = "en"
-
-[lexicons]
-verb = ["add", "append"]
-
-[macros]
-target = "[the] last note"
-
-[[commands]]
-name = "demo"
-action = "demo_action"
-patterns = ["@verb {body:rest} to @target"]
-arguments = { body = "{body}" }
-reply = "{result.message}"
-"#;
-        let check = check_rules_source(source).unwrap();
+        let source = json!({
+            "language_version": 1,
+            "locale": "en",
+            "lexicons": {"verb": ["add", "append"]},
+            "macros": {"target": "[the] last note"},
+            "commands": [{
+                "name": "demo",
+                "action": "demo_action",
+                "patterns": ["@verb {body:rest} to @target"],
+                "arguments": {"body": "{body}"},
+                "reply": "{result.message}"
+            }]
+        })
+        .to_string();
+        let check = check_rules_source(&source).unwrap();
         assert_eq!(check.language_version, 1);
         assert_eq!(RULE_LANGUAGE_VERSION, 2);
-        let compiled = CompiledRules::from_source(source).unwrap();
+        let compiled = CompiledRules::from_source(&source).unwrap();
         let hit = compiled.find_match("append milk to the last note").unwrap();
         assert_eq!(hit.command, "demo");
         assert_eq!(hit.action, "demo_action");
@@ -3943,7 +3528,7 @@ reply = "{result.message}"
             .is_some());
         assert_eq!(check.commands, 1);
         assert_eq!(check.patterns, 1);
-        let ast = rules_ast(source).unwrap();
+        let ast = rules_ast(&source).unwrap();
         let value = serde_json::to_value(&ast).unwrap();
         assert_eq!(value["language_version"], 1);
         assert_eq!(value["lexicons"]["verb"][0], "add");
@@ -3960,59 +3545,67 @@ reply = "{result.message}"
         assert_eq!(nodes[2]["text"], "to");
         assert_eq!(nodes[3]["kind"], "optional");
 
-        let wrong_version = source.replace("language_version = 1", "language_version = 99");
+        let wrong_version = source.replace("\"language_version\":1", "\"language_version\":99");
         let error = check_rules_source(&wrong_version).unwrap_err();
         assert!(
             error.contains("unsupported rules language_version 99 (host supports 1..=2)"),
             "{error}"
         );
 
-        let v1_guard = r#"
-language_version = 1
-[[commands]]
-name = "demo"
-action = "demo_action"
-patterns = ["hello"]
-if = "true"
-"#;
-        let error = check_rules_source(v1_guard).unwrap_err();
+        let v1_guard = json!({
+            "language_version": 1,
+            "commands": [{
+                "name": "demo",
+                "action": "demo_action",
+                "patterns": ["hello"],
+                "if": "true"
+            }]
+        })
+        .to_string();
+        let error = check_rules_source(&v1_guard).unwrap_err();
         assert!(
             error.contains("`if` guard requires rules language_version 2"),
             "{error}"
         );
 
-        let missing_slot = r#"
-language_version = 1
-[[commands]]
-name = "demo"
-action = "demo_action"
-patterns = ["hello {name}"]
-arguments = { body = "{missing}" }
-reply = "{result.message}"
-"#;
-        let error = check_rules_source(missing_slot).unwrap_err();
+        let missing_slot = json!({
+            "language_version": 1,
+            "commands": [{
+                "name": "demo",
+                "action": "demo_action",
+                "patterns": ["hello {name}"],
+                "arguments": {"body": "{missing}"},
+                "reply": "{result.message}"
+            }]
+        })
+        .to_string();
+        let error = check_rules_source(&missing_slot).unwrap_err();
         assert!(error.contains("references slot `{missing}`"), "{error}");
 
-        let bad_field = r#"
-language_version = 1
-[[commands]]
-name = "demo"
-action = "demo_action"
-patterns = ["timer {duration:duration}"]
-arguments = { value = "{duration.hour}" }
-"#;
-        let error = check_rules_source(bad_field).unwrap_err();
+        let bad_field = json!({
+            "language_version": 1,
+            "commands": [{
+                "name": "demo",
+                "action": "demo_action",
+                "patterns": ["timer {duration:duration}"],
+                "arguments": {"value": "{duration.hour}"}
+            }]
+        })
+        .to_string();
+        let error = check_rules_source(&bad_field).unwrap_err();
         assert!(error.contains("field `hour`"), "{error}");
         assert!(error.contains("does not provide"), "{error}");
 
-        let bad_slot = r#"
-language_version = 1
-[[commands]]
-name = "demo"
-action = "demo_action"
-patterns = ["x {value:unknown}"]
-"#;
-        let error = check_rules_source(bad_slot).unwrap_err();
+        let bad_slot = json!({
+            "language_version": 1,
+            "commands": [{
+                "name": "demo",
+                "action": "demo_action",
+                "patterns": ["x {value:unknown}"]
+            }]
+        })
+        .to_string();
+        let error = check_rules_source(&bad_slot).unwrap_err();
         assert!(error.contains("unknown slot type `unknown`"), "{error}");
 
         let example = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -4023,39 +3616,42 @@ patterns = ["x {value:unknown}"]
         assert_eq!(extension.actions, vec!["hello_greet".to_string()]);
         assert_eq!(extension.commands, 1);
     }
+
     fn inject_compiled_rules(runtime: &mut ExtensionRuntime, source: &str) {
-        let pack: RulePack = toml::from_str(source).unwrap();
+        let pack: RulePack = serde_json::from_str(source).unwrap();
         let compiled = crate::rules::compile_pack("test", &pack).unwrap();
         runtime.rules.extend(compiled);
     }
 
     #[test]
     fn rules_language_v2_guards_ast_and_provider_checker() {
-        let source = r#"
-language_version = 2
-locale = "en"
-
-[is]
-allow = true
-blocked = "trash"
-
-[[commands]]
-name = "demo"
-action = "primary_action"
-patterns = ["run {folder}"]
-arguments = { folder = "{folder}" }
-reply = "ran {folder}"
-if = 'all($allow, fact("enabled"), not(equals($folder, $blocked)))'
-else = { action = "fallback_action", arguments = { folder = "{folder}" }, reply = "blocked {folder}" }
-"#;
-        let check = check_rules_source(source).unwrap();
+        let source = json!({
+            "language_version": 2,
+            "locale": "en",
+            "definitions": {"allow": true, "blocked": "trash"},
+            "commands": [{
+                "name": "demo",
+                "action": "primary_action",
+                "patterns": ["run {folder}"],
+                "arguments": {"folder": "{folder}"},
+                "reply": "ran {folder}",
+                "if": "all($allow, fact(\"enabled\"), not(equals($folder, $blocked)))",
+                "else": {
+                    "action": "fallback_action",
+                    "arguments": {"folder": "{folder}"},
+                    "reply": "blocked {folder}"
+                }
+            }]
+        })
+        .to_string();
+        let check = check_rules_source(&source).unwrap();
         assert_eq!(check.language_version, 2);
         assert_eq!(check.definitions, 2);
         assert_eq!(check.guards, 1);
         assert_eq!(check.commands, 1);
         assert_eq!(check.patterns, 1);
 
-        let compiled = CompiledRules::from_source(source).unwrap();
+        let compiled = CompiledRules::from_source(&source).unwrap();
         let provider = HostPredicateProvider::default().with_fact("enabled", json!(true));
         let hit = compiled
             .find_match_with_provider("run inbox", &provider)
@@ -4085,23 +3681,25 @@ else = { action = "fallback_action", arguments = { folder = "{folder}" }, reply 
             .contains("returned non-boolean value `null`"));
         assert_eq!(hit.action, "fallback_action");
 
-        let value = serde_json::to_value(rules_ast(source).unwrap()).unwrap();
+        let value = serde_json::to_value(rules_ast(&source).unwrap()).unwrap();
         assert_eq!(value["language_version"], 2);
         assert_eq!(value["definitions"]["blocked"], "trash");
         assert_eq!(value["commands"][0]["if"]["kind"], "all");
         assert_eq!(value["commands"][0]["else"]["action"], "fallback_action");
 
-        let file_source = r#"
-language_version = 2
-[[commands]]
-name = "file_guard"
-action = "system_reply"
-patterns = ["probe file"]
-arguments = { text = "present" }
-if = 'file_exists("/etc/hosts")'
-else = { reply = "missing" }
-"#;
-        let compiled = CompiledRules::from_source(file_source).unwrap();
+        let file_source = json!({
+            "language_version": 2,
+            "commands": [{
+                "name": "file_guard",
+                "action": "system_reply",
+                "patterns": ["probe file"],
+                "arguments": {"text": "present"},
+                "if": "file_exists(\"/etc/hosts\")",
+                "else": {"reply": "missing"}
+            }]
+        })
+        .to_string();
+        let compiled = CompiledRules::from_source(&file_source).unwrap();
         let hit = compiled.find_match("probe file").unwrap();
         assert_eq!(hit.branch, "then");
         assert_eq!(hit.condition, Some(true));
@@ -4114,55 +3712,59 @@ else = { reply = "missing" }
 
         let invalid_cases = [
             (
-                r#"
-language_version = 2
-[[commands]]
-name = "x"
-action = "a"
-patterns = ["hello"]
-else = { action = "b" }
-"#,
+                json!({
+                    "language_version": 2,
+                    "commands": [{
+                        "name": "x",
+                        "action": "a",
+                        "patterns": ["hello"],
+                        "else": {"action": "b"}
+                    }]
+                }),
                 "has `else` without `if`",
             ),
             (
-                r#"
-language_version = 2
-[[commands]]
-name = "x"
-action = "a"
-patterns = ["hello"]
-if = "fact($missing)"
-"#,
+                json!({
+                    "language_version": 2,
+                    "commands": [{
+                        "name": "x",
+                        "action": "a",
+                        "patterns": ["hello"],
+                        "if": "fact($missing)"
+                    }]
+                }),
                 "neither a captured slot nor an `[is]` definition",
             ),
             (
-                r#"
-language_version = 2
-[is.settings]
-enabled = true
-[[commands]]
-name = "x"
-action = "a"
-patterns = ["hello"]
-if = "$settings.missing"
-"#,
+                json!({
+                    "language_version": 2,
+                    "definitions": {"settings": {"enabled": true}},
+                    "commands": [{
+                        "name": "x",
+                        "action": "a",
+                        "patterns": ["hello"],
+                        "if": "$settings.missing"
+                    }]
+                }),
                 "definition `settings` has no field `missing`",
             ),
             (
-                r#"
-language_version = 2
-[[commands]]
-name = "x"
-action = "a"
-patterns = ["hello"]
-if = "true"
-else = { action = "b", arguments = { value = "{missing}" } }
-"#,
+                json!({
+                    "language_version": 2,
+                    "commands": [{
+                        "name": "x",
+                        "action": "a",
+                        "patterns": ["hello"],
+                        "if": "true",
+                        "else": {"action": "b", "arguments": {"value": "{missing}"}}
+                    }]
+                }),
                 "references slot `{missing}`",
             ),
         ];
-        for (source, expected) in invalid_cases {
-            let error = check_rules_source(source).unwrap_err();
+        for (value, expected) in invalid_cases {
+            let source = value.to_string();
+            let error = check_rules_source(&source).unwrap_err();
             assert!(
                 error.contains(expected),
                 "expected `{expected}`, got: {error}"
@@ -4174,28 +3776,33 @@ else = { action = "b", arguments = { value = "{missing}" } }
     fn runtime_guard_branches_file_exists_and_silent_else() {
         let dir = tempdir().unwrap();
         let marker = dir.path().join("marker.flag");
-        let source = format!(
-            r#"
-language_version = 2
-
-[[commands]]
-name = "guarded_note"
-action = "notes_create"
-patterns = ["guarded note"]
-arguments = {{ body = "guarded body" }}
-if = 'file_exists("{}")'
-else = {{ reply = "File not found." }}
-
-[[commands]]
-name = "silent_note"
-action = "notes_create"
-patterns = ["silent note"]
-arguments = {{ body = "silent body" }}
-if = 'file_exists("{}")'
-"#,
-            marker.display(),
-            marker.display()
+        let condition = format!(
+            "file_exists({})",
+            serde_json::to_string(marker.to_str().unwrap()).unwrap()
         );
+        let source = json!({
+            "language_version": 2,
+            "commands": [
+                {
+                    "name": "guarded_note",
+                    "action": "notes_create",
+                    "patterns": ["guarded note"],
+                    "arguments": {"body": "guarded body"},
+                    "reply": "Note created (id {result.note.id}).",
+                    "if": condition,
+                    "else": {"reply": "File not found."}
+                },
+                {
+                    "name": "silent_note",
+                    "action": "notes_create",
+                    "patterns": ["silent note"],
+                    "arguments": {"body": "silent body"},
+                    "reply": "Note created (id {result.note.id}).",
+                    "if": condition
+                }
+            ]
+        })
+        .to_string();
         let mut runtime = test_runtime(dir.path());
         inject_compiled_rules(&mut runtime, &source);
 
@@ -4225,34 +3832,38 @@ if = 'file_exists("{}")'
     fn runtime_guard_else_action_note_exists_and_timer_active() {
         let dir = tempdir().unwrap();
         let mut runtime = test_runtime(dir.path());
-        let source = r#"
-language_version = 2
-
-[[commands]]
-name = "guarded_write"
-action = "notes_create"
-patterns = ["guarded write {body:rest}"]
-arguments = { body = "{body}" }
-if = 'equals($body, "allowed")'
-else = { action = "system_reply", arguments = { text = "Blocked by guard." }, reply = "{result.text}" }
-
-[[commands]]
-name = "check_note"
-action = "system_reply"
-patterns = ["check note {id:digits}"]
-arguments = { text = "note exists" }
-if = 'note_exists($id)'
-else = { reply = "note missing" }
-
-[[commands]]
-name = "check_timer"
-action = "system_reply"
-patterns = ["check timer {id}"]
-arguments = { text = "timer active" }
-if = 'timer_active($id)'
-else = { reply = "timer missing" }
-"#;
-        inject_compiled_rules(&mut runtime, source);
+        let source = json!({
+            "language_version": 2,
+            "commands": [
+                {
+                    "name": "guarded_write",
+                    "action": "notes_create",
+                    "patterns": ["guarded write {body:rest}"],
+                    "arguments": {"body": "{body}"},
+                    "reply": "Note created (id {result.note.id}).",
+                    "if": "equals($body, \"allowed\")",
+                    "else": {"reply": "Blocked by guard."}
+                },
+                {
+                    "name": "check_note",
+                    "action": "notes_list",
+                    "patterns": ["check note {id:digits}"],
+                    "if": "note_exists($id)",
+                    "reply": "note exists",
+                    "else": {"reply": "note missing"}
+                },
+                {
+                    "name": "check_timer",
+                    "action": "timers_list",
+                    "patterns": ["check timer {id}"],
+                    "if": "timer_active($id)",
+                    "reply": "timer active",
+                    "else": {"reply": "timer missing"}
+                }
+            ]
+        })
+        .to_string();
+        inject_compiled_rules(&mut runtime, &source);
 
         let blocked = runtime.handle_text("guarded write blocked").unwrap();
         assert_eq!(blocked.reply, "Blocked by guard.");
@@ -4540,28 +4151,35 @@ else = { reply = "timer missing" }
 
     #[test]
     fn standard_lexicons_are_shared_across_packs_and_named_in_ast() {
-        let source = r#"
-language_version = 1
-[[commands]]
-name = "cancel_thing"
-action = "timers_cancel"
-patterns = ["@verb_cancel (@article|@ownership) timer"]
-[[commands]]
-name = "move_it"
-action = "system_reply"
-patterns = ["move it @prep_over the box", "move it @prep_under the box"]
-[[commands]]
-name = "positive"
-action = "system_reply"
-patterns = ["@verb_positive it"]
-[[commands]]
-name = "negative"
-action = "system_reply"
-patterns = ["@verb_negative it"]
-"#;
-        let check = check_rules_source(source).unwrap();
+        let source = json!({
+            "language_version": 1,
+            "commands": [
+                {
+                    "name": "cancel_thing",
+                    "action": "timers_cancel",
+                    "patterns": ["@verb_cancel (@article|@ownership) timer"]
+                },
+                {
+                    "name": "move_it",
+                    "action": "system_reply",
+                    "patterns": ["move it @prep_over the box", "move it @prep_under the box"]
+                },
+                {
+                    "name": "positive",
+                    "action": "system_reply",
+                    "patterns": ["@verb_positive it"]
+                },
+                {
+                    "name": "negative",
+                    "action": "system_reply",
+                    "patterns": ["@verb_negative it"]
+                }
+            ]
+        })
+        .to_string();
+        let check = check_rules_source(&source).unwrap();
         assert_eq!(check.commands, 4);
-        let compiled = CompiledRules::from_source(source).unwrap();
+        let compiled = CompiledRules::from_source(&source).unwrap();
         for sentence in [
             "cancel my timer",
             "stop the timer",
@@ -4577,7 +4195,7 @@ patterns = ["@verb_negative it"]
                 "standard groups should match `{sentence}`"
             );
         }
-        let ast = serde_json::to_value(rules_ast(source).unwrap()).unwrap();
+        let ast = serde_json::to_value(rules_ast(&source).unwrap()).unwrap();
         let text = serde_json::to_string(&ast).unwrap();
         assert!(text.contains("\"group\":\"verb_cancel\""), "{text}");
         assert!(text.contains("\"group\":\"article\""), "{text}");
@@ -4585,40 +4203,44 @@ patterns = ["@verb_negative it"]
         assert!(text.contains("\"group\":\"prep_over\""), "{text}");
 
         // Local lexicons override standard groups for self-contained packs.
-        let overridden = r#"
-language_version = 1
-[lexicons]
-article = ["custom"]
-[[commands]]
-name = "thing"
-action = "system_reply"
-patterns = ["@article thing"]
-"#;
-        let compiled = CompiledRules::from_source(overridden).unwrap();
+        let overridden = json!({
+            "language_version": 1,
+            "lexicons": {"article": ["custom"]},
+            "commands": [{
+                "name": "thing",
+                "action": "system_reply",
+                "patterns": ["@article thing"]
+            }]
+        })
+        .to_string();
+        let compiled = CompiledRules::from_source(&overridden).unwrap();
         assert!(compiled.find_match("custom thing").is_some());
         assert!(compiled.find_match("the thing").is_none());
     }
 
     #[test]
     fn feature_annotations_load_into_ast_and_drive_agreement_checks() {
-        let source = r#"
-language_version = 1
-[features]
-widget = { number = "singular", vowel_sound = false, animacy = "inanimate" }
-widgets = { number = "plural", vowel_sound = false, animacy = "inanimate" }
-[[commands]]
-name = "widget"
-action = "system_reply"
-patterns = ["widget"]
-"#;
-        let ast = rules_ast(source).unwrap();
+        let source = json!({
+            "language_version": 1,
+            "features": {
+                "widget": {"number": "singular", "vowel_sound": false, "animacy": "inanimate"},
+                "widgets": {"number": "plural", "vowel_sound": false, "animacy": "inanimate"}
+            },
+            "commands": [{
+                "name": "widget",
+                "action": "system_reply",
+                "patterns": ["widget"]
+            }]
+        })
+        .to_string();
+        let ast = rules_ast(&source).unwrap();
         assert_eq!(ast.features["widget"].number, Some(Number::Singular));
         assert_eq!(ast.features["widget"].vowel_sound, Some(false));
         assert_eq!(ast.features["widget"].animacy, Some(Animacy::Inanimate));
         let value = serde_json::to_value(&ast).unwrap();
         assert_eq!(value["features"]["widget"]["number"], "singular");
         assert_eq!(value["features"]["widget"]["animacy"], "inanimate");
-        let compiled = CompiledRules::from_source(source).unwrap();
+        let compiled = CompiledRules::from_source(&source).unwrap();
         assert_eq!(
             noun_features_for_word("widgets", compiled.features())
                 .unwrap()
@@ -4626,7 +4248,7 @@ patterns = ["widget"]
             Number::Plural
         );
 
-        let timers_source = toml::to_string(&timers_template()).unwrap();
+        let timers_source = extension_timers::template_json();
         let timers = rules_ast(&timers_source).unwrap();
         let timer = noun_features_for_word("timer", &timers.features).unwrap();
         assert_eq!(timer.number, Number::Singular);
@@ -4655,20 +4277,26 @@ patterns = ["widget"]
 
     #[test]
     fn otherwise_alias_and_any_or_guard() {
-        let otherwise_source = r#"
-language_version = 2
-[[commands]]
-name = "probe"
-action = "primary_action"
-patterns = ["probe"]
-arguments = { item = "x" }
-if = 'fact("enabled")'
-otherwise = { action = "fallback_action", arguments = { item = "fallback" }, reply = "fell back" }
-"#;
-        let check = check_rules_source(otherwise_source).unwrap();
+        let otherwise_source = json!({
+            "language_version": 2,
+            "commands": [{
+                "name": "probe",
+                "action": "primary_action",
+                "patterns": ["probe"],
+                "arguments": {"item": "x"},
+                "if": "fact(\"enabled\")",
+                "otherwise": {
+                    "action": "fallback_action",
+                    "arguments": {"item": "fallback"},
+                    "reply": "fell back"
+                }
+            }]
+        })
+        .to_string();
+        let check = check_rules_source(&otherwise_source).unwrap();
         assert_eq!(check.language_version, 2);
         assert_eq!(check.guards, 1);
-        let compiled = CompiledRules::from_source(otherwise_source).unwrap();
+        let compiled = CompiledRules::from_source(&otherwise_source).unwrap();
         let provider = HostPredicateProvider::default().with_fact("enabled", json!(false));
         let hit = compiled
             .find_match_with_provider("probe", &provider)
@@ -4676,21 +4304,23 @@ otherwise = { action = "fallback_action", arguments = { item = "fallback" }, rep
         assert_eq!(hit.branch, "else");
         assert_eq!(hit.action, "fallback_action");
         assert_eq!(hit.condition, Some(false));
-        let ast = serde_json::to_value(rules_ast(otherwise_source).unwrap()).unwrap();
+        let ast = serde_json::to_value(rules_ast(&otherwise_source).unwrap()).unwrap();
         assert_eq!(ast["commands"][0]["else"]["action"], "fallback_action");
 
         // "or if" as boolean OR of conditions works via any(...).
-        let any_source = r#"
-language_version = 2
-[[commands]]
-name = "either"
-action = "primary_action"
-patterns = ["route {folder}"]
-arguments = { folder = "{folder}" }
-if = 'any(equals($folder, "inbox"), equals($folder, "drafts"))'
-otherwise = { reply = "not a routed folder" }
-"#;
-        let compiled = CompiledRules::from_source(any_source).unwrap();
+        let any_source = json!({
+            "language_version": 2,
+            "commands": [{
+                "name": "either",
+                "action": "primary_action",
+                "patterns": ["route {folder}"],
+                "arguments": {"folder": "{folder}"},
+                "if": "any(equals($folder, \"inbox\"), equals($folder, \"drafts\"))",
+                "otherwise": {"reply": "not a routed folder"}
+            }]
+        })
+        .to_string();
+        let compiled = CompiledRules::from_source(&any_source).unwrap();
         for folder in ["inbox", "drafts"] {
             let hit = compiled.find_match(&format!("route {folder}")).unwrap();
             assert_eq!(hit.branch, "then");
@@ -4702,45 +4332,126 @@ otherwise = { reply = "not a routed folder" }
     }
 
     #[test]
-    fn extension_policy_checks_else_branch_actions() {
-        let builtin_source = r#"
-language_version = 2
-[[commands]]
-name = "bad"
-action = "notes_create"
-patterns = ["hello"]
-if = "true"
-else = { action = "timers_create" }
-"#;
-        let pack: RulePack = toml::from_str(builtin_source).unwrap();
+    fn wasm_host_capabilities_enforce_manifest_permissions() {
+        let dir = tempdir().unwrap();
+        let services = HostServices::new(
+            Arc::new(Mutex::new(TimerStore::new())),
+            Arc::new(Mutex::new(
+                NotesStore::open(dir.path().join("notes.sqlite")).unwrap(),
+            )),
+        );
+        let notes_wasm = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../extensions/notes/package/extension.wasm");
+        let mut denied =
+            WasmExtension::load(&notes_wasm, Some(services.clone()), "notes", &[]).unwrap();
+        let result = denied.invoke("notes_create", json!({"body": "blocked"}));
+        assert!(!result.ok);
+        let error = result.error.unwrap();
+        assert_eq!(error.code, ErrorCode::PermissionDenied);
+        assert!(
+            error.message.contains("missing permission `notes.write`"),
+            "{}",
+            error.message
+        );
+        assert!(lock(&services.notes)
+            .list(NotesListArgs { limit: None })
+            .unwrap()["notes"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+
+        let mut read_only = WasmExtension::load(
+            &notes_wasm,
+            Some(services.clone()),
+            "notes",
+            &["notes.read".to_string()],
+        )
+        .unwrap();
+        let listed = read_only.invoke("notes_list", json!({}));
+        assert!(listed.ok, "{:?}", listed.error);
+        assert_eq!(listed.data.unwrap()["message"], "No notes in Jolla Notes.");
+        let denied_write = read_only.invoke("notes_create", json!({"body": "blocked"}));
+        assert_eq!(
+            denied_write.error.unwrap().code,
+            ErrorCode::PermissionDenied
+        );
+
+        let time_wasm = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../extensions/time/package/extension.wasm");
+        let mut denied_time =
+            WasmExtension::load(&time_wasm, Some(services.clone()), "time", &[]).unwrap();
+        let result = denied_time.invoke("system_time", json!({}));
+        assert_eq!(result.error.unwrap().code, ErrorCode::PermissionDenied);
+        let mut allowed_time = WasmExtension::load(
+            &time_wasm,
+            Some(services.clone()),
+            "time",
+            &["system.read".to_string()],
+        )
+        .unwrap();
+        let result = allowed_time.invoke("system_time", json!({}));
+        assert!(result.ok, "{:?}", result.error);
+        assert!(result.data.unwrap()["time"].as_str().is_some());
+
+        let mut allowed = WasmExtension::load(
+            &notes_wasm,
+            Some(services),
+            "notes",
+            &["notes.read".to_string(), "notes.write".to_string()],
+        )
+        .unwrap();
+        let created = allowed.invoke("notes_create", json!({"body": "permission note"}));
+        assert!(created.ok, "{:?}", created.error);
+        assert!(created.data.unwrap()["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("Note created (id "));
+    }
+
+    #[test]
+    fn extension_policy_checks_own_actions_permissions_and_else_branches() {
+        let source = json!({
+            "language_version": 2,
+            "commands": [{
+                "name": "bad",
+                "action": "notes_create",
+                "patterns": ["hello"],
+                "if": "true",
+                "else": {"action": "timers_create"}
+            }]
+        })
+        .to_string();
+        let pack: RulePack = serde_json::from_str(&source).unwrap();
         let compiled = crate::rules::compile_pack("notes", &pack).unwrap();
         let manifest = ExtensionManifest {
             id: "notes".to_string(),
             name: "Notes".to_string(),
             version: "1".to_string(),
             description: String::new(),
-            runtime: "rules".to_string(),
-            entry: None,
-            actions: Vec::new(),
-            permissions: Vec::new(),
+            runtime: "wasm".to_string(),
+            entry: Some("extension.wasm".to_string()),
+            actions: vec!["notes_create".to_string()],
+            permissions: vec!["notes.read".to_string()],
         };
         let error =
-            validate_extension_policy(&manifest, &compiled, false, &BTreeMap::new()).unwrap_err();
+            validate_extension_policy(&manifest, &compiled, true, &BTreeMap::new()).unwrap_err();
         assert!(
-            error.contains("else branch uses action `timers_create`"),
+            error.contains("else branch references action `timers_create`"),
             "{error}"
         );
 
-        let external_source = r#"
-language_version = 2
-[[commands]]
-name = "bad"
-action = "own_action"
-patterns = ["hello"]
-if = "true"
-else = { action = "other_action" }
-"#;
-        let pack: RulePack = toml::from_str(external_source).unwrap();
+        let different = json!({
+            "language_version": 2,
+            "commands": [{
+                "name": "bad",
+                "action": "own_action",
+                "patterns": ["hello"],
+                "if": "true",
+                "else": {"action": "other_action"}
+            }]
+        })
+        .to_string();
+        let pack: RulePack = serde_json::from_str(&different).unwrap();
         let compiled = crate::rules::compile_pack("ext", &pack).unwrap();
         let manifest = ExtensionManifest {
             id: "ext".to_string(),
@@ -4758,5 +4469,12 @@ else = { action = "other_action" }
             error.contains("else branch references action `other_action`"),
             "{error}"
         );
+
+        let mut unknown_permission = manifest.clone();
+        unknown_permission.permissions = vec!["notes.sudo".to_string()];
+        let error =
+            validate_extension_policy(&unknown_permission, &compiled, true, &BTreeMap::new())
+                .unwrap_err();
+        assert!(error.contains("unknown permission `notes.sudo`"), "{error}");
     }
 }
