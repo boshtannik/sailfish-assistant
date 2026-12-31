@@ -52,9 +52,10 @@ KEYS:\n  \
   ↑/↓ or k/j      select example sentence\n  \
   Tab/→ or ←      cycle parsed candidates (exact/fuzzy/incomplete)\n  \
   PgUp/PgDn/u/d   scroll trace vertically\n  \
-  h/l             pan chart horizontally\n  \
+  [ / ]           pan chart horizontally\n  \
   g/G             top/bottom of trace\n  \
   v               toggle template/pattern overview\n  \
+  h or ?          unfold/fold the in-TUI legend\n  \
   r               reload templates and examples from disk (live edit)\n  \
   q / Ctrl-C      quit\n\n\
 Templates may be standalone template JSON exports or extension package directories.\n\
@@ -232,6 +233,7 @@ struct TuiState {
     trace_scroll: usize,
     chart_hscroll: usize,
     show_templates: bool,
+    show_legend: bool,
     status: String,
 }
 
@@ -261,6 +263,7 @@ impl TuiState {
             trace_scroll: 0,
             chart_hscroll: 0,
             show_templates: false,
+            show_legend: false,
             status,
         })
     }
@@ -437,6 +440,7 @@ enum Key {
     PanRight,
     Reload,
     ToggleView,
+    Legend,
     Quit,
     Other,
 }
@@ -466,8 +470,9 @@ fn read_key(stdin: &mut impl Read) -> io::Result<Option<Key>> {
         b'd' => Key::PageDown,
         b'g' => Key::Home,
         b'G' => Key::End,
-        b'h' => Key::PanLeft,
-        b'l' => Key::PanRight,
+        b'[' => Key::PanLeft,
+        b']' => Key::PanRight,
+        b'h' | b'?' => Key::Legend,
         27 => {
             let Some(second) = read_byte(stdin)? else {
                 return Ok(Some(Key::Other));
@@ -711,7 +716,11 @@ fn render_frame(state: &TuiState, rows: usize, cols: usize) -> String {
     left_plain.truncate(body_rows);
 
     let mut right_all: Vec<String> = Vec::new();
-    if state.show_templates {
+    if state.show_legend {
+        for line in legend_lines(right_width) {
+            right_all.push(line);
+        }
+    } else if state.show_templates {
         right_all.push("TEMPLATES AND PATTERNS (v toggles trace)".to_string());
         right_all.push(String::new());
         for template in &state.templates {
@@ -961,6 +970,7 @@ fn render_frame(state: &TuiState, rows: usize, cols: usize) -> String {
                 || right.starts_with("OUTCOME")
                 || right.starts_with("INPUT")
                 || right.starts_with("TOKENS")
+                || right.starts_with("LEGEND")
                 || right.starts_with("INCOMPLETE")
             {
                 paint(&right_text, "1", state.options.color)
@@ -979,7 +989,7 @@ fn render_frame(state: &TuiState, rows: usize, cols: usize) -> String {
         String::new()
     };
     let chart_visible = right_width.saturating_sub(CHART_TAG_WIDTH + 1);
-    if !state.show_templates && active_chart_width > chart_visible {
+    if !state.show_templates && !state.show_legend && active_chart_width > chart_visible {
         let max_pan = active_chart_width.saturating_sub(chart_visible);
         scroll_note.push_str(&format!(
             " [chart pan {}/{}]",
@@ -988,7 +998,7 @@ fn render_frame(state: &TuiState, rows: usize, cols: usize) -> String {
         ));
     }
     let footer = format!(
-        " ↑/↓ sentence · Tab/←/→ candidate · PgUp/PgDn · h/l pan · v templates · r reload · q quit{} · {} ",
+        " ↑/↓ sentence · Tab/←/→ candidate · PgUp/PgDn · [ ] pan · v templates · h/? legend · r reload · q quit{} · {} ",
         scroll_note, state.status
     );
     output.push_str(&paint(
@@ -997,6 +1007,41 @@ fn render_frame(state: &TuiState, rows: usize, cols: usize) -> String {
         state.options.color,
     ));
     output
+}
+
+fn legend_lines(width: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut push = |text: &str| push_wrapped(&mut lines, text, width, "");
+    push("LEGEND — press h or ? to fold this legend");
+    push("");
+    push("CHART LAYERS (top to bottom):");
+    push("  input     raw tokens exactly as received from speech/text input");
+    push("  tokens    normalized lowercase tokens after punctuation splitting");
+    push("  ast 0     bottom AST layer: literals \"word\" and typed slots {name:kind}");
+    push("  ast 1..N  higher AST layers: lexicon groups @name, [opt] optionals, alt alternatives");
+    push("  template  selected command → action, overall confidence, specificity score");
+    push("");
+    push("CELL SYMBOLS:");
+    push("  100% / ≈75%  per-node confidence (approximate lists use ≈ similarity)");
+    push("  ⚠2           local ambiguity at this AST node (2 parse variants)");
+    push("  ⚠↓           ambiguity exists in a child layer below this node");
+    push("  ✗ / …        missing/mismatch node / partial node (see notes/progress)");
+    push("  note lines   skipped optionals, missing nodes, extra input tokens with penalties");
+    push("");
+    push("ALIGNMENT: entities are centered over the input words they cover; terminal display widths are Unicode-aware (wide chars count 2 cells).");
+    push("");
+    push("CONTROLS:");
+    push("  ↑/↓ or j/k     select example sentence");
+    push("  Tab or ←/→     cycle candidates (exact / incomplete / fuzzy)");
+    push("  PgUp/PgDn/u/d  scroll vertically; g/G top/bottom");
+    push("  [ / ]          pan the chart horizontally when wider than pane");
+    push("  v              toggle template/pattern overview");
+    push("  h or ?         unfold/fold this legend");
+    push("  r              reload template and example files from disk");
+    push("  q or Ctrl-C    quit TUI");
+    push("");
+    push("OPPOSITES: checker can hint missing converse groups such as @prep_to ↔ @prep_from, @prep_over ↔ @prep_under, @verb_good ↔ @verb_bad, @verb_create ↔ @verb_remove.");
+    lines
 }
 
 fn compact_captures(captures: &BTreeMap<String, Value>) -> String {
@@ -1071,8 +1116,13 @@ fn run_loop(mut state: TuiState, guard: &TerminalGuard) -> Result<(), String> {
             Key::Reload => state.reload(),
             Key::ToggleView => {
                 state.show_templates = !state.show_templates;
+                state.show_legend = false;
                 state.trace_scroll = 0;
                 state.chart_hscroll = 0;
+            }
+            Key::Legend => {
+                state.show_legend = !state.show_legend;
+                state.trace_scroll = 0;
             }
             Key::Other => {}
         }
@@ -1140,6 +1190,37 @@ mod tests {
         );
         assert!(frame.contains("{name:rest}"), "{frame}");
         assert!(frame.contains("missing at token 1"), "{frame}");
+    }
+
+    #[test]
+    fn legend_panel_unfolds_with_h_or_question_mark() {
+        let dir = tempdir().unwrap();
+        let (template_path, examples_path) = write_fixture(
+            dir.path(),
+            r#"{"language_version":1,"commands":[]}"#,
+            "hello\n",
+        );
+        let args = vec![
+            "tui".to_string(),
+            "--no-color".to_string(),
+            "--examples".to_string(),
+            examples_path.display().to_string(),
+            "--template".to_string(),
+            template_path.display().to_string(),
+        ];
+        let options = parse_args(&args).unwrap();
+        let mut state = TuiState::load(options).unwrap();
+        state.show_legend = true;
+        let frame = render_frame(&state, 36, 120);
+        assert!(frame.contains("LEGEND"), "{frame}");
+        assert!(frame.contains("CHART LAYERS"), "{frame}");
+        assert!(frame.contains("input"), "{frame}");
+        assert!(frame.contains("⚠2"), "{frame}");
+        assert!(frame.contains("[ / ]"), "{frame}");
+        assert!(frame.contains("h or ?"), "{frame}");
+        state.show_legend = false;
+        let frame = render_frame(&state, 36, 120);
+        assert!(!frame.contains("CHART LAYERS"), "{frame}");
     }
 
     #[test]

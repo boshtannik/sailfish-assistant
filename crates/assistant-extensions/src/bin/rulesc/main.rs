@@ -221,6 +221,12 @@ fn main() -> ExitCode {
                             check.actions,
                             check.has_wasm
                         );
+                        for hint in &check.hints {
+                            println!(
+                                "HINT [opposites] command `{}` pattern `{}`: {}",
+                                hint.command, hint.pattern, hint.message
+                            );
+                        }
                     }
                 }
                 Err(error) => {
@@ -249,6 +255,12 @@ fn main() -> ExitCode {
                                 check.patterns,
                                 check.guards
                             );
+                            for hint in &check.hints {
+                                println!(
+                                    "HINT [opposites] command `{}` pattern `{}`: {}",
+                                    hint.command, hint.pattern, hint.message
+                                );
+                            }
                         }
                     }
                     Err(error) => {

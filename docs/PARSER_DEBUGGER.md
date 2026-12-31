@@ -149,7 +149,7 @@ The input `note` has two exact parse variants:
 
 Both have confidence `1.0`. The trace marks the diverging optional nodes with `⚠2` and propagates `subtree_ambiguity` / `variants` upward (JSON still exposes `local_ambiguity`/`subtree_ambiguity`/`variants`). At the template layer there are two exact candidates with different capture paths; the runtime exact selector chooses the highest-specificity pattern (first on a tie) so exact matching remains deterministic. `rulesc trace` shows all variants rather than hiding the choice.
 
-The chart labels show confidence percentages per cell (`"note" ≈75%`) and ambiguity flags (`⚠2` at the diverging node, `⚠↓` on ancestors containing ambiguity below). In TUI the aligned chart can be panned with `h`/`l` and preserves alignment while panning.
+The chart labels show confidence percentages per cell (`"note" ≈75%`) and ambiguity flags (`⚠2` at the diverging node, `⚠↓` on ancestors containing ambiguity below). In TUI the aligned chart can be panned with `[`/`]` and preserves alignment while panning; `h`/`?` toggles the in-TUI legend.
 
 Ambiguity can appear at several layers:
 
@@ -217,11 +217,18 @@ rulesc tui \
 
 - Left pane: loaded example sentences with a quick status glyph: `✓` exact, `≈` approximate, `?` ambiguous/suggestion, `~` incomplete, `✗` no match; the matched command is shown in the example compact tag when one exists.
 - Right pane trace: outcome, ranked candidates (all templates), then the selected candidate's aligned layer chart: `input` raw tokens, `tokens` normalized tokens, `ast 0` bottom AST cells (literals/slots with confidence), higher `ast N` group/optional/alternative layers aligned over their token spans, and `template` final command layer; compact notes below list skipped/missing nodes, extra tokens and ambiguity markers. Formula/progress/result details follow below the chart.
-- Keys: `↑/↓` or `j/k` select an example; `Tab` / `←/→` cycle candidates; `PgUp/PgDn` or `u/d` scroll vertically; `h/l` pan the chart horizontally when it is wider than the pane; `g/G` top/bottom; `v` toggle template/pattern overview; `r` reload template files and examples from disk; `q` quit.
+- **In-TUI legend:** press `h` or `?` to unfold/fold a full legend inside the right pane explaining every chart layer, cell marker (`100%`, `≈75%`, `⚠2`, `⚠↓`, `✗`, `…`), note type and control key.
+- Keys: `↑/↓` or `j/k` select an example; `Tab` / `←/→` cycle candidates; `PgUp/PgDn` or `u/d` scroll vertically; `[`/`]` pan the chart horizontally when wider than the pane; `g/G` top/bottom; `v` toggle template/pattern overview; `h`/`?` toggle legend; `r` reload template files and examples from disk; `q` quit.
 - Multiple `--template` sources can be mixed (standalone JSON exports and extension package directories). Components are tagged by extension/template label.
 - Live editing flow: keep the template JSON file open in your editor, save, press `r` in the TUI to recompile/reload and immediately see which sentences match and which AST nodes/groups matched or failed. For extension crates, rebuild via `tools/build-extension-packages.sh` and point `--template` at the exported JSON (or the package directory after rebuild).
 
 `rulesc match` remains the compact tester for scripts/CI; `rulesc trace`/`rulesc tui` are the explanatory tools.
+
+## 7b. Opposite/converse hints and semantic precision
+
+The compiler maintains an explicit opposite-group table (`OPPOSITE_PAIRS` in `lexicon.rs`), including `prep_to ↔ prep_from`, `prep_over ↔ prep_under`, `prep_in ↔ prep_out`, `prep_up ↔ prep_down`, `prep_left ↔ prep_right`, `prep_before ↔ prep_after`, `verb_positive ↔ verb_negative` (alias families `verb_good ↔ verb_bad`, `good_verbs ↔ bad_verbs`), `verb_create ↔ verb_remove`, and `verb_schedule ↔ verb_cancel`. `rulesc check` prints non-failing `HINT [opposites] ...` suggestions when a template uses one semantic group without covering its converse anywhere in the pack (for example uses `@verb_good`/`@prep_to` but never `@verb_bad`/`@prep_from`). `TemplateHint`s are also included in `check` JSON output and are available through `template_hints_from_source`/`template_hints_from_extension_dir`.
+
+Prepositions are tagged lexically (`@prep_of`, `@prep_from`, `@prep_to`, `@prep_search`, and the umbrella `@prep`/`@preposition`), but a token group cannot by itself distinguish genitive possession (`title of the note`), partitive (`one of them`), composition (`cup of tea`), etc. Those are phrase/semantic-role distinctions (possessor/possessed, whole/part, material, source/goal); representing them precisely requires a phrase/role layer or frame metadata rather than treating `of` as a different token. Likewise opposite hints are lexical-semantic guidance: sense-dependent opposites and lexical gaps remain for the developer or a future frame-level semantic layer to resolve.
 
 ## 8. Versioned compilers and old extensions
 
@@ -235,7 +242,7 @@ An extension package ships **declarative template JSON** (`rules_json`) with a `
 
 Templates should reference semantic groups rather than inline raw word alternatives such as `(to|into)`. Host standard lexicons include:
 
-- function classes: `@article`, `@ownership`, `@demonstrative`, `@demonstrative_singular`, `@recent`, `@wh_choice`, `@wh_word`, `@quantifier_all`, `@prep_*`, `@prep_search`, `@prep_time`, `@verb_positive`/`@verb_negative`, `@verb_good`/`@verb_bad` (aliases of positive/negative; also `@good_verbs`/`@bad_verbs`), `@verb_create`, `@verb_remove`, `@verb_cancel`, `@verb_show`, `@verb_query`, etc.;
+- function classes: `@article`, `@ownership`, `@demonstrative`, `@demonstrative_singular`, `@recent`, `@wh_choice`, `@wh_word`, `@quantifier_all`, `@prep_*`, `@prep_of`, `@prep_search`, `@prep_time`, `@prep`/`@preposition` umbrella, `@verb_positive`/`@verb_negative`, `@verb_good`/`@verb_bad` (aliases of positive/negative; also `@good_verbs`/`@bad_verbs`), `@verb_create`, `@verb_remove`, `@verb_cancel`, `@verb_show`, `@verb_query`, etc.;
 - local domain lexicons can be composed from standard groups and extra domain words (for example a notes-local `delete_verb` includes `@verb_remove` plus the ASR alias `delay`).
 
 Examples:

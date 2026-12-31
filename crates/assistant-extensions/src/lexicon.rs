@@ -47,6 +47,7 @@ pub fn standard_lexicons() -> BTreeMap<String, Vec<String>> {
         ("prep_to", &["to", "into", "toward", "towards"]),
         ("prep_from", &["from", "out of", "off"]),
         ("prep_for", &["for"]),
+        ("prep_of", &["of"]),
         ("prep_topic", &["about", "regarding", "concerning"]),
         (
             "prep_search",
@@ -79,6 +80,7 @@ pub fn standard_lexicons() -> BTreeMap<String, Vec<String>> {
             &[
                 "to",
                 "for",
+                "of",
                 "about",
                 "from",
                 "with",
@@ -373,12 +375,63 @@ pub fn standard_lexicons() -> BTreeMap<String, Vec<String>> {
         ("verb_bad", "verb_negative"),
         ("good_verbs", "verb_positive"),
         ("bad_verbs", "verb_negative"),
+        ("prep", "preposition"),
     ] {
         if let Some(entries) = lexicons.get(canonical).cloned() {
             lexicons.insert(alias.to_string(), entries);
         }
     }
     lexicons
+}
+
+/// Opposite / converse semantic group pairs used by the template checker.
+///
+/// These are explicit lexical-semantic links, not an assertion that every
+/// English verb or preposition has a unique opposite in every sense: templates
+/// receive them as hints that a converse operation may need a matching pattern
+/// or action.
+pub const OPPOSITE_PAIRS: &[(&str, &str)] = &[
+    ("prep_to", "prep_from"),
+    ("prep_over", "prep_under"),
+    ("prep_in", "prep_out"),
+    ("prep_up", "prep_down"),
+    ("prep_left", "prep_right"),
+    ("prep_before", "prep_after"),
+    ("verb_positive", "verb_negative"),
+    ("verb_good", "verb_bad"),
+    ("good_verbs", "bad_verbs"),
+    ("verb_create", "verb_remove"),
+    ("verb_schedule", "verb_cancel"),
+];
+
+/// Return the suggested opposite group name for a standard group, if known.
+pub fn opposite_group(group: &str) -> Option<&'static str> {
+    OPPOSITE_PAIRS.iter().find_map(|(left, right)| {
+        if *left == group {
+            Some(*right)
+        } else if *right == group {
+            Some(*left)
+        } else {
+            None
+        }
+    })
+}
+
+fn polarity_family(group: &str) -> Option<&'static str> {
+    match group {
+        "verb_positive" | "verb_good" | "good_verbs" => Some("positive"),
+        "verb_negative" | "verb_bad" | "bad_verbs" => Some("negative"),
+        _ => None,
+    }
+}
+
+/// Whether two group names belong to opposite semantic families. This treats
+/// aliases (`verb_good`/`verb_positive`/`good_verbs`) as the same family.
+pub fn groups_are_opposites(a: &str, b: &str) -> bool {
+    if let (Some(fa), Some(fb)) = (polarity_family(a), polarity_family(b)) {
+        return fa != fb;
+    }
+    opposite_group(a) == Some(b) || opposite_group(b) == Some(a)
 }
 
 #[cfg(test)]
@@ -406,6 +459,8 @@ mod tests {
             "verb_cancel",
             "verb_show",
             "prep_search",
+            "prep_of",
+            "prep",
             "demonstrative_singular",
             "recent",
             "copula_singular",
@@ -420,5 +475,11 @@ mod tests {
         assert!(groups["verb_good"].iter().any(|word| word == "create"));
         assert!(groups["prep_over"].iter().any(|word| word == "over"));
         assert!(groups["prep_under"].iter().any(|word| word == "under"));
+        assert_eq!(groups["prep_of"], vec!["of".to_string()]);
+        assert_eq!(groups["prep"], groups["preposition"]);
+        assert!(groups["prep"].iter().any(|word| word == "of"));
+        assert_eq!(opposite_group("prep_to"), Some("prep_from"));
+        assert!(groups_are_opposites("verb_good", "verb_negative"));
+        assert!(groups_are_opposites("verb_good", "verb_bad"));
     }
 }

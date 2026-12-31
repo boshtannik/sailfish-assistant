@@ -140,11 +140,12 @@ Templates may reference these groups without declaring them locally:
   `@quantifier_all`, `@conjunction`, `@pronoun`, `@copula_singular` (`is/was`),
   `@time_now` (`now/today`).
 - Preposition/direction families: `@prep_to`, `@prep_from`, `@prep_for`,
-  `@prep_topic`, `@prep_search` (`for/about/containing/...`), `@prep_with`,
+  `@prep_topic`, `@prep_of` (`of`), `@prep_search` (`for/about/containing/...`),
+  `@prep_with`,
   `@prep_in`, `@prep_out`, `@prep_over`, `@prep_under`, `@prep_left`,
   `@prep_right`, `@prep_up`, `@prep_down`, `@prep_before`, `@prep_after`,
   `@prep_between`, `@prep_location`, `@prep_time`, and umbrella
-  `@preposition`.
+  `@prep`/`@preposition`.
 - Verb polarity/action families: `@verb_positive`, `@verb_negative`,
   `@verb_good`/`@verb_bad` (aliases: `@good_verbs`/`@bad_verbs`),
   `@verb_create`, `@verb_remove`, `@verb_cancel`, `@verb_show`, `@verb_query`,
@@ -561,7 +562,7 @@ printf 'append milk to the last note\nnonsense\n' | rulesc match path/to/templat
 ### Parser debugger: `rulesc trace` and `rulesc tui`
 
 `rulesc trace [--json] [--fact name=value]... <template.json | extension-dir> [sentence...]` prints the aligned layer chart: raw input words, parsed tokens, bottom AST leaves/slots, higher AST group/optional layers and the template layer, plus detailed metadata:
-tokenization, candidate ranking, exact/fuzzy confidence formula, per-node AST/group spans with `confidence`/`status`, extra-token penalties, ambiguity markers, guard branch and incomplete-sentence failure node. `rulesc tui [--examples FILE] [--template SOURCE]...` is the interactive version: it loads multiple templates and an examples text file, shows the same aligned layer chart with per-node confidence, lets you cycle candidate parse attempts, pan wide charts with `h/l`, and reload edited template files with `r`. Both tools consume the compiler's own `CompiledRule`/`TraceAst` structures. See [`PARSER_DEBUGGER.md`](PARSER_DEBUGGER.md) for worked examples, confidence arithmetic, ambiguity propagation and the versioned-compiler compatibility policy.
+tokenization, candidate ranking, exact/fuzzy confidence formula, per-node AST/group spans with `confidence`/`status`, extra-token penalties, ambiguity markers, guard branch and incomplete-sentence failure node. `rulesc tui [--examples FILE] [--template SOURCE]...` is the interactive version: it loads multiple templates and an examples text file, shows the same aligned layer chart with per-node confidence, lets you cycle candidate parse attempts, pan wide charts with `[`/`]`, unfold/fold the in-TUI legend with `h`/`?`, and reload edited template files with `r`. Both tools consume the compiler's own `CompiledRule`/`TraceAst` structures. `rulesc check` also emits non-failing `HINT [opposites]` suggestions when a template uses a semantic group (e.g. `@prep_to`, `@verb_good`) without covering its known converse group (`@prep_from`, `@verb_bad`) anywhere in the pack. See [`PARSER_DEBUGGER.md`](PARSER_DEBUGGER.md) for worked examples, confidence arithmetic, ambiguity propagation, opposite hints and the versioned-compiler compatibility policy.
 
 ---
 

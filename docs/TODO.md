@@ -21,8 +21,15 @@
 ## Aligned layered chart visualization (release 0.1.0-99, D-075)
 
 - [x] Replace indented AST trace rendering with aligned layer chart shared by `rulesc trace` and `rulesc tui`: input → tokens → bottom AST leaves/slots → higher groups/optionals/alternatives → template, centered over token spans with per-node confidence/ambiguity.
-- [x] Use `unicode-width` display widths for token columns, labels, wrapping, padding and horizontal slicing; add `h/l` chart panning in TUI; keep skipped/missing/extra details as compact notes.
+- [x] Use `unicode-width` display widths for token columns, labels, wrapping, padding and horizontal slicing; add `[`/`]` chart panning and `h`/`?` in-TUI legend toggle; keep skipped/missing/extra details as compact notes.
 - [x] Update trace/TUI tests and `docs/PARSER_DEBUGGER.md`; relaunch terminal debugger window with the aligned chart.
+
+## Opposite hints, `@prep_of`/`@prep`, and TUI legend (release 0.1.0-100, D-076)
+
+- [x] Add `@prep_of` (`of`), include `of` in `@preposition`, add `@prep` alias for the umbrella group; document genitive/partitive distinction as frame/role semantics rather than token-level group.
+- [x] Add explicit `OPPOSITE_PAIRS` metadata and `opposite_group`/`groups_are_opposites` helpers; `rulesc check` emits non-failing `HINT [opposites]` suggestions (and JSON `hints`) when a template uses a semantic group without its converse; public `template_hints_from_source`/`template_hints_from_extension_dir`.
+- [x] Add `h`/`?`-toggle in-TUI legend panel explaining chart layers, symbols/confidence/ambiguity markers, notes and controls; move chart panning to `[`/`]`; add legend render test and docs.
+- [x] Update docs/tests; relaunch local debugger in gnome-terminal with the updated TUI.
 
 ## Semantic features and constraints (merged from `experiment/semantic-features`)
 

@@ -44,7 +44,7 @@ pub use crate::grammar::{
     FeatureTable, NounFeatures, Number, WordFeatures,
 };
 use crate::host_services::HostServices;
-pub use crate::lexicon::standard_lexicons;
+pub use crate::lexicon::{groups_are_opposites, opposite_group, standard_lexicons, OPPOSITE_PAIRS};
 pub use crate::predicate::{
     evaluate_condition, evaluate_value, parse_condition, BuiltinProvider, HostPredicateProvider,
     PredicateExpr, PredicateProvider, ValueExpr,
@@ -132,6 +132,15 @@ pub struct ExtensionSummary {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct TemplateHint {
+    pub command: String,
+    pub pattern: String,
+    pub group: String,
+    pub opposite: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct RulesFileCheck {
     pub language_version: u32,
     pub locale: String,
@@ -141,6 +150,7 @@ pub struct RulesFileCheck {
     pub commands: usize,
     pub patterns: usize,
     pub guards: usize,
+    pub hints: Vec<TemplateHint>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -158,6 +168,7 @@ pub struct ExtensionCheck {
     pub definitions: usize,
     pub guards: usize,
     pub has_wasm: bool,
+    pub hints: Vec<TemplateHint>,
 }
 
 fn parse_rule_pack(source: &str) -> Result<RulePack, String> {
@@ -182,6 +193,7 @@ pub fn check_rules_source(source: &str) -> Result<RulesFileCheck, String> {
             .iter()
             .filter(|rule| rule.condition.is_some())
             .count(),
+        hints: template_hints_from_rules(&compiled),
     })
 }
 
@@ -217,6 +229,7 @@ pub fn check_extension_dir(dir: &Path) -> Result<ExtensionCheck, String> {
             .filter(|rule| rule.condition.is_some())
             .count(),
         has_wasm: package.wasm.is_some(),
+        hints: template_hints_from_rules(&package.compiled),
     })
 }
 
@@ -396,6 +409,85 @@ pub fn rules_ast(source: &str) -> Result<RulePackAst, String> {
         features,
         commands,
     })
+}
+
+fn collect_group_names(parts: &[Part], out: &mut BTreeSet<String>) {
+    for part in parts {
+        match part {
+            Part::Literal(_) => {}
+            Part::Slot { .. } => {}
+            Part::Optional(inner) => collect_group_names(inner, out),
+            Part::Alt { branches, group } => {
+                if let Some(group) = group {
+                    out.insert(group.clone());
+                }
+                for branch in branches {
+                    collect_group_names(branch, out);
+                }
+            }
+        }
+    }
+}
+
+/// Suggest converse/opposite semantic groups that are not covered by a
+/// template pack. Hints never reject a template; they are developer guidance.
+pub fn template_hints_from_rules(compiled: &[rules::CompiledRule]) -> Vec<TemplateHint> {
+    let mut used = BTreeSet::new();
+    for rule in compiled {
+        for pattern in &rule.patterns {
+            collect_group_names(&pattern.parts, &mut used);
+        }
+    }
+    let mut seen = BTreeSet::new();
+    let mut hints = Vec::new();
+    for rule in compiled {
+        for pattern in &rule.patterns {
+            let mut groups = BTreeSet::new();
+            collect_group_names(&pattern.parts, &mut groups);
+            for group in groups {
+                let Some(opposite) = opposite_group(&group) else {
+                    continue;
+                };
+                let covered = used.iter().any(|other| groups_are_opposites(&group, other));
+                if covered {
+                    continue;
+                }
+                let key = (rule.command.clone(), group.clone(), opposite.to_string());
+                if !seen.insert(key) {
+                    continue;
+                }
+                hints.push(TemplateHint {
+                    command: rule.command.clone(),
+                    pattern: pattern.source.clone(),
+                    group: format!("@{group}"),
+                    opposite: format!("@{opposite}"),
+                    message: format!(
+                        "uses @{group} but no converse group (@{opposite}) appears in this template; consider whether the opposite action/pattern also needs to be handled"
+                    ),
+                });
+            }
+        }
+    }
+    hints
+}
+
+/// Analyze a template JSON draft for opposite/converse group coverage hints.
+pub fn template_hints_from_source(source: &str) -> Result<Vec<TemplateHint>, String> {
+    let pack = parse_rule_pack(source)?;
+    let compiled = compile_pack("draft", &pack)?;
+    Ok(template_hints_from_rules(&compiled))
+}
+
+/// Analyze an extension package directory for opposite/converse hints.
+pub fn template_hints_from_extension_dir(dir: &Path) -> Result<Vec<TemplateHint>, String> {
+    let package = read_extension_dir(dir, None)?;
+    validate_extension_policy(
+        &package.manifest,
+        &package.compiled,
+        package.wasm.is_some(),
+        &BTreeMap::new(),
+    )?;
+    Ok(template_hints_from_rules(&package.compiled))
 }
 
 fn parts_ast(parts: &[Part]) -> Vec<PatternAstNode> {
@@ -4689,6 +4781,50 @@ mod tests {
             runtime.handle_text("Show me my timer.").unwrap().reply,
             "No active timers."
         );
+    }
+
+    #[test]
+    fn checker_suggests_missing_converse_semantic_groups() {
+        let source = json!({
+            "language_version": 1,
+            "commands": [{
+                "name": "add_thing",
+                "action": "notes_list",
+                "patterns": ["@verb_good @prep_to note"]
+            }]
+        })
+        .to_string();
+        let hints = template_hints_from_source(&source).unwrap();
+        assert!(
+            hints.iter().any(|hint| hint.group == "@verb_good"
+                && hint.opposite == "@verb_bad"
+                && hint.message.contains("opposite action/pattern")),
+            "{hints:?}"
+        );
+        assert!(
+            hints
+                .iter()
+                .any(|hint| hint.group == "@prep_to" && hint.opposite == "@prep_from"),
+            "{hints:?}"
+        );
+
+        let covered = json!({
+            "language_version": 1,
+            "commands": [
+                {
+                    "name": "add_thing",
+                    "action": "notes_list",
+                    "patterns": ["@verb_good @prep_to note"]
+                },
+                {
+                    "name": "remove_thing",
+                    "action": "notes_list",
+                    "patterns": ["@verb_bad @prep_from note"]
+                }
+            ]
+        })
+        .to_string();
+        assert!(template_hints_from_source(&covered).unwrap().is_empty());
     }
 
     #[test]
