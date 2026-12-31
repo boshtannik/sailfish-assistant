@@ -96,6 +96,11 @@
 - [x] Extend clarification-answer token matching with shared fuzzy `literal_similarity` and `do`→`to` homophone canonicalization; `Do put in the pizza.` now selects `"to put in the pizza" (3 minutes)` instead of failing.
 - [x] Add runtime regression test from the exact log timers/answer and rules similarity assertion; workspace 197 tests passing, clippy/fmt clean.
 
+## Voice-only input and larger PTT button (release 0.1.0-112, D-088)
+
+- [x] Remove text input field and send button from MainPage; keep only centered push-to-talk + status/busy indicators.
+- [x] Enlarge PTT button to `Theme.itemSizeLarge * 2` with `Theme.iconSizeExtraLarge` microphone icon; update Models & voice hint.
+
 ## Semantic features and constraints (merged from `experiment/semantic-features`)
 
 Merged into `master` and released in `0.1.0-95`; templates unified into Rust→WASM extension packages in `0.1.0-97`. Runtime matching stays permissive; grammar checks are optional tooling/diagnostics.

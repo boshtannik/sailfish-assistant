@@ -492,3 +492,9 @@ Reviewed the docs as a new project member and adjusted:
 - Phone log: after `Delete the timer.` offered `"pull out the pizza" (3 minutes); "to put in the pizza" (3 minutes)`, the answer `Do put in the pizza.` failed with `I couldn't find a timer matching ...`.
 - Extended `token_matches` (used for timer/alarm and note clarification candidate matching) with shared `rules::literal_similarity` fuzzy matching (homophones, stem/plural, typos) while keeping exact/prefix matching; added `do`→`to` to homophone canonicalization. `Do put in the pizza.` now resolves `"to put in the pizza" (3 minutes)` and does not match `"pull out the pizza"`.
 - Added runtime regression test using the exact log timers and answer plus rules similarity test; workspace 197 tests passing, clippy/fmt clean. Updated EXTENSIONS/DECISIONS (D-087)/TODO/SAILFISH/README. No extension package changes/version bumps needed.
+
+## 2026-12-31 — Remove text input/send; larger PTT button (RPM 0.1.0-112)
+
+- Removed the `TextField`, send button and `submit()` helper from `MainPage.qml`; the bottom panel now shows only status/error labels, the centered push-to-talk button and busy indicator.
+- Enlarged the centered PTT button to `Theme.itemSizeLarge * 2` square with `Theme.iconSizeExtraLarge` icon; updated Models & voice hint. No host/extension runtime changes.
+- Updated DECISIONS (D-088)/TODO/SAILFISH/README.

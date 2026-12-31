@@ -543,3 +543,12 @@ Chronological decision log for the new Sailfish Assistant project. Status values
   2. Add `do` → `to` to the shared homophone canonicalization, so `Do put in the pizza.` matches `"to put in the pizza"` without also matching `"pull out the pizza"`.
   3. Add a runtime regression test using the exact transcript timers and answer (`Do put in the pizza.` cancels `"to put in the pizza" (3 minutes)` and leaves `"pull out the pizza"` active), plus a similarity assertion in rules tests. Workspace 197 tests passing, clippy/fmt clean.
 - **Why:** Clarification answers are natural/voice input too; using the same fuzzy vocabulary as the command parser avoids dead-end "couldn't find" replies while preserving unique-candidate confirmation when multiple timers/notes match.
+
+## D-088 — Voice-only input; even larger centered PTT button
+- **Status:** Accepted (implemented; release `0.1.0-112`)
+- **Context:** The user asked to remove the text input field and send button entirely and make the centered push-to-talk button even bigger.
+- **Decision:**
+  1. Remove the `TextField`, send `IconButton`, and unused `submit()` helper from `MainPage.qml`; the bottom panel now contains only status/error labels, the centered PTT button and the busy indicator.
+  2. Grow the centered PTT button to `Theme.itemSizeLarge * 2` (square footprint) with `Theme.iconSizeExtraLarge` microphone icon, keeping hold-to-record / release-to-send behavior.
+  3. Update Models & voice hint to refer to the large microphone button at the bottom.
+- **Why:** The assistant is now intentionally voice-first on the phone: one large, easy-to-hit push-to-talk control with no competing text-entry controls.

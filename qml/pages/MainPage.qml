@@ -44,13 +44,6 @@ Page {
         page.scheduleScrollToBottom()
     }
 
-    function submit() {
-        var text = input.text
-        if (text.trim().length === 0 || app.busy) return
-        input.text = ""
-        app.sendText(text)
-    }
-
     SilicaListView {
         id: list
         anchors {
@@ -247,49 +240,17 @@ Page {
                 IconButton {
                     id: micButton
                     anchors.horizontalCenter: parent.horizontalCenter
-                    width: Theme.itemSizeLarge + Theme.paddingLarge
-                    height: Theme.itemSizeLarge + Theme.paddingLarge
+                    width: Theme.itemSizeLarge * 2
+                    height: Theme.itemSizeLarge * 2
                     enabled: !app.busy && !app.transcribing
                     highlighted: app.listening
                     icon.source: app.listening
                                  ? "image://theme/icon-m-mic-mute"
                                  : "image://theme/icon-m-mic"
-                    icon.sourceSize.width: Theme.iconSizeLarge
-                    icon.sourceSize.height: Theme.iconSizeLarge
+                    icon.sourceSize.width: Theme.iconSizeExtraLarge
+                    icon.sourceSize.height: Theme.iconSizeExtraLarge
                     onPressed: app.startRecording()
                     onReleased: app.stopRecording()
-                }
-            }
-
-            Row {
-                width: parent.width
-                spacing: Theme.paddingSmall
-
-                TextField {
-                    id: input
-                    width: parent.width - sendButton.width - parent.spacing
-                    anchors.verticalCenter: parent.verticalCenter
-                    placeholderText: app.busy
-                                     ? qsTr("Thinking…")
-                                     : (app.listening
-                                        ? qsTr("Listening…")
-                                        : (app.transcribing ? qsTr("Recognizing…") : qsTr("Message")))
-                    enabled: !app.busy
-                    EnterKey.enabled: text.trim().length > 0 && !app.busy
-                    EnterKey.iconSource: "image://theme/icon-m-enter-accept"
-                    EnterKey.onClicked: page.submit()
-                }
-
-                IconButton {
-                    id: sendButton
-                    width: Theme.itemSizeMedium
-                    height: Theme.itemSizeMedium
-                    anchors.verticalCenter: parent.verticalCenter
-                    enabled: input.text.trim().length > 0 && !app.busy && !app.listening && !app.transcribing
-                    icon.source: "image://theme/icon-m-send"
-                    icon.sourceSize.width: Theme.iconSizeMedium
-                    icon.sourceSize.height: Theme.iconSizeMedium
-                    onClicked: page.submit()
                 }
             }
 
