@@ -57,6 +57,11 @@
 - [x] Add optional wake-up alarm title suffix (`@alarm_title`) so `wake me up in 2 minutes to drink a coffee` creates a 2-minute alarm titled `drink a coffee` instead of misparsing the whole phrase as 14:00; include custom title in reply; add runtime test.
 - [x] Bump alarms v0.1.1 / seed `builtin-wasm-5`, rebuild packages, update docs, release 0.1.0-104 verified on phone (175 tests).
 
+## Revert Clock-process pkill workaround (release 0.1.0-105, D-081)
+
+- [x] Remove `pkill -x jolla-clock`/Clock refresh behavior and test/doc claims; retain wake-up title suffix parsing.
+- [x] Rebuild/install release 0.1.0-105 and verify app still loads 4 WASM extensions cleanly without touching notes/timers.
+
 ## Semantic features and constraints (merged from `experiment/semantic-features`)
 
 Merged into `master` and released in `0.1.0-95`; templates unified into Rust→WASM extension packages in `0.1.0-97`. Runtime matching stays permissive; grammar checks are optional tooling/diagnostics.
