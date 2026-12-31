@@ -17,7 +17,6 @@ fn timer_grammar_regression_corpus() {
     let accepted = [
         "set a timer for 5 minutes",
         "set a timer for 5 minutes for a tea",
-        "set an alarm in 5 minutes",
         "show me all the timers",
         "show me the timer",
         "what timers are available",
@@ -25,7 +24,6 @@ fn timer_grammar_regression_corpus() {
         "stop the timer",
         "stop it",
         "timer cancel timed:249",
-        "wake me up in 5 minutes",
     ];
     for sentence in accepted {
         assert!(
@@ -36,7 +34,6 @@ fn timer_grammar_regression_corpus() {
 
     let rejected = [
         "set an timer for 5 minutes",
-        "set a alarm in 5 minutes",
         "set an timer",
         "show an timer",
         "all timer",
@@ -49,8 +46,6 @@ fn timer_grammar_regression_corpus() {
         "set a timer for 5 minutes regarding a tea",
         "set a timer for 5 minutes into tea",
         "print me the timers",
-        "wake me up until 6 pm",
-        "set alarm on 5 minutes",
         "launch a timer for 5 minutes",
         "cancel all timer timed:249",
         "delete every timer number timed:249",
@@ -87,4 +82,43 @@ fn timer_grammar_regression_corpus() {
     assert!(compiled.find_match("set an timer for 5 minutes").is_some());
     assert!(compiled.find_match("what did the timer are?").is_some());
     assert!(compiled.find_match("show me all the timers").is_some());
+}
+
+#[test]
+fn alarm_grammar_regression_corpus() {
+    let alarms = extension_alarms::template_json();
+    let generated = generate_constrained_sentences(&alarms).unwrap();
+    let valid: BTreeSet<String> = generated.into_iter().map(|item| item.text).collect();
+
+    let accepted = [
+        "set an alarm in 5 minutes",
+        "wake me up in 5 minutes",
+        "show me all the alarms",
+        "what alarms are available",
+        "stop the alarm",
+        "cancel the alarm",
+    ];
+    for sentence in accepted {
+        assert!(
+            valid.contains(sentence),
+            "expected accepted generated alarm sentence `{sentence}`"
+        );
+    }
+
+    let rejected = [
+        "set a alarm in 5 minutes",
+        "wake me up until 6 pm",
+        "set alarm on 5 minutes",
+        "set an alarm for 5 minutes towards tea",
+    ];
+    for sentence in rejected {
+        assert!(
+            !valid.contains(sentence),
+            "expected rejected generated alarm sentence `{sentence}`"
+        );
+    }
+
+    let compiled = CompiledRules::from_source(&alarms).unwrap();
+    assert!(compiled.find_match("wake me up in 5 minutes").is_some());
+    assert!(compiled.find_match("show me all the alarms").is_some());
 }

@@ -22,6 +22,7 @@ members = [
     "extensions/notes",
     "extensions/time",
     "extensions/timers",
+    "extensions/alarms",
     "examples/native-example-plugin",
 ]
 

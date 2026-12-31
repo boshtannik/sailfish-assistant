@@ -2,7 +2,9 @@ use std::collections::BTreeMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use assistant_contract::{ErrorCode, ToolError};
-use assistant_extension_sdk::humanize::{timer_labels, TIMER_KIND_ALARM, TIMER_KIND_COUNTDOWN};
+use assistant_extension_sdk::humanize::{
+    is_wakeup_title, timer_labels, TIMER_KIND_ALARM, TIMER_KIND_COUNTDOWN,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -43,6 +45,14 @@ pub struct Timer {
     pub alarm_time_seconds: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub created_ms: Option<u64>,
+}
+
+impl Timer {
+    fn is_wake_alarm(&self) -> bool {
+        self.kind == TIMER_KIND_ALARM
+            || self.alarm_time_seconds.is_some()
+            || is_wakeup_title(&self.title)
+    }
 }
 
 /// Backend for timer operations. Implementations can be in-memory (PC) or timed-backed (Sailfish).
@@ -259,15 +269,60 @@ impl TimerStore {
     }
 
     pub fn list(&self) -> Result<Value, ToolError> {
-        let mut timers = self.backend.list()?;
-        sort_timers(&mut timers);
+        let timers = self.all_timers()?;
         Ok(json!({ "timers": enrich_timers(&timers) }))
+    }
+
+    pub fn list_timers(&self) -> Result<Value, ToolError> {
+        let timers: Vec<Timer> = self
+            .all_timers()?
+            .into_iter()
+            .filter(|timer| !timer.is_wake_alarm())
+            .collect();
+        Ok(json!({ "timers": enrich_timers(&timers) }))
+    }
+
+    pub fn list_alarms(&self) -> Result<Value, ToolError> {
+        let alarms: Vec<Timer> = self
+            .all_timers()?
+            .into_iter()
+            .filter(Timer::is_wake_alarm)
+            .collect();
+        Ok(json!({ "alarms": enrich_timers(&alarms) }))
     }
 
     pub fn get(&self, args: TimerIdArgs) -> Result<Value, ToolError> {
         let timer = self.backend.get(&args.id)?;
         let enriched = self.enrich_timer(&timer);
         Ok(json!({ "timer": enriched }))
+    }
+
+    pub fn get_timer(&self, args: TimerIdArgs) -> Result<Value, ToolError> {
+        let timer = self.backend.get(&args.id)?;
+        if timer.is_wake_alarm() {
+            return Err(not_found_for("timer", &args.id));
+        }
+        let context: Vec<Timer> = self
+            .all_timers()?
+            .into_iter()
+            .filter(|item| !item.is_wake_alarm())
+            .collect();
+        let enriched = enrich_timer_in_context(&timer, &context);
+        Ok(json!({ "timer": enriched }))
+    }
+
+    pub fn get_alarm(&self, args: TimerIdArgs) -> Result<Value, ToolError> {
+        let timer = self.backend.get(&args.id)?;
+        if !timer.is_wake_alarm() {
+            return Err(not_found_for("alarm", &args.id));
+        }
+        let context: Vec<Timer> = self
+            .all_timers()?
+            .into_iter()
+            .filter(Timer::is_wake_alarm)
+            .collect();
+        let enriched = enrich_timer_in_context(&timer, &context);
+        Ok(json!({ "alarm": enriched }))
     }
 
     pub fn cancel(&mut self, args: TimerIdArgs) -> Result<Value, ToolError> {
@@ -283,27 +338,88 @@ impl TimerStore {
         }))
     }
 
-    fn enrich_timer(&self, timer: &Timer) -> Value {
-        let mut timers = self.backend.list().unwrap_or_default();
-        if !timers.iter().any(|item| item.id == timer.id) {
-            timers.push(timer.clone());
+    pub fn cancel_timer(&mut self, args: TimerIdArgs) -> Result<Value, ToolError> {
+        let timer = self.backend.get(&args.id)?;
+        if timer.is_wake_alarm() {
+            return Err(not_found_for("timer", &args.id));
         }
-        sort_timers(&mut timers);
-        let label = enrich_timers(&timers)
+        let context: Vec<Timer> = self
+            .all_timers()?
             .into_iter()
-            .find(|value| value.get("id").and_then(Value::as_str) == Some(timer.id.as_str()))
-            .and_then(|value| {
-                value
-                    .get("label")
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-            });
-        let mut value = timer_to_json(timer);
-        if let (Some(label), Some(object)) = (label, value.as_object_mut()) {
-            object.insert("label".to_string(), Value::String(label));
-        }
-        value
+            .filter(|item| !item.is_wake_alarm())
+            .collect();
+        let enriched = enrich_timer_in_context(&timer, &context);
+        let label = enriched.get("label").cloned();
+        self.backend.cancel(&args.id)?;
+        Ok(json!({
+            "id": args.id,
+            "cancelled": true,
+            "timer": enriched,
+            "label": label
+        }))
     }
+
+    pub fn cancel_alarm(&mut self, args: TimerIdArgs) -> Result<Value, ToolError> {
+        let timer = self.backend.get(&args.id)?;
+        if !timer.is_wake_alarm() {
+            return Err(not_found_for("alarm", &args.id));
+        }
+        let context: Vec<Timer> = self
+            .all_timers()?
+            .into_iter()
+            .filter(Timer::is_wake_alarm)
+            .collect();
+        let enriched = enrich_timer_in_context(&timer, &context);
+        let label = enriched.get("label").cloned();
+        self.backend.cancel(&args.id)?;
+        Ok(json!({
+            "id": args.id,
+            "cancelled": true,
+            "alarm": enriched,
+            "label": label
+        }))
+    }
+
+    fn all_timers(&self) -> Result<Vec<Timer>, ToolError> {
+        let mut timers = self.backend.list()?;
+        sort_timers(&mut timers);
+        Ok(timers)
+    }
+
+    fn enrich_timer(&self, timer: &Timer) -> Value {
+        let context = self.backend.list().unwrap_or_default();
+        enrich_timer_in_context(timer, &context)
+    }
+}
+
+fn not_found_for(noun: &str, id: &str) -> ToolError {
+    ToolError::new(ErrorCode::NotFound, format!("{noun} `{id}` was not found."))
+        .with_field("id")
+        .with_hint(format!(
+            "call `<resource>_list` to get active {noun}s; do not guess ids."
+        ))
+}
+
+fn enrich_timer_in_context(timer: &Timer, context: &[Timer]) -> Value {
+    let mut timers = context.to_vec();
+    if !timers.iter().any(|item| item.id == timer.id) {
+        timers.push(timer.clone());
+    }
+    sort_timers(&mut timers);
+    let label = enrich_timers(&timers)
+        .into_iter()
+        .find(|value| value.get("id").and_then(Value::as_str) == Some(timer.id.as_str()))
+        .and_then(|value| {
+            value
+                .get("label")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        });
+    let mut value = timer_to_json(timer);
+    if let (Some(label), Some(object)) = (label, value.as_object_mut()) {
+        object.insert("label".to_string(), Value::String(label));
+    }
+    value
 }
 
 fn sort_timers(timers: &mut [Timer]) {

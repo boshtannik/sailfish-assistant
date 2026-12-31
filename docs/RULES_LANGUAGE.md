@@ -243,7 +243,7 @@ Compile-time validation rejects:
 Each command entry is one intent frame: action plus one or more patterns for its phrasings. In Rust:
 
 ```rust
-CommandBuilder::new("wake_up", "timers_wake")
+CommandBuilder::new("wake_up", "alarms_wake")
     .patterns(&[
         "@alarm_phrase [at|in|after|for] {when:duration}",
         "@alarm_phrase [at|in|after|for] {when:clock}",
@@ -257,7 +257,7 @@ JSON-equivalent command (optional v2 fields commented):
 ```json
 {
   "name": "wake_up",
-  "action": "timers_wake",
+  "action": "alarms_wake",
   "patterns": [
     "@alarm_phrase [at|in|after|for] {when:duration}",
     "@alarm_phrase [at|in|after|for] {when:clock}"
@@ -273,7 +273,7 @@ Every extension — bundled `timers`, `notes`, `time` and community skills — i
 
 - Every extension declares its own `actions` in `extension.toml`; both the primary `action` and optional `else.action` must be in that own list.
 - An action belongs to exactly one loaded extension. Declaring an action already provided by another extension, or referencing an action not declared by the owning extension, is rejected at load/install time.
-- There are no special host actions or built-in allowlists. Host resources (notes, timers, system time/date) are accessed only through permission-gated capabilities (`notes.read`/`notes.write`, `timers.read`/`timers.write`, `system.read`) declared in `extension.toml`; see `docs/EXTENSIONS.md`.
+- There are no special host actions or built-in allowlists. Host resources (notes, timers, alarms, system time/date) are accessed only through permission-gated capabilities (`notes.read`/`notes.write`, `timers.read`/`timers.write`, `alarms.read`/`alarms.write`, `system.read`) declared in `extension.toml`; see `docs/EXTENSIONS.md`.
 - Bundled IDs (`notes`, `timers`, `time`) are reserved for the app's bundled packages and cannot be installed over from a package.
 - Extension policy validation runs on install/load and in `rulesc check <extension-dir>`.
 
@@ -574,7 +574,7 @@ tokenization, candidate ranking, exact/fuzzy confidence formula, per-node AST/gr
 4. Use one command per intent/action; use typed slots for numbers, durations, dates, clocks, time offsets and numeric ids.
 5. Bind arguments with `.arguments(&[...])`; include `|default` fallbacks for optional slots.
 6. Add guards with `.condition("...")` only for runtime boolean checks; keep token sequence in patterns (`and` is sequence, `all` is conjunction). Add `.otherwise(...)` if false should run another action or reply; omitted `else` is a silent no-op.
-7. Keep action isolation: every extension may only use actions declared in its own `extension.toml` `actions` list in primary and `else` branches; request only the permissions (`notes.read`, `notes.write`, `timers.read`, `timers.write`, `system.read`) your capabilities need.
+7. Keep action isolation: every extension may only use actions declared in its own `extension.toml` `actions` list in primary and `else` branches; request only the permissions (`notes.read`, `notes.write`, `timers.read`, `timers.write`, `alarms.read`, `alarms.write`, `system.read`) your capabilities need.
 8. Build the extension WASM (`wasm32-unknown-unknown`), write package `extension.toml` + `extension.wasm`; run `rulesc check --json path/to/extension-dir` (or `rulesc check --json template.json` for an exported draft); fix all errors until `ok: true`.
 9. Run `rulesc ast template.json` (or `rulesc ast` after exporting template JSON) to verify macro expansion, guard AST and `else` branches.
 10. Test sentences with `rulesc match path/to/extension-dir "sentence"` (or `template.json`); for guarded commands pass `--fact name=value` or use `file_exists(...)`, and inspect `branch`/`condition_error` (or use `--json`).

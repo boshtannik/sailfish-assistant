@@ -26,10 +26,14 @@ pub const CAP_NOTES_DELETE: &str = "notes.delete";
 pub const CAP_NOTES_REMOVE_TEXT: &str = "notes.remove_text";
 
 pub const CAP_TIMERS_CREATE: &str = "timers.create";
-pub const CAP_TIMERS_WAKE: &str = "timers.wake";
 pub const CAP_TIMERS_LIST: &str = "timers.list";
 pub const CAP_TIMERS_GET: &str = "timers.get";
 pub const CAP_TIMERS_CANCEL: &str = "timers.cancel";
+
+pub const CAP_ALARMS_WAKE: &str = "alarms.wake";
+pub const CAP_ALARMS_LIST: &str = "alarms.list";
+pub const CAP_ALARMS_GET: &str = "alarms.get";
+pub const CAP_ALARMS_CANCEL: &str = "alarms.cancel";
 
 pub const CAP_SYSTEM_TIME: &str = "system.time";
 pub const CAP_SYSTEM_DATE: &str = "system.date";
@@ -38,6 +42,8 @@ pub const PERM_NOTES_READ: &str = "notes.read";
 pub const PERM_NOTES_WRITE: &str = "notes.write";
 pub const PERM_TIMERS_READ: &str = "timers.read";
 pub const PERM_TIMERS_WRITE: &str = "timers.write";
+pub const PERM_ALARMS_READ: &str = "alarms.read";
+pub const PERM_ALARMS_WRITE: &str = "alarms.write";
 pub const PERM_SYSTEM_READ: &str = "system.read";
 
 pub fn required_permission(capability: &str) -> Option<&'static str> {
@@ -51,7 +57,9 @@ pub fn required_permission(capability: &str) -> Option<&'static str> {
         | CAP_NOTES_DELETE
         | CAP_NOTES_REMOVE_TEXT => Some(PERM_NOTES_WRITE),
         CAP_TIMERS_LIST | CAP_TIMERS_GET => Some(PERM_TIMERS_READ),
-        CAP_TIMERS_CREATE | CAP_TIMERS_CANCEL | CAP_TIMERS_WAKE => Some(PERM_TIMERS_WRITE),
+        CAP_TIMERS_CREATE | CAP_TIMERS_CANCEL => Some(PERM_TIMERS_WRITE),
+        CAP_ALARMS_LIST | CAP_ALARMS_GET => Some(PERM_ALARMS_READ),
+        CAP_ALARMS_WAKE | CAP_ALARMS_CANCEL => Some(PERM_ALARMS_WRITE),
         CAP_SYSTEM_TIME | CAP_SYSTEM_DATE => Some(PERM_SYSTEM_READ),
         _ => None,
     }
@@ -106,12 +114,18 @@ impl HostServices {
             CAP_TIMERS_CREATE => parse_tool_args::<TimerCreateArgs>("timers_create", arguments)
                 .and_then(|args| lock(&self.timers).create(args)),
             CAP_TIMERS_LIST => parse_tool_args::<EmptyArgs>("timers_list", arguments)
-                .and_then(|_| lock(&self.timers).list()),
+                .and_then(|_| lock(&self.timers).list_timers()),
             CAP_TIMERS_GET => parse_tool_args::<TimerIdArgs>("timers_get", arguments)
-                .and_then(|args| lock(&self.timers).get(args)),
+                .and_then(|args| lock(&self.timers).get_timer(args)),
             CAP_TIMERS_CANCEL => parse_tool_args::<TimerIdArgs>("timers_cancel", arguments)
-                .and_then(|args| lock(&self.timers).cancel(args)),
-            CAP_TIMERS_WAKE => self.timers_wake(&arguments),
+                .and_then(|args| lock(&self.timers).cancel_timer(args)),
+            CAP_ALARMS_WAKE => self.alarms_wake(&arguments),
+            CAP_ALARMS_LIST => parse_tool_args::<EmptyArgs>("alarms_list", arguments)
+                .and_then(|_| lock(&self.timers).list_alarms()),
+            CAP_ALARMS_GET => parse_tool_args::<TimerIdArgs>("alarms_get", arguments)
+                .and_then(|args| lock(&self.timers).get_alarm(args)),
+            CAP_ALARMS_CANCEL => parse_tool_args::<TimerIdArgs>("alarms_cancel", arguments)
+                .and_then(|args| lock(&self.timers).cancel_alarm(args)),
             CAP_SYSTEM_TIME => self.system_time(&arguments),
             CAP_SYSTEM_DATE => self.system_date(&arguments),
             _ => Err(ToolError::new(
@@ -235,7 +249,7 @@ impl HostServices {
         Ok(json!({ "date": date, "label": label, "verb": verb }))
     }
 
-    fn timers_wake(&self, arguments: &Value) -> Result<Value, ToolError> {
+    fn alarms_wake(&self, arguments: &Value) -> Result<Value, ToolError> {
         let when_value = arguments.get("when").ok_or_else(|| {
             ToolError::new(ErrorCode::InvalidArgument, "missing `when` for alarm.")
                 .with_field("when")
@@ -259,10 +273,19 @@ impl HostServices {
                         )
                         .with_field("when")
                     })?;
-                let created = lock(&self.timers).create(TimerCreateArgs {
-                    title: title.to_string(),
-                    duration_seconds: seconds,
+                let now = local_date("+%H:%M:%S").ok_or_else(|| {
+                    ToolError::new(ErrorCode::Unavailable, "could not read current time.")
                 })?;
+                let (hour, minute, second) =
+                    datetime::local_hms_plus(&now, seconds).ok_or_else(|| {
+                        ToolError::new(
+                            ErrorCode::InvalidArgument,
+                            "could not calculate the wake-up time.",
+                        )
+                        .with_field("when")
+                    })?;
+                let created =
+                    lock(&self.timers).create_alarm(title, hour, minute, second, seconds)?;
                 (created, seconds)
             }
             Value::Object(map) if map.contains_key("hour") => {
@@ -304,10 +327,19 @@ impl HostServices {
             Value::String(phrase) if !phrase.trim().is_empty() => {
                 let when = phrase.trim();
                 if let Some(seconds) = parse_duration_text(when) {
-                    let created = lock(&self.timers).create(TimerCreateArgs {
-                        title: title.to_string(),
-                        duration_seconds: seconds,
+                    let now = local_date("+%H:%M:%S").ok_or_else(|| {
+                        ToolError::new(ErrorCode::Unavailable, "could not read current time.")
                     })?;
+                    let (hour, minute, second) = datetime::local_hms_plus(&now, seconds)
+                        .ok_or_else(|| {
+                            ToolError::new(
+                                ErrorCode::InvalidArgument,
+                                "could not calculate the wake-up time.",
+                            )
+                            .with_field("when")
+                        })?;
+                    let created =
+                        lock(&self.timers).create_alarm(title, hour, minute, second, seconds)?;
                     (created, seconds)
                 } else {
                     let now = local_date("+%H:%M:%S").ok_or_else(|| {

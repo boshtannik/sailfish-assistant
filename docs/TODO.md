@@ -38,6 +38,13 @@
 - [x] Timers: add `kind`/`alarm_time_seconds`/`created_ms` to `Timer`, parse `type`/`createdDate`/`timeOfDayWithSeconds` in `TimedBackend`, preserve alarm metadata in `MemoryTimerBackend`, enrich all timer JSON with human labels (name+duration / duration / alarm set time), return cancelled timer/label; timer WASM replies use labels only.
 - [x] Runtime timer prompts/matching accept names, durations, alarm times and duplicate order; remove ids/raw seconds from user-facing timer clarification and note delete prompts; add SDK/capability/runtime tests including transcript regression and docs (D-077, EXTENSIONS, README); release 0.1.0-101 verified on phone.
 
+## Live timer remaining time and separate alarms extension (release 0.1.0-102, D-078)
+
+- [x] Make `TimedBackend` derive countdown remaining time from `Tick`/`triggerTime - now` (fallback configured duration), so timer labels show live time left; add deterministic timed parser test.
+- [x] Split wake-up alarms into a separate bundled Rust→WASM `alarms` extension/package (`alarms_wake/list/get/cancel`, template, manifest, `alarms.read`/`alarms.write` permissions, `alarms.*` capabilities); strip wake-up commands/actions/lexicons from `timers`.
+- [x] Filter `TimerStore` domains (`list_timers/get_timer/cancel_timer` vs `list_alarms/get_alarm/cancel_alarm`), isolate runtime timer/alarm reference resolution and clarifications, add `alarm_active`/`alarm_exists` predicates; make all wake-ups (clock and duration) create Sailfish Clock alarms with set-time labels; keep legacy `Wake up` countdown events on the alarms side.
+- [x] Add timer/alarm separation and permission tests, update generator/grammar corpus, seed marker `builtin-wasm-4`, package versions timers v0.9.0 / alarms v0.1.0, docs; release 0.1.0-102 built/installed/verified on phone with 4 WASM extensions.
+
 ## Semantic features and constraints (merged from `experiment/semantic-features`)
 
 Merged into `master` and released in `0.1.0-95`; templates unified into Rust→WASM extension packages in `0.1.0-97`. Runtime matching stays permissive; grammar checks are optional tooling/diagnostics.

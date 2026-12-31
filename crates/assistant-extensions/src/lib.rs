@@ -89,6 +89,11 @@ const BUILTIN_PACKAGES: &[BuiltinPackage] = &[
         manifest: include_str!("../../../extensions/timers/package/extension.toml"),
         wasm: include_bytes!("../../../extensions/timers/package/extension.wasm"),
     },
+    BuiltinPackage {
+        id: "alarms",
+        manifest: include_str!("../../../extensions/alarms/package/extension.toml"),
+        wasm: include_bytes!("../../../extensions/alarms/package/extension.wasm"),
+    },
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -567,6 +572,7 @@ const SUGGESTION_MIN_CONFIDENCE: f64 = 0.50;
 enum PendingMissing {
     NoteId,
     TimerId,
+    AlarmId,
     Body,
     Query,
     Duration,
@@ -612,8 +618,9 @@ enum Clarification {
 }
 
 /// Read-only host predicate provider used during runtime command matching.
-/// Adds `note_exists(id)`, `timer_active(id)`/`timer_exists(id)` to the
-/// built-in and filesystem predicates from `HostPredicateProvider`.
+/// Adds `note_exists(id)`, `timer_active(id)`/`timer_exists(id)` and
+/// `alarm_active(id)`/`alarm_exists(id)` to the built-in and filesystem
+/// predicates from `HostPredicateProvider`.
 struct RuntimePredicateProvider<'a> {
     notes: &'a Mutex<NotesStore>,
     timers: &'a Mutex<TimerStore>,
@@ -630,7 +637,12 @@ impl PredicateProvider for RuntimePredicateProvider<'_> {
             "timer_active" | "timer_exists" => {
                 let id = single_id_argument(name, arguments)?;
                 let timers = lock(self.timers);
-                Ok(Value::Bool(timers.get(TimerIdArgs { id }).is_ok()))
+                Ok(Value::Bool(timers.get_timer(TimerIdArgs { id }).is_ok()))
+            }
+            "alarm_active" | "alarm_exists" => {
+                let id = single_id_argument(name, arguments)?;
+                let timers = lock(self.timers);
+                Ok(Value::Bool(timers.get_alarm(TimerIdArgs { id }).is_ok()))
             }
             other => HostPredicateProvider::default().call(other, arguments),
         }
@@ -1233,8 +1245,11 @@ impl ExtensionRuntime {
             }
             arguments = self.resolve_note_phrase_arguments(arguments);
         }
-        if matches!(action, "timers_cancel" | "timers_get") {
-            arguments = self.resolve_timer_reference_arguments(arguments);
+        if matches!(
+            action,
+            "timers_cancel" | "timers_get" | "alarms_cancel" | "alarms_get"
+        ) {
+            arguments = self.resolve_reference_arguments(arguments, action.starts_with("alarms_"));
         }
         if action == "notes_delete" {
             return self.start_note_delete(&arguments, reply_template);
@@ -1245,7 +1260,7 @@ impl ExtensionRuntime {
         self.execute_action(action, arguments, reply_template)
     }
 
-    fn resolve_timer_reference_arguments(&self, arguments: Value) -> Value {
+    fn resolve_reference_arguments(&self, arguments: Value, is_alarm: bool) -> Value {
         let Some(mut object) = arguments.as_object().cloned() else {
             return arguments;
         };
@@ -1255,41 +1270,62 @@ impl ExtensionRuntime {
             .unwrap_or("")
             .trim()
             .to_lowercase();
-        let contextual = id.is_empty()
-            || matches!(
-                id.as_str(),
-                "it" | "this" | "that" | "timer" | "the timer" | "my timer"
-            );
+        let contextual = if is_alarm {
+            id.is_empty()
+                || matches!(
+                    id.as_str(),
+                    "it" | "this"
+                        | "that"
+                        | "alarm"
+                        | "the alarm"
+                        | "my alarm"
+                        | "wake up alarm"
+                        | "the wake up alarm"
+                        | "wake-up alarm"
+                        | "the wake-up alarm"
+                        | "wakeup alarm"
+                        | "the wakeup alarm"
+                )
+        } else {
+            id.is_empty()
+                || matches!(
+                    id.as_str(),
+                    "it" | "this" | "that" | "timer" | "the timer" | "my timer"
+                )
+        };
+        let entries = if is_alarm {
+            self.alarm_entries()
+        } else {
+            self.timer_entries()
+        };
         if contextual {
-            let timers = self.timer_entries();
-            if timers.len() == 1 {
-                if let Some(timer_id) = timers[0].get("id").and_then(Value::as_str) {
-                    object.insert("id".to_string(), Value::String(timer_id.to_string()));
+            if entries.len() == 1 {
+                if let Some(entry_id) = entries[0].get("id").and_then(Value::as_str) {
+                    object.insert("id".to_string(), Value::String(entry_id.to_string()));
                 }
             } else if !id.is_empty() {
                 object.remove("id");
             }
         } else {
-            let timers = self.timer_entries();
             let raw_id = object
                 .get("id")
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .trim()
                 .to_string();
-            let exact = timers
+            let exact = entries
                 .iter()
-                .any(|timer| timer.get("id").and_then(Value::as_str) == Some(raw_id.as_str()));
+                .any(|entry| entry.get("id").and_then(Value::as_str) == Some(raw_id.as_str()));
             if !exact && !raw_id.is_empty() {
                 let answer = strip_answer_fillers(&raw_id.to_lowercase());
-                let matches: Vec<Value> = timers
+                let matches: Vec<Value> = entries
                     .iter()
-                    .filter(|timer| timer_matches(timer, &answer))
+                    .filter(|entry| timer_matches(entry, &answer))
                     .cloned()
                     .collect();
                 if matches.len() == 1 {
-                    if let Some(timer_id) = matches[0].get("id").and_then(Value::as_str) {
-                        object.insert("id".to_string(), Value::String(timer_id.to_string()));
+                    if let Some(entry_id) = matches[0].get("id").and_then(Value::as_str) {
+                        object.insert("id".to_string(), Value::String(entry_id.to_string()));
                     }
                 }
             }
@@ -1972,6 +2008,22 @@ impl ExtensionRuntime {
                 let pending = make_pending(args, PendingMissing::TimerId, &prompt);
                 Some(Clarification::Ask(pending, prompt))
             }
+            "alarms_get" | "alarms_cancel" if field == Some("id") => {
+                let alarms = self.alarm_entries();
+                if alarms.is_empty() {
+                    return Some(Clarification::Reply(
+                        "There are no active alarms.".to_string(),
+                    ));
+                }
+                let mut args = args;
+                args.remove("id");
+                let prompt = format!(
+                    "Which alarm do you mean? Active alarms: {}. Reply with its set time or title.",
+                    format_timer_choices(&alarms)
+                );
+                let pending = make_pending(args, PendingMissing::AlarmId, &prompt);
+                Some(Clarification::Ask(pending, prompt))
+            }
             "timers_create" if field == Some("duration_seconds") => {
                 let mut args = args;
                 args.remove("duration_seconds");
@@ -1994,7 +2046,7 @@ impl ExtensionRuntime {
                 "I couldn't understand that time. Try: in 2 hours, in 30 minutes, or 2 hours ago."
                     .to_string(),
             )),
-            "timers_wake" if field == Some("when") => Some(Clarification::Reply(
+            "alarms_wake" | "timers_wake" if field == Some("when") => Some(Clarification::Reply(
                 "I couldn't understand that wake-up time. Try: in 40 minutes, in an hour, at 6 am, or at 6 in the evening."
                     .to_string(),
             )),
@@ -2154,7 +2206,12 @@ impl ExtensionRuntime {
                 PendingResolution::Ask(updated, prompt)
             }
             PendingMissing::NoteId => self.resolve_note_id(pending, raw, &normalized),
-            PendingMissing::TimerId => self.resolve_timer_id(pending, raw, &normalized),
+            PendingMissing::TimerId => {
+                self.resolve_domain_id(pending, raw, &normalized, self.timer_entries(), "timer")
+            }
+            PendingMissing::AlarmId => {
+                self.resolve_domain_id(pending, raw, &normalized, self.alarm_entries(), "alarm")
+            }
             PendingMissing::Confirmation => {
                 PendingResolution::Ask(pending.clone(), pending.prompt.clone())
             }
@@ -2383,45 +2440,52 @@ impl ExtensionRuntime {
         }
     }
 
-    fn resolve_timer_id(
+    fn resolve_domain_id(
         &self,
         pending: &PendingClarification,
         raw: &str,
         normalized: &str,
+        entries: Vec<Value>,
+        noun: &str,
     ) -> PendingResolution {
-        let timers = self.timer_entries();
-        if timers.is_empty() {
-            return PendingResolution::Reply("There are no active timers.".to_string());
+        if entries.is_empty() {
+            return PendingResolution::Reply(format!("There are no active {noun}s."));
         }
         let answer = strip_answer_fillers(normalized.to_lowercase().as_str());
-        let chosen = match answer.as_str() {
-            "last timer" | "the last timer" | "last" | "latest" => timers.last().cloned(),
-            "first timer" | "the first timer" | "first" => timers.first().cloned(),
-            _ => {
-                let matches: Vec<Value> = timers
-                    .iter()
-                    .filter(|timer| timer_matches(timer, &answer))
-                    .cloned()
-                    .collect();
-                let matches = filter_timers_by_order(matches, &answer);
-                if matches.len() == 1 {
-                    Some(matches[0].clone())
-                } else if matches.len() > 1 {
-                    let prompt = format!(
-                        "I found several timers: {}. Which one do you mean? Reply with its name, duration, or alarm time.",
-                        format_timer_choices(&matches)
-                    );
-                    let mut updated = pending.clone();
-                    updated.prompt = prompt.clone();
-                    return PendingResolution::Ask(updated, prompt);
-                } else {
-                    None
-                }
+        let last_forms = [format!("last {noun}"), format!("the last {noun}")];
+        let first_forms = [format!("first {noun}"), format!("the first {noun}")];
+        let chosen = if matches!(answer.as_str(), "last" | "latest")
+            || last_forms.iter().any(|form| form == &answer)
+        {
+            entries.last().cloned()
+        } else if matches!(answer.as_str(), "first")
+            || first_forms.iter().any(|form| form == &answer)
+        {
+            entries.first().cloned()
+        } else {
+            let matches: Vec<Value> = entries
+                .iter()
+                .filter(|entry| timer_matches(entry, &answer))
+                .cloned()
+                .collect();
+            let matches = filter_timers_by_order(matches, &answer);
+            if matches.len() == 1 {
+                Some(matches[0].clone())
+            } else if matches.len() > 1 {
+                let prompt = format!(
+                    "I found several {noun}s: {}. Which one do you mean? Reply with its name, duration, or alarm time.",
+                    format_timer_choices(&matches)
+                );
+                let mut updated = pending.clone();
+                updated.prompt = prompt.clone();
+                return PendingResolution::Ask(updated, prompt);
+            } else {
+                None
             }
         };
-        if let Some(timer) = chosen {
-            let Some(id) = timer.get("id").and_then(Value::as_str).map(str::to_string) else {
-                return PendingResolution::Reply("I couldn't read that timer.".to_string());
+        if let Some(entry) = chosen {
+            let Some(id) = entry.get("id").and_then(Value::as_str).map(str::to_string) else {
+                return PendingResolution::Reply(format!("I couldn't read that {noun}."));
             };
             let mut args = pending.arguments.clone();
             args.insert("id".to_string(), Value::String(id));
@@ -2431,8 +2495,8 @@ impl ExtensionRuntime {
             return PendingResolution::NotAnAnswer;
         }
         let prompt = format!(
-            "I couldn't find a timer matching \"{normalized}\". Active timers: {}. Which timer do you mean? Reply with its name, duration, or alarm time.",
-            format_timer_choices(&timers)
+            "I couldn't find a {noun} matching \"{normalized}\". Active {noun}s: {}. Which {noun} do you mean? Reply with its name, duration, or alarm time.",
+            format_timer_choices(&entries)
         );
         let mut updated = pending.clone();
         updated.prompt = prompt.clone();
@@ -2470,7 +2534,7 @@ impl ExtensionRuntime {
     }
 
     fn timer_entries(&self) -> Vec<Value> {
-        let Ok(data) = lock(&self.timers).list() else {
+        let Ok(data) = lock(&self.timers).list_timers() else {
             return Vec::new();
         };
         data.get("timers")
@@ -2478,9 +2542,19 @@ impl ExtensionRuntime {
             .cloned()
             .unwrap_or_default()
     }
+
+    fn alarm_entries(&self) -> Vec<Value> {
+        let Ok(data) = lock(&self.timers).list_alarms() else {
+            return Vec::new();
+        };
+        data.get("alarms")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    }
 }
 
-const BUILTIN_SEED_GENERATION: &str = "builtin-wasm-3";
+const BUILTIN_SEED_GENERATION: &str = "builtin-wasm-4";
 const DELETED_BUILTINS_FILE: &str = ".deleted-builtins";
 
 fn read_deleted_builtins(extensions_dir: &Path) -> BTreeSet<String> {
@@ -2704,7 +2778,7 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 fn is_reserved_builtin_id(id: &str) -> bool {
-    matches!(id, "timers" | "notes" | "time")
+    matches!(id, "timers" | "alarms" | "notes" | "time")
 }
 
 fn validate_extension_policy(
@@ -3547,7 +3621,7 @@ mod tests {
     fn builtin_wasm_packages_are_seeded_and_can_be_deleted() {
         let dir = tempdir().unwrap();
         let mut runtime = test_runtime(dir.path());
-        for id in ["timers", "notes", "time"] {
+        for id in ["timers", "alarms", "notes", "time"] {
             let summary = runtime
                 .summaries()
                 .into_iter()
@@ -3575,6 +3649,7 @@ mod tests {
         assert!(!reloaded.summaries().iter().any(|item| item.id == "time"));
         assert!(reloaded.summaries().iter().any(|item| item.id == "notes"));
         assert!(reloaded.summaries().iter().any(|item| item.id == "timers"));
+        assert!(reloaded.summaries().iter().any(|item| item.id == "alarms"));
         assert!(!dir.path().join("extensions/time").exists());
     }
 
@@ -3590,7 +3665,7 @@ mod tests {
         .unwrap();
         fs::write(extensions.join(".deleted-builtins"), "").unwrap();
         seed_builtin_extensions(&extensions);
-        for id in ["notes", "time", "timers"] {
+        for id in ["notes", "time", "timers", "alarms"] {
             assert!(extensions.join(id).join("extension.toml").is_file());
             assert!(extensions.join(id).join("extension.wasm").is_file());
         }
@@ -3600,7 +3675,7 @@ mod tests {
         );
         assert_eq!(
             fs::read_to_string(extensions.join(".builtin-extensions.seeded")).unwrap(),
-            "builtin-wasm-3"
+            "builtin-wasm-4"
         );
     }
 
@@ -3745,9 +3820,10 @@ mod tests {
         assert!(!extensions.join("notes/commands.en.toml").exists());
         assert!(!extensions.join("time").exists());
         assert!(!extensions.join("timers").exists());
+        assert!(!extensions.join("alarms").exists());
         assert_eq!(
             fs::read_to_string(extensions.join(".deleted-builtins")).unwrap(),
-            "time\ntimers\n"
+            "alarms\ntime\ntimers\n"
         );
         let runtime = test_runtime(dir.path());
         let ids: Vec<String> = runtime
@@ -5354,15 +5430,22 @@ mod tests {
             "\"tea\" (5 minutes)",
             "\"tea\" (10 minutes)",
             "timer for 7 minutes",
-            "wake-up alarm at 06:30",
         ] {
             assert!(listed.contains(expected), "{listed}");
         }
+        assert!(!listed.contains("wake-up alarm"), "{listed}");
         assert!(!listed.contains("timed:"), "{listed}");
         assert!(!listed.contains("300 s"), "{listed}");
         assert!(!listed.contains("id "), "{listed}");
 
-        // Same timer name is disambiguated by human duration.
+        let alarms_listed = runtime.handle_text("alarms").unwrap().reply;
+        assert!(
+            alarms_listed.contains("wake-up alarm at 06:30"),
+            "{alarms_listed}"
+        );
+        assert!(!alarms_listed.contains("\"tea\""), "{alarms_listed}");
+
+        // Same timer name is disambiguated by human duration; alarms stay separate.
         let asked = runtime.handle_text("Stop the timer.").unwrap();
         assert!(
             asked.reply.contains("Which timer do you mean?"),
@@ -5370,7 +5453,7 @@ mod tests {
         );
         assert!(asked.reply.contains("\"tea\" (5 minutes)"), "{asked:?}");
         assert!(asked.reply.contains("\"tea\" (10 minutes)"), "{asked:?}");
-        assert!(asked.reply.contains("wake-up alarm at 06:30"), "{asked:?}");
+        assert!(!asked.reply.contains("wake-up alarm"), "{asked:?}");
         assert!(!asked.reply.contains("timed:"), "{asked:?}");
         assert!(!asked.reply.contains("300 s"), "{asked:?}");
         let cancelled = runtime.handle_text("5 minutes").unwrap();
@@ -5384,23 +5467,20 @@ mod tests {
         let cancelled = runtime.handle_text("10 minutes").unwrap();
         assert_eq!(cancelled.reply, "Timer cancelled: \"tea\" (10 minutes).");
 
-        // Nameless timer is identified by duration.
-        let asked = runtime.handle_text("Stop the timer.").unwrap();
-        assert!(asked.reply.contains("timer for 7 minutes"), "{asked:?}");
-        let cancelled = runtime.handle_text("7 minutes").unwrap();
+        // Only the nameless 7-minute timer remains, so it cancels directly.
+        let cancelled = runtime.handle_text("Stop the timer.").unwrap();
         assert_eq!(cancelled.reply, "Timer cancelled: timer for 7 minutes.");
 
-        // Add another timer, then answer alarm clarification by its set time.
-        runtime.handle_text("set a timer for 2 minutes").unwrap();
-        let asked = runtime.handle_text("Stop the timer.").unwrap();
-        assert!(asked.reply.contains("wake-up alarm at 06:30"), "{asked:?}");
-        assert!(asked.reply.contains("timer for 2 minutes"), "{asked:?}");
-        let cancelled = runtime.handle_text("6:30 am").unwrap();
-        assert_eq!(cancelled.reply, "Timer cancelled: wake-up alarm at 06:30.");
-
-        // Single remaining timer cancels directly without clarification.
-        let cancelled = runtime.handle_text("Stop the timer.").unwrap();
-        assert_eq!(cancelled.reply, "Timer cancelled: timer for 2 minutes.");
+        // Only one alarm exists, so alarm cancel works directly without listing timers.
+        let cancelled_alarm = runtime.handle_text("cancel the alarm").unwrap();
+        assert_eq!(
+            cancelled_alarm.reply,
+            "Alarm cancelled: wake-up alarm at 06:30."
+        );
+        assert_eq!(
+            runtime.handle_text("alarms").unwrap().reply,
+            "No active alarms."
+        );
     }
 
     #[test]
@@ -5426,19 +5506,75 @@ mod tests {
         for expected in [
             "timer for 7 minutes",
             "timer for 5 minutes",
-            "wake-up alarm at 10:00",
             "timer for 10 seconds",
             "timer for 1 minute 10 seconds",
             "timer for 1 minute 20 seconds",
         ] {
             assert!(asked.reply.contains(expected), "{asked:?}");
         }
+        assert!(!asked.reply.contains("wake-up alarm"), "{asked:?}");
         assert!(!asked.reply.contains("timed:"), "{asked:?}");
         assert!(!asked.reply.contains("420 s"), "{asked:?}");
         assert!(!asked.reply.contains("300 s"), "{asked:?}");
         assert!(!asked.reply.contains("36000"), "{asked:?}");
         assert!(!asked.reply.contains("(10 s"), "{asked:?}");
         runtime.handle_text("cancel").unwrap();
+
+        let alarms = runtime.handle_text("wake up alarms").unwrap();
+        assert!(
+            alarms.reply.contains("wake-up alarm at 10:00"),
+            "{alarms:?}"
+        );
+        assert!(!alarms.reply.contains("timer for"), "{alarms:?}");
+        let cancelled = runtime.handle_text("cancel the alarm").unwrap();
+        assert_eq!(cancelled.reply, "Alarm cancelled: wake-up alarm at 10:00.");
+    }
+
+    #[test]
+    fn wake_alarms_have_their_own_extension_and_clarify_only_among_alarms() {
+        let dir = tempdir().unwrap();
+        let mut runtime = test_runtime(dir.path());
+        runtime
+            .handle_text("set a timer for 5 minutes to tea")
+            .unwrap();
+        runtime.handle_text("wake me up at 6:30 am").unwrap();
+        runtime.handle_text("wake me up at 7:00 am").unwrap();
+
+        assert_eq!(
+            runtime.handle_text("timers").unwrap().reply,
+            "- \"tea\" (5 minutes)"
+        );
+        let alarms = runtime.handle_text("alarms").unwrap().reply;
+        assert!(alarms.contains("wake-up alarm at 06:30"), "{alarms}");
+        assert!(alarms.contains("wake-up alarm at 07:00"), "{alarms}");
+        assert!(!alarms.contains("tea"), "{alarms}");
+
+        let asked = runtime.handle_text("cancel the alarm").unwrap();
+        assert!(
+            asked.reply.contains("Which alarm do you mean?"),
+            "{asked:?}"
+        );
+        assert!(asked.reply.contains("wake-up alarm at 06:30"), "{asked:?}");
+        assert!(asked.reply.contains("wake-up alarm at 07:00"), "{asked:?}");
+        assert!(!asked.reply.contains("tea"), "{asked:?}");
+        let cancelled = runtime.handle_text("6:30 am").unwrap();
+        assert_eq!(cancelled.reply, "Alarm cancelled: wake-up alarm at 06:30.");
+        let remaining = runtime.handle_text("alarms").unwrap().reply;
+        assert!(remaining.contains("wake-up alarm at 07:00"), "{remaining}");
+        assert!(!remaining.contains("06:30"), "{remaining}");
+
+        let got = runtime.handle_text("alarm get 7:00").unwrap();
+        assert_eq!(got.reply, "Alarm: wake-up alarm at 07:00.");
+        let cancelled = runtime.handle_text("cancel alarm 7:00").unwrap();
+        assert_eq!(cancelled.reply, "Alarm cancelled: wake-up alarm at 07:00.");
+        assert_eq!(
+            runtime.handle_text("alarms").unwrap().reply,
+            "No active alarms."
+        );
+        assert_eq!(
+            runtime.handle_text("timers").unwrap().reply,
+            "- \"tea\" (5 minutes)"
+        );
     }
 
     #[test]
@@ -5576,6 +5712,35 @@ mod tests {
         assert!(result.ok, "{:?}", result.error);
         assert!(result.data.unwrap()["time"].as_str().is_some());
 
+        let alarms_wasm = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../extensions/alarms/package/extension.wasm");
+        let mut denied_alarms =
+            WasmExtension::load(&alarms_wasm, Some(services.clone()), "alarms", &[]).unwrap();
+        let result = denied_alarms.invoke("alarms_list", json!({}));
+        assert_eq!(result.error.unwrap().code, ErrorCode::PermissionDenied);
+        let mut allowed_alarms = WasmExtension::load(
+            &alarms_wasm,
+            Some(services.clone()),
+            "alarms",
+            &["alarms.read".to_string(), "alarms.write".to_string()],
+        )
+        .unwrap();
+        let listed = allowed_alarms.invoke("alarms_list", json!({}));
+        assert!(listed.ok, "{:?}", listed.error);
+        assert_eq!(
+            listed.data.unwrap()["message"].as_str().unwrap(),
+            "No active alarms."
+        );
+        let woke = allowed_alarms.invoke(
+            "alarms_wake",
+            json!({"when": "in 5 minutes", "title": "Wake up"}),
+        );
+        assert!(woke.ok, "{:?}", woke.error);
+        let woke_message = woke.data.unwrap()["message"].as_str().unwrap().to_string();
+        assert!(
+            woke_message.starts_with("Wake-up alarm set for "),
+            "{woke_message}"
+        );
         let mut allowed = WasmExtension::load(
             &notes_wasm,
             Some(services),

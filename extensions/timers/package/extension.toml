@@ -1,12 +1,11 @@
 id = "timers"
 name = "Timers"
-version = "0.8.0"
-description = "English timer and wake-up alarm commands: create, wake at clock/relative time, list/cancel/get with human name+duration or alarm-time labels."
+version = "0.9.0"
+description = "English countdown timer commands: create, list, get, cancel with human name+duration labels; wake-up alarms live in the separate alarms extension."
 runtime = "wasm"
 entry = "extension.wasm"
 actions = [
   "timers_create",
-  "timers_wake",
   "timers_list",
   "timers_get",
   "timers_cancel",

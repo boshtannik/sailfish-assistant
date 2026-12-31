@@ -519,14 +519,12 @@ mod tests {
         let sentences = generate_constrained_sentences(&source).unwrap();
         let lines: Vec<String> = sentences.iter().map(|s| s.text.clone()).collect();
         assert!(lines.iter().any(|line| line == "set a timer for 5 minutes"));
-        assert!(lines.iter().any(|line| line == "set an alarm in 5 minutes"));
         assert!(lines.iter().any(|line| line == "show me the timers"));
         assert!(lines.iter().any(|line| line == "stop the timer"));
         assert!(!lines
             .iter()
             .any(|line| line == "set timer for 5 minutes to"));
         assert!(!lines.iter().any(|line| line.contains("set an timer")));
-        assert!(!lines.iter().any(|line| line.contains("set a alarm")));
         assert!(!lines.iter().any(|line| line.contains("all timer ")));
         assert!(!lines.iter().any(|line| line.contains("what are a timer")));
         assert!(!lines.iter().any(|line| line.contains(" did ")));
@@ -534,10 +532,22 @@ mod tests {
         assert!(!lines
             .iter()
             .any(|line| line.starts_with("print ") && line.contains(" timers")));
-        assert!(!lines.iter().any(|line| line.contains("wake up until")));
-        assert!(!lines.iter().any(|line| line.contains("set alarm on")));
         assert!(!lines.iter().any(|line| line.contains("delete every timer")));
         assert!(!lines.iter().any(|line| line.contains("launch a timer")));
+    }
+
+    #[test]
+    fn alarm_generation_filters_ungrammatical_combinations() {
+        let source = extension_alarms::template_json();
+        let sentences = generate_constrained_sentences(&source).unwrap();
+        let lines: Vec<String> = sentences.iter().map(|s| s.text.clone()).collect();
+        assert!(lines.iter().any(|line| line == "set an alarm in 5 minutes"));
+        assert!(lines.iter().any(|line| line == "show me the alarms"));
+        assert!(lines.iter().any(|line| line == "cancel the alarm"));
+        assert!(!lines.iter().any(|line| line.contains("set a alarm")));
+        assert!(!lines.iter().any(|line| line.contains("wake up until")));
+        assert!(!lines.iter().any(|line| line.contains("set alarm on")));
+        assert!(!lines.iter().any(|line| line.contains("all alarm ")));
     }
 
     #[test]

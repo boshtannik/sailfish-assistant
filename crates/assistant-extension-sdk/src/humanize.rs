@@ -116,7 +116,8 @@ fn is_generic_timer_title(title: &str) -> bool {
     )
 }
 
-fn is_wake_title(title: &str) -> bool {
+/// Whether a title is the default wake-up/alarm naming.
+pub fn is_wakeup_title(title: &str) -> bool {
     matches!(
         title.trim().to_lowercase().as_str(),
         "wake up" | "wakeup" | "wake-up" | "wake up alarm" | "wake-up alarm"
@@ -138,17 +139,17 @@ pub fn timer_label(timer: &Value) -> String {
     if timer_is_alarm(timer) {
         if let Some(seconds_of_day) = timer_alarm_time_seconds(timer) {
             let clock = format_clock_time_seconds(seconds_of_day);
-            if title_is_meaningful(title) && !is_wake_title(title) {
+            if title_is_meaningful(title) && !is_wakeup_title(title) {
                 return format!("wake-up alarm \"{title}\" at {clock}");
             }
             return format!("wake-up alarm at {clock}");
         }
-        if title_is_meaningful(title) && !is_wake_title(title) {
+        if title_is_meaningful(title) && !is_wakeup_title(title) {
             return format!("wake-up alarm \"{title}\" for {duration}");
         }
         return format!("wake-up alarm for {duration}");
     }
-    if is_wake_title(title) {
+    if is_wakeup_title(title) {
         return format!("wake-up alarm for {duration}");
     }
     if title_is_meaningful(title) && !is_generic_timer_title(title) {

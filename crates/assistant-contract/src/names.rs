@@ -7,6 +7,10 @@ pub enum Permission {
     TimersRead,
     #[serde(rename = "timers.write")]
     TimersWrite,
+    #[serde(rename = "alarms.read")]
+    AlarmsRead,
+    #[serde(rename = "alarms.write")]
+    AlarmsWrite,
     #[serde(rename = "notes.read")]
     NotesRead,
     #[serde(rename = "notes.write")]
@@ -16,9 +20,11 @@ pub enum Permission {
 }
 
 impl Permission {
-    pub const ALL: [Permission; 5] = [
+    pub const ALL: [Permission; 7] = [
         Permission::TimersRead,
         Permission::TimersWrite,
+        Permission::AlarmsRead,
+        Permission::AlarmsWrite,
         Permission::NotesRead,
         Permission::NotesWrite,
         Permission::SystemRead,
@@ -28,6 +34,8 @@ impl Permission {
         match self {
             Permission::TimersRead => "timers.read",
             Permission::TimersWrite => "timers.write",
+            Permission::AlarmsRead => "alarms.read",
+            Permission::AlarmsWrite => "alarms.write",
             Permission::NotesRead => "notes.read",
             Permission::NotesWrite => "notes.write",
             Permission::SystemRead => "system.read",
@@ -38,6 +46,8 @@ impl Permission {
         match value {
             "timers.read" => Some(Permission::TimersRead),
             "timers.write" => Some(Permission::TimersWrite),
+            "alarms.read" => Some(Permission::AlarmsRead),
+            "alarms.write" => Some(Permission::AlarmsWrite),
             "notes.read" => Some(Permission::NotesRead),
             "notes.write" => Some(Permission::NotesWrite),
             "system.read" => Some(Permission::SystemRead),
@@ -46,7 +56,10 @@ impl Permission {
     }
 
     pub const fn is_write(self) -> bool {
-        matches!(self, Permission::TimersWrite | Permission::NotesWrite)
+        matches!(
+            self,
+            Permission::TimersWrite | Permission::AlarmsWrite | Permission::NotesWrite
+        )
     }
 }
 

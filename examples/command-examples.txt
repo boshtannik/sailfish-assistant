@@ -3,6 +3,8 @@ set a timer for 5 minutes
 set a timer for 10 seconds for a tea
 wake me up at 6 in the evening
 eliminate this timer
+cancel the alarm
+wake up alarms
 show me all timers
 stop the timer
 write a note to buy bread

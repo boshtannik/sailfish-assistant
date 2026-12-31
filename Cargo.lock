@@ -157,6 +157,7 @@ dependencies = [
  "assistant-capabilities",
  "assistant-contract",
  "assistant-extension-sdk",
+ "extension-alarms",
  "extension-timers",
  "serde",
  "serde_json",
@@ -803,6 +804,14 @@ dependencies = [
  "assistant-wasm-sdk",
  "schemars",
  "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "extension-alarms"
+version = "0.1.0"
+dependencies = [
+ "assistant-extension-sdk",
  "serde_json",
 ]
 

@@ -56,6 +56,8 @@ fn permission_path(value: &str) -> syn::Result<proc_macro2::TokenStream> {
     match Permission::parse(value) {
         Some(Permission::TimersRead) => Ok(quote!(::assistant_wasm_sdk::Permission::TimersRead)),
         Some(Permission::TimersWrite) => Ok(quote!(::assistant_wasm_sdk::Permission::TimersWrite)),
+        Some(Permission::AlarmsRead) => Ok(quote!(::assistant_wasm_sdk::Permission::AlarmsRead)),
+        Some(Permission::AlarmsWrite) => Ok(quote!(::assistant_wasm_sdk::Permission::AlarmsWrite)),
         Some(Permission::NotesRead) => Ok(quote!(::assistant_wasm_sdk::Permission::NotesRead)),
         Some(Permission::NotesWrite) => Ok(quote!(::assistant_wasm_sdk::Permission::NotesWrite)),
         Some(Permission::SystemRead) => Ok(quote!(::assistant_wasm_sdk::Permission::SystemRead)),

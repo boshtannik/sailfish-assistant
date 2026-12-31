@@ -310,8 +310,9 @@ fn host_capability(
                     | "notes.delete"
                     | "notes.remove_text"
                     | "timers.create"
-                    | "timers.wake"
                     | "timers.cancel"
+                    | "alarms.wake"
+                    | "alarms.cancel"
             );
             if writes && (out_cap as usize) < MIN_WRITE_RESPONSE_CAPACITY {
                 return -2;

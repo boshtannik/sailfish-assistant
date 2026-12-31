@@ -6,14 +6,12 @@ use assistant_extension_sdk::{
 pub const BUILTIN_TIMERS_ID: &str = "timers";
 pub const TIMER_CREATE: &str = "timer_create";
 pub const TIMER_COMPACT: &str = "timer_compact";
-pub const WAKE_UP: &str = "wake_up";
 pub const TIMER_LIST: &str = "timer_list";
 pub const TIMER_CANCEL_CURRENT: &str = "timer_cancel_current";
 pub const TIMER_CANCEL: &str = "timer_cancel";
 pub const TIMER_GET: &str = "timer_get";
 
 pub const ACTION_TIMERS_CREATE: &str = "timers_create";
-pub const ACTION_TIMERS_WAKE: &str = "timers_wake";
 pub const ACTION_TIMERS_LIST: &str = "timers_list";
 pub const ACTION_TIMERS_CANCEL: &str = "timers_cancel";
 pub const ACTION_TIMERS_GET: &str = "timers_get";
@@ -21,16 +19,6 @@ pub const ACTION_TIMERS_GET: &str = "timers_get";
 const REMIND_PHRASES: &[&str] = &["remind me", "alert me", "notify me"];
 const TIMER_NOUNS: &[&str] = &["timer", "timers"];
 const TIMER_STATES: &[&str] = &["available", "active", "running", "there"];
-const ALARM_PHRASES: &[&str] = &[
-    "wake me up",
-    "wake me",
-    "wake up",
-    "wakeup",
-    "set [@article] alarm",
-    "set [@article] wake up alarm",
-    "set [@article] wakeup alarm",
-    "alarm",
-];
 
 const MACRO_TIMER_QUESTION: &str =
     "@wh_choice [did] [@quantifier_all] [@article|@ownership|@demonstrative] @timer_noun are [@timer_state]";
@@ -42,11 +30,6 @@ const PATTERNS_TIMER_CREATE: &[&str] = &[
     "timer for {duration:duration} [@timer_title]",
 ];
 const PATTERNS_TIMER_COMPACT: &[&str] = &["timer {seconds:number} {title:rest}"];
-const PATTERNS_WAKE_UP: &[&str] = &[
-    "@alarm_phrase [@prep_time] {when:duration}",
-    "@alarm_phrase [@prep_time] {when:clock}",
-    "@alarm_phrase [@prep_time] {when:rest}",
-];
 const PATTERNS_TIMER_LIST: &[&str] = &[
     "timers",
     "@verb_show [me] [@quantifier_all] [@article|@ownership|@demonstrative] @timer_noun",
@@ -73,7 +56,6 @@ const PATTERNS_TIMER_GET: &[&str] = &[
 ];
 
 const REPLY_TIMER_CREATE: &str = "{result.message}";
-const REPLY_WAKE_UP: &str = "{result.message}";
 const REPLY_MESSAGE: &str = "{result.message}";
 
 pub fn timers_template() -> RulePackSpec {
@@ -81,13 +63,10 @@ pub fn timers_template() -> RulePackSpec {
         .lexicon("remind_phrase", REMIND_PHRASES)
         .lexicon("timer_noun", TIMER_NOUNS)
         .lexicon("timer_state", TIMER_STATES)
-        .lexicon("alarm_phrase", ALARM_PHRASES)
         .macro_("timer_question", MACRO_TIMER_QUESTION)
         .macro_("timer_title", MACRO_TIMER_TITLE)
         .feature("timer", inanimate_number(Number::Singular, false))
         .feature("timers", inanimate_number(Number::Plural, false))
-        .feature("alarm", inanimate_number(Number::Singular, true))
-        .feature("alarms", inanimate_number(Number::Plural, true))
         .command(
             CommandBuilder::new(TIMER_CREATE, ACTION_TIMERS_CREATE)
                 .patterns(PATTERNS_TIMER_CREATE)
@@ -102,12 +81,6 @@ pub fn timers_template() -> RulePackSpec {
                 .patterns(PATTERNS_TIMER_COMPACT)
                 .arguments(&[("duration_seconds", "{seconds}"), ("title", "{title}")])
                 .reply(REPLY_TIMER_CREATE),
-        )
-        .command(
-            CommandBuilder::new(WAKE_UP, ACTION_TIMERS_WAKE)
-                .patterns(PATTERNS_WAKE_UP)
-                .arguments(&[("when", "{when}"), ("title", "Wake up")])
-                .reply(REPLY_WAKE_UP),
         )
         .command(
             CommandBuilder::new(TIMER_LIST, ACTION_TIMERS_LIST)

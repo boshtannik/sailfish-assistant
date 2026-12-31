@@ -183,16 +183,42 @@ fn timed_backend_create_list_get_cancel() {
     assert_eq!(alarm["timer"]["alarm_time_seconds"], 23400);
     assert_eq!(alarm["timer"]["label"], "wake-up alarm at 06:30");
 
-    let listed_alarm = data(store.list());
-    let alarms = listed_alarm["timers"].as_array().unwrap();
+    let all = data(store.list());
+    assert_eq!(all["timers"].as_array().unwrap().len(), 1);
+    let alarms_only = data(store.list_alarms());
+    let alarms = alarms_only["alarms"].as_array().unwrap();
     assert_eq!(alarms.len(), 1);
     assert_eq!(alarms[0]["kind"], "alarm");
     assert_eq!(alarms[0]["alarm_time_seconds"], 23400);
     assert_eq!(alarms[0]["label"], "wake-up alarm at 06:30");
-
-    let cancelled_alarm = data(store.cancel(TimerIdArgs {
-        id: alarm["timer"]["id"].as_str().unwrap().to_string(),
+    assert!(data(store.list_timers())["timers"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    let alarm_id = alarm["timer"]["id"].as_str().unwrap().to_string();
+    assert_eq!(
+        store
+            .get_timer(TimerIdArgs {
+                id: alarm_id.clone()
+            })
+            .unwrap_err()
+            .code,
+        ErrorCode::NotFound
+    );
+    assert_eq!(
+        store
+            .cancel_timer(TimerIdArgs {
+                id: alarm_id.clone()
+            })
+            .unwrap_err()
+            .code,
+        ErrorCode::NotFound
+    );
+    let got = data(store.get_alarm(TimerIdArgs {
+        id: alarm_id.clone(),
     }));
+    assert_eq!(got["alarm"]["label"], "wake-up alarm at 06:30");
+    let cancelled_alarm = data(store.cancel_alarm(TimerIdArgs { id: alarm_id }));
     assert_eq!(cancelled_alarm["label"], "wake-up alarm at 06:30");
     let state = state.lock().unwrap();
     let alarm_call = state

@@ -75,6 +75,8 @@ Capability names and required permissions:
 |---|---|
 | `timers.create`, `timers.cancel` | `timers.write` |
 | `timers.list`, `timers.get` | `timers.read` |
+| `alarms.wake`, `alarms.cancel` | `alarms.write` |
+| `alarms.list`, `alarms.get` | `alarms.read` |
 | `notes.create`, `notes.append` | `notes.write` |
 | `notes.list`, `notes.search`, `notes.get` | `notes.read` |
 

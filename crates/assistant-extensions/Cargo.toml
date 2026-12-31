@@ -17,4 +17,5 @@ wasmi.workspace = true
 
 [dev-dependencies]
 extension-timers = { path = "../../extensions/timers" }
+extension-alarms = { path = "../../extensions/alarms" }
 tempfile.workspace = true

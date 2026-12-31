@@ -368,6 +368,17 @@ pub fn local_time_plus(now_hms: &str, offset_seconds: i64) -> Option<String> {
     Some(format_hm(now + offset_seconds))
 }
 
+/// Add a positive offset to a local `HH:MM:SS` time and return `(hour, minute, second)`.
+pub fn local_hms_plus(now_hms: &str, offset_seconds: u64) -> Option<(u32, u32, u32)> {
+    let now = parse_hms(now_hms)?;
+    let total = (now + offset_seconds as i64).rem_euclid(24 * 3600);
+    Some((
+        (total / 3600) as u32,
+        ((total % 3600) / 60) as u32,
+        (total % 60) as u32,
+    ))
+}
+
 struct ClockTime {
     hour: u32,
     minute: u32,

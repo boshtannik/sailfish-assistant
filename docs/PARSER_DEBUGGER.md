@@ -211,6 +211,7 @@ printf 'set a timer for 5 minutes\nset a timer for\n' | rulesc trace extensions/
 rulesc tui \
   --examples examples/command-examples.txt \
   --template extensions/timers/package \
+  --template extensions/alarms/package \
   --template extensions/notes/package \
   --template extensions/time/package
 ```

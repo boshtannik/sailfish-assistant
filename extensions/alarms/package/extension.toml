@@ -1,0 +1,13 @@
+id = "alarms"
+name = "Wake-up Alarms"
+version = "0.1.0"
+description = "English wake-up alarm commands: set at clock/relative time, list, get, cancel; separate package from countdown timers."
+runtime = "wasm"
+entry = "extension.wasm"
+actions = [
+  "alarms_wake",
+  "alarms_list",
+  "alarms_get",
+  "alarms_cancel",
+]
+permissions = ["alarms.read", "alarms.write"]

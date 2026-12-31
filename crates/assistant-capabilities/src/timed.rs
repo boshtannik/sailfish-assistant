@@ -16,6 +16,7 @@ const APPLICATION_ATTR: &str = "APPLICATION";
 const CREATOR_ATTR: &str = "creator";
 const TITLE_ATTR: &str = "TITLE";
 const TIME_OF_DAY_ATTR: &str = "timeOfDayWithSeconds";
+const TRIGGER_TIME_ATTR: &str = "triggerTime";
 const EVENT_TYPE_ATTR: &str = "type";
 const CREATED_DATE_ATTR: &str = "createdDate";
 const COOKIE_LINE_PREFIX: &str = "Cookie ";
@@ -330,6 +331,10 @@ fn validate_event_title(title: &str) -> Result<(), ToolError> {
 }
 
 fn parse_timed_info(output: &str, creator: &str) -> Vec<Timer> {
+    parse_timed_info_at(output, creator, now_epoch_secs())
+}
+
+fn parse_timed_info_at(output: &str, creator: &str, now_secs: u64) -> Vec<Timer> {
     #[derive(Default)]
     struct Block {
         cookie: Option<String>,
@@ -338,10 +343,11 @@ fn parse_timed_info(output: &str, creator: &str) -> Vec<Timer> {
         title: Option<String>,
         remaining: Option<u64>,
         time_of_day: Option<u64>,
+        trigger_time: Option<u64>,
         event_type: Option<String>,
         created_ms: Option<u64>,
     }
-    fn flush(block: Block, creator: &str, out: &mut Vec<Timer>) {
+    fn flush(block: Block, creator: &str, now_secs: u64, out: &mut Vec<Timer>) {
         let Some(cookie) = block.cookie else {
             return;
         };
@@ -363,10 +369,23 @@ fn parse_timed_info(output: &str, creator: &str) -> Vec<Timer> {
         } else {
             None
         };
+        let duration_seconds = if kind == TIMER_KIND_ALARM {
+            block.remaining.or(block.time_of_day).unwrap_or(0)
+        } else {
+            block
+                .remaining
+                .or_else(|| {
+                    block
+                        .trigger_time
+                        .map(|trigger| trigger.saturating_sub(now_secs))
+                })
+                .or(block.time_of_day)
+                .unwrap_or(0)
+        };
         out.push(Timer {
             id: format!("{TIMED_ID_PREFIX}{cookie}"),
             title,
-            duration_seconds: block.remaining.or(block.time_of_day).unwrap_or(0),
+            duration_seconds,
             state: "active".to_string(),
             kind: kind.to_string(),
             alarm_time_seconds,
@@ -379,7 +398,7 @@ fn parse_timed_info(output: &str, creator: &str) -> Vec<Timer> {
     for line in output.lines() {
         let trimmed = line.trim();
         if let Some(cookie) = trimmed.strip_prefix(COOKIE_LINE_PREFIX) {
-            flush(block, creator, &mut out);
+            flush(block, creator, now_secs, &mut out);
             block = Block {
                 cookie: Some(cookie.trim().to_string()),
                 ..Block::default()
@@ -393,6 +412,8 @@ fn parse_timed_info(output: &str, creator: &str) -> Vec<Timer> {
                 block.title = Some(value);
             } else if let Some(value) = attribute_value(trimmed, TIME_OF_DAY_ATTR) {
                 block.time_of_day = value.parse::<u64>().ok();
+            } else if let Some(value) = attribute_value(trimmed, TRIGGER_TIME_ATTR) {
+                block.trigger_time = value.parse::<u64>().ok();
             } else if let Some(value) = attribute_value(trimmed, EVENT_TYPE_ATTR) {
                 block.event_type = Some(value);
             } else if let Some(value) = attribute_value(trimmed, CREATED_DATE_ATTR) {
@@ -407,7 +428,7 @@ fn parse_timed_info(output: &str, creator: &str) -> Vec<Timer> {
             }
         }
     }
-    flush(block, creator, &mut out);
+    flush(block, creator, now_secs, &mut out);
     out
 }
 
@@ -417,4 +438,42 @@ fn attribute_value(line: &str, key: &str) -> Option<String> {
     let rest = rest.strip_prefix('\'')?;
     let value = rest.strip_suffix('\'')?;
     Some(value.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_uses_running_remaining_time_from_trigger_time() {
+        let output = "Cookie 249
+  APPLICATION = 'nemoalarms'
+  TITLE = 'Timer'
+  createdDate = '1798574566209'
+  creator = 'sailfish_assistant'
+  timeOfDayWithSeconds = '420'
+  triggerTime = '1000'
+  type = 'countdown'
+  Tick: 0 (inactive)
+
+Cookie 251
+  APPLICATION = 'nemoalarms'
+  TITLE = 'Wake up'
+  createdDate = '1798585294291'
+  creator = 'sailfish_assistant'
+  timeOfDayWithSeconds = '36000'
+  type = 'clock'
+  Tick: 0 (inactive)
+";
+        let timers = parse_timed_info_at(output, "sailfish_assistant", 910);
+        assert_eq!(timers.len(), 2);
+        assert_eq!(timers[0].duration_seconds, 90);
+        assert_eq!(timers[0].kind, TIMER_KIND_COUNTDOWN);
+        assert_eq!(timers[1].kind, TIMER_KIND_ALARM);
+        assert_eq!(timers[1].alarm_time_seconds, Some(36000));
+        assert_eq!(timers[1].duration_seconds, 36000);
+
+        let expired = parse_timed_info_at(output, "sailfish_assistant", 1000);
+        assert_eq!(expired[0].duration_seconds, 0);
+    }
 }
