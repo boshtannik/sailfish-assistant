@@ -2738,7 +2738,7 @@ impl ExtensionRuntime {
     }
 }
 
-const BUILTIN_SEED_GENERATION: &str = "builtin-wasm-6";
+const BUILTIN_SEED_GENERATION: &str = "builtin-wasm-7";
 const DELETED_BUILTINS_FILE: &str = ".deleted-builtins";
 
 fn read_deleted_builtins(extensions_dir: &Path) -> BTreeSet<String> {
@@ -3921,7 +3921,7 @@ mod tests {
         );
         assert_eq!(
             fs::read_to_string(extensions.join(".builtin-extensions.seeded")).unwrap(),
-            "builtin-wasm-6"
+            "builtin-wasm-7"
         );
     }
 
@@ -5185,13 +5185,61 @@ mod tests {
     }
 
     #[test]
-    fn title_before_timer_noun_creates_titled_timer() {
+    fn make_me_a_timer_uses_default_title() {
         let dir = tempdir().unwrap();
         let mut runtime = test_runtime(dir.path());
-        let natural = runtime
-            .handle_text("set the pasta timer for 5 minutes.")
+        let result = runtime
+            .handle_text("Make me a timer for 20 seconds.")
             .unwrap();
-        assert_eq!(natural.reply, "Timer set: \"pasta\" (5 minutes).");
+        assert_eq!(result.reply, "Timer set for 20 seconds.");
+        assert_eq!(
+            runtime.handle_text("timers").unwrap().reply,
+            "- timer for 20 seconds"
+        );
+    }
+
+    #[test]
+    fn set_me_a_timer_uses_default_title() {
+        let dir = tempdir().unwrap();
+        let mut runtime = test_runtime(dir.path());
+        let result = runtime
+            .handle_text("set me a timer for 20 seconds.")
+            .unwrap();
+        assert_eq!(result.reply, "Timer set for 20 seconds.");
+        assert_eq!(
+            runtime.handle_text("timers").unwrap().reply,
+            "- timer for 20 seconds"
+        );
+    }
+
+    #[test]
+    fn wake_up_phrase_with_trailing_title_still_parses_exactly() {
+        let dir = tempdir().unwrap();
+        let mut runtime = test_runtime(dir.path());
+        let result = runtime
+            .handle_text("wake me up in 2 minutes to drink a coffee.")
+            .unwrap();
+        assert!(
+            result
+                .reply
+                .contains("Wake-up alarm \"drink a coffee\" set for "),
+            "{result:?}"
+        );
+        assert!(result.reply.contains("(in 2 minutes)"), "{result:?}");
+    }
+
+    #[test]
+    fn set_me_an_alarm_uses_default_title() {
+        let dir = tempdir().unwrap();
+        let mut runtime = test_runtime(dir.path());
+        let result = runtime
+            .handle_text("set me an alarm in 2 minutes.")
+            .unwrap();
+        assert!(
+            result.reply.starts_with("Wake-up alarm set for "),
+            "{result:?}"
+        );
+        assert!(result.reply.contains("(in 2 minutes)"), "{result:?}");
     }
 
     #[test]

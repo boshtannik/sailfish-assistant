@@ -495,7 +495,7 @@ Chronological decision log for the new Sailfish Assistant project. Status values
 - **Why:** Provides the agreed seam, safety properties and benchmark harness without risking the proven parser-first app behavior; makes the next model/prompt decision data-driven rather than speculative.
 
 ## D-083 — Timer titles between “timer” and “for <duration>”
-- **Status:** Accepted (implemented; release `0.1.0-107`; timers v0.9.1, seed marker `builtin-wasm-6`)
+- **Status:** Accepted, title-before-`timer` pattern removed by D-084 (implemented release `0.1.0-107`; timers v0.9.1, seed marker `builtin-wasm-6`)
 - **Context:** The latest phone usage log ended with `set the timer pizza for 5 minutes,` showing `Did I understand you right? ... timer create (duration_seconds=300, title=Timer) (89% confident)` because the timer template only accepted a title after the duration (`... for 5 minutes to/for/about tea`) and treated `pizza` as an extra token. The request was to update the timer template according to that failed attempt.
 - **Decision:**
   1. Add timer-create patterns that accept a title between `timer` and `for {duration}` (`{title:rest}` capture before the duration) and before `timer` for natural phrasing:
@@ -504,3 +504,14 @@ Chronological decision log for the new Sailfish Assistant project. Status values
   2. `set the timer pizza for 5 minutes,` now matches `timer_create` exactly (100% confidence, no clarification) with `duration_seconds=300` and title `pizza`; `set the pasta timer for 5 minutes.` also captures title `pasta`.
   3. Add separate parser and runtime test functions for each new example (the usage-log sentence and natural title-before-timer variant); bump timers package to v0.9.1 and seed marker to `builtin-wasm-6`; rebuild WASM packages. Workspace 187 tests passing, clippy/fmt clean.
 - **Why:** Titles are a core timer identifier and users naturally place the name before the duration; the existing suffix-only title grammar forced a misleading confirmation and lost the user's title.
+
+## D-084 — Remove unsafe title-before-timer swap pattern; handle “me/us” recipients
+- **Status:** Accepted (implemented; release `0.1.0-108`; timers v0.9.2, alarms v0.1.2, seed marker `builtin-wasm-7`)
+- **Context:** After release 107, the phone log showed `Make me a timer for 20 seconds.` and `set me a timer for 20 seconds.` creating timers titled `me a` instead of the default `Timer`. The added swap-order pattern `@verb_schedule [@article] {title:rest} timer for {duration:duration}` treated the indirect-object recipient and article as a title. The user also asked to check `wake me up...`: the old failure `wake me up in 2 minutes to drink a coffee.` (14:00 alarm) predates release 104's `alarm_title` fix; current parser and recent transcript entries already produce a 2-minute alarm titled `drink a coffee`, and the analogous `set me an alarm in 2 minutes.` was still an 88.9% approximate confirmation because `me` was not accepted in the `set ... alarm` phrase.
+- **Decision:**
+  1. Remove the unsafe title-before-`timer` pattern from `timer_create`; keep the safe `@verb_schedule [@article] timer {title:rest} for {duration:duration}` pattern so `set the timer pizza for 5 minutes,` still matches exactly with title `pizza`.
+  2. Add an explicit indirect-object pattern `@verb_schedule (me|us) [@article] timer for {duration:duration}` so `Make me a timer for 20 seconds.` / `set me a timer for 20 seconds.` match exactly with no captured title and the default title `Timer`.
+  3. Extend `alarm_phrase` with `set me [@article] alarm`, `set me [@article] wake up alarm`, and `set me [@article] wakeup alarm`, so `set me an alarm in 2 minutes.` parses exactly instead of asking an 88.9% confirmation. Re-verified `wake me up in 2 minutes to drink a coffee.` exact parsing (120 seconds, title `drink a coffee`).
+  4. Add separate parser and runtime tests for each example: `Make me a timer...`, `set me a timer...`, `wake me up in 2 minutes to drink a coffee`, and `set me an alarm in 2 minutes`. Workspace 193 tests passing, clippy/fmt clean.
+  5. Bump timers to v0.9.2, alarms to v0.1.2, and seed marker to `builtin-wasm-7`; rebuild WASM packages.
+- **Why:** Word-order patterns must not treat optional filler/recipient phrases as captured titles; explicit recipient patterns preserve natural English without weakening existing title parsing.

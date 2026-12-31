@@ -465,3 +465,10 @@ Reviewed the docs as a new project member and adjusted:
 - Phone usage log’s last failed attempt: `set the timer pizza for 5 minutes,` asked an 89% yes/no confirmation with `title=Timer` because timer title patterns only accepted a trailing `to/for/about` suffix after the duration.
 - Added timer-create patterns `@verb_schedule [@article] timer {title:rest} for {duration:duration}` and `@verb_schedule [@article] {title:rest} timer for {duration:duration}`. The log sentence now matches `timer_create` exactly (100%, score 376) with title `pizza` and 300 seconds; natural `set the pasta timer for 5 minutes` also works.
 - Added separate parser/runtime test functions for each new example; bumped timers package v0.9.1 and seed marker `builtin-wasm-6`; rebuilt WASM packages. Workspace 187 tests passing, clippy/fmt clean. Updated EXTENSIONS/DECISIONS (D-083)/TODO/SAILFISH/README.
+
+## 2026-12-31 — Fix timer recipient/title swap regression and alarm “me” phrases (RPM 0.1.0-108)
+
+- Phone log entries `Make me a timer for 20 seconds.` and `set me a timer for 20 seconds.` created timers titled `me a` because the release-107 swapped pattern `@verb_schedule [@article] {title:rest} timer for {duration:duration}` captured the recipient phrase as a title.
+- Removed that unsafe title-before-`timer` pattern; kept `@verb_schedule [@article] timer {title:rest} for {duration:duration}` for the original `set the timer pizza for 5 minutes,` case; added explicit `@verb_schedule (me|us) [@article] timer for {duration:duration}` for `Make me a timer`/`set me a timer` with default title `Timer`.
+- Rechecked `wake me up...`: the old `wake me up in 2 minutes to drink a coffee.` 14:00 failure predates release 104; current alarms package parses it exactly (120 seconds, title `drink a coffee`). Added matching parser/runtime tests, plus `set me [@article] alarm` phrases so `set me an alarm in 2 minutes.` is exact instead of an 88.9% confirmation.
+- Added separate tests for each example; workspace 193 tests passing, clippy/fmt clean. Bumped timers v0.9.2, alarms v0.1.2, seed marker `builtin-wasm-7`; updated EXTENSIONS/DECISIONS (D-084)/TODO/SAILFISH/README.

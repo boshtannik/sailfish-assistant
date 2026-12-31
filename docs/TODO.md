@@ -74,6 +74,12 @@
 - [x] Add `timer_create` patterns accepting `{title:rest}` between `timer` and `for {duration}` and before `timer`; `set the timer pizza for 5 minutes,` now matches exactly with title `pizza` and duration 300s instead of asking an 89% clarification with title `Timer`.
 - [x] Add parser/runtime tests for the usage-log sentence and title-before-timer variant; bump timers v0.9.1 and seed marker `builtin-wasm-6`; rebuild packages and docs.
 
+## Fix timer recipient/title swap regression and alarm “me” phrases (release 0.1.0-108, D-084)
+
+- [x] Remove unsafe `{title:rest} timer` word-order pattern that captured `me a` in `Make me a timer for 20 seconds.` / `set me a timer for 20 seconds.`; keep safe `timer {title:rest} for duration` for `set the timer pizza for 5 minutes,` and add explicit `(me|us) [@article] timer` recipient pattern.
+- [x] Add `set me [@article] alarm` alarm phrases so `set me an alarm in 2 minutes.` is exact; verify `wake me up in 2 minutes to drink a coffee.` remains exact (120s, title `drink a coffee`).
+- [x] Add separate parser/runtime tests per example; bump timers v0.9.2, alarms v0.1.2, seed marker `builtin-wasm-7`; workspace 193 tests passing, clippy/fmt clean; docs/release updated.
+
 ## Semantic features and constraints (merged from `experiment/semantic-features`)
 
 Merged into `master` and released in `0.1.0-95`; templates unified into Rust→WASM extension packages in `0.1.0-97`. Runtime matching stays permissive; grammar checks are optional tooling/diagnostics.

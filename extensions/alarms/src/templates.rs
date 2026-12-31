@@ -21,8 +21,11 @@ const ALARM_PHRASES: &[&str] = &[
     "wake up",
     "wakeup",
     "set [@article] alarm",
+    "set me [@article] alarm",
     "set [@article] wake up alarm",
+    "set me [@article] wake up alarm",
     "set [@article] wakeup alarm",
+    "set me [@article] wakeup alarm",
     "alarm",
 ];
 const ALARM_NOUNS: &[&str] = &[

@@ -107,8 +107,78 @@ fn usage_log_titled_timer_before_duration_parses_exactly() {
 }
 
 #[test]
-fn title_before_timer_noun_parses_exactly() {
-    assert_exact_titled_timer("set the pasta timer for 5 minutes.", "pasta");
+fn make_me_a_timer_parses_without_title() {
+    let compiled = CompiledRules::from_source(&timers_source()).unwrap();
+    let matched = compiled
+        .find_match("Make me a timer for 20 seconds.")
+        .unwrap();
+    assert!(!matched.approximate);
+    assert_eq!(matched.command, "timer_create");
+    assert!(
+        !matched.captures.contains_key("title"),
+        "{:?}",
+        matched.captures
+    );
+    assert_eq!(
+        matched.captures.get("duration"),
+        Some(&serde_json::json!({"seconds": 20}))
+    );
+}
+
+#[test]
+fn set_me_a_timer_parses_without_title() {
+    let compiled = CompiledRules::from_source(&timers_source()).unwrap();
+    let matched = compiled
+        .find_match("set me a timer for 20 seconds.")
+        .unwrap();
+    assert!(!matched.approximate);
+    assert_eq!(matched.command, "timer_create");
+    assert!(
+        !matched.captures.contains_key("title"),
+        "{:?}",
+        matched.captures
+    );
+    assert_eq!(
+        matched.captures.get("duration"),
+        Some(&serde_json::json!({"seconds": 20}))
+    );
+}
+
+#[test]
+fn wake_me_up_with_trailing_title_parses_exactly() {
+    let compiled = CompiledRules::from_source(&extension_alarms::template_json()).unwrap();
+    let matched = compiled
+        .find_match("wake me up in 2 minutes to drink a coffee.")
+        .unwrap();
+    assert!(!matched.approximate);
+    assert_eq!(matched.command, "wake_up");
+    assert_eq!(
+        matched.captures.get("when"),
+        Some(&serde_json::json!({"seconds": 120}))
+    );
+    assert_eq!(
+        matched.captures.get("title"),
+        Some(&serde_json::json!("drink a coffee"))
+    );
+}
+
+#[test]
+fn set_me_an_alarm_parses_exactly() {
+    let compiled = CompiledRules::from_source(&extension_alarms::template_json()).unwrap();
+    let matched = compiled
+        .find_match("set me an alarm in 2 minutes.")
+        .unwrap();
+    assert!(!matched.approximate);
+    assert_eq!(matched.command, "wake_up");
+    assert!(
+        !matched.captures.contains_key("title"),
+        "{:?}",
+        matched.captures
+    );
+    assert_eq!(
+        matched.captures.get("when"),
+        Some(&serde_json::json!({"seconds": 120}))
+    );
 }
 
 #[test]
