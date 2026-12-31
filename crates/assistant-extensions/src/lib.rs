@@ -6,6 +6,7 @@
 //! permission-gated host capability bridge. No LLM or MCP tool-calling prompt
 //! is involved.
 
+pub mod canonicalizer;
 mod datetime;
 pub mod generator;
 pub mod grammar;
@@ -16,7 +17,7 @@ mod rules;
 pub mod trace;
 mod wasm;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -34,6 +35,10 @@ use assistant_extension_sdk::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::canonicalizer::{
+    select_examples, CanonicalExample, CanonicalizeRequest, Canonicalizer, CANONICALIZER_TOP_K,
+    MAX_CONTEXT_LINE_CHARS,
+};
 pub use crate::generator::{
     analyze_grammar, generate_constrained_sentences, generate_permissive_sentences,
     generate_sentences, GeneratedSentence, GrammarDiagnostic, GrammarIssueKind, GrammarMode,
@@ -563,6 +568,7 @@ struct LoadedExtension {
     wasm: Option<WasmExtension>,
     dir: Option<PathBuf>,
     error: Option<String>,
+    template_json: String,
 }
 
 const APPROX_AUTO_EXECUTE_CONFIDENCE: f64 = 0.90;
@@ -676,7 +682,12 @@ pub struct ExtensionRuntime {
     pending: Option<PendingClarification>,
     recent_note_id: Option<String>,
     last_edited_note_id: Option<String>,
+    canonicalizer: Option<Box<dyn Canonicalizer>>,
+    canonical_examples: Option<Vec<CanonicalExample>>,
+    recent_context: VecDeque<String>,
 }
+
+const MAX_RECENT_CONTEXT_LINES: usize = 4;
 
 impl ExtensionRuntime {
     pub fn load(
@@ -696,9 +707,26 @@ impl ExtensionRuntime {
             pending: None,
             recent_note_id: None,
             last_edited_note_id: None,
+            canonicalizer: None,
+            canonical_examples: None,
+            recent_context: VecDeque::new(),
         };
         runtime.reload();
         runtime
+    }
+
+    /// Attach an optional semantic canonicalizer fallback. Without one the
+    /// runtime behaves exactly as before (pure template matching).
+    pub fn set_canonicalizer(&mut self, canonicalizer: Box<dyn Canonicalizer>) {
+        self.canonicalizer = Some(canonicalizer);
+    }
+
+    pub fn clear_canonicalizer(&mut self) {
+        self.canonicalizer = None;
+    }
+
+    pub fn has_canonicalizer(&self) -> bool {
+        self.canonicalizer.is_some()
     }
 
     pub fn reload(&mut self) {
@@ -706,6 +734,8 @@ impl ExtensionRuntime {
         self.extensions.clear();
         self.action_owners.clear();
         self.pending = None;
+        self.canonical_examples = None;
+        self.recent_context.clear();
         self.load_extensions();
     }
 
@@ -760,6 +790,7 @@ impl ExtensionRuntime {
             wasm: package.wasm,
             dir: Some(dir.to_path_buf()),
             error: None,
+            template_json: package.template_json,
         });
         Ok(())
     }
@@ -786,6 +817,7 @@ impl ExtensionRuntime {
             wasm: None,
             dir: Some(dir.to_path_buf()),
             error: Some(error),
+            template_json: String::new(),
         });
     }
 
@@ -1084,59 +1116,24 @@ impl ExtensionRuntime {
         }
 
         let search = self.search_runtime_matches(input);
-        let matched = match &search.status {
-            MatchStatus::Exact => search.selected.clone(),
-            MatchStatus::Approximate { confidence }
-                if *confidence >= APPROX_AUTO_EXECUTE_CONFIDENCE =>
-            {
-                if let Some(candidate) = search.selected.as_ref() {
-                    log_approximate_candidate(input, candidate);
+        let mut matched = self.auto_selected_match(input, &search);
+        if matched.is_none() {
+            if let Some(canonical) = self.try_canonicalize(input) {
+                let canonical_search = self.search_runtime_matches(&canonical);
+                if let Some(candidate) = self.auto_selected_match(&canonical, &canonical_search) {
+                    eprintln!(
+                        "canonicalizer matched: `{}` -> `{}` -> {}.{}",
+                        truncate_context_line(input),
+                        truncate_context_line(&canonical),
+                        candidate.extension_id,
+                        candidate.action
+                    );
+                    matched = Some(candidate);
                 }
-                search.selected.clone()
             }
-            MatchStatus::Approximate { .. } => {
-                if let Some(candidate) = search.selected.as_ref() {
-                    log_approximate_candidate(input, candidate);
-                    if let Some(intent) = candidate_intent(candidate) {
-                        let prompt = format!(
-                            "Did I understand you right? You wanted to {} ({}% confident). Reply yes or no.",
-                            intent.label,
-                            (candidate.confidence * 100.0).round()
-                        );
-                        let pending = PendingClarification {
-                            action: String::new(),
-                            arguments: BTreeMap::new(),
-                            reply: None,
-                            missing: PendingMissing::IntentConfirmation,
-                            prompt: prompt.clone(),
-                            intents: vec![intent],
-                        };
-                        let prompt = self.set_pending_ask(pending, prompt);
-                        return Ok(TurnResult {
-                            reply: prompt,
-                            trace: None,
-                        });
-                    }
-                }
-                None
-            }
-            MatchStatus::Ambiguous { .. } => {
-                return self.ask_for_intent_choice(input, &search.candidates);
-            }
-            MatchStatus::BelowThreshold { best_confidence } => {
-                if *best_confidence >= SUGGESTION_MIN_CONFIDENCE {
-                    return self.ask_for_intent_choice(input, &search.candidates);
-                }
-                None
-            }
-            MatchStatus::NoMatch => None,
-        };
+        }
         let Some(matched) = matched else {
-            return Ok(TurnResult {
-                reply: "I don't know that command yet. Open Extensions to see available commands."
-                    .to_string(),
-                trace: None,
-            });
+            return self.fallback_for_search(input, &search);
         };
         if let Some(error) = &matched.condition_error {
             eprintln!(
@@ -1145,10 +1142,9 @@ impl ExtensionRuntime {
             );
         }
         if matched.action.is_empty() {
-            return Ok(TurnResult {
-                reply: matched.reply.clone().unwrap_or_default(),
-                trace: None,
-            });
+            let reply = matched.reply.clone().unwrap_or_default();
+            self.remember_context(format!("Last reply: {reply}"));
+            return Ok(TurnResult { reply, trace: None });
         }
         let arguments = match render_arguments(&matched.arguments, &matched.captures) {
             Ok(arguments) => arguments,
@@ -1173,6 +1169,158 @@ impl ExtensionRuntime {
             timers: self.timers.as_ref(),
         };
         search_matches_with_provider(&self.rules, input, &provider)
+    }
+
+    fn auto_selected_match(&self, input: &str, search: &MatchSearch) -> Option<RuleMatch> {
+        match &search.status {
+            MatchStatus::Exact => search.selected.clone(),
+            MatchStatus::Approximate { confidence }
+                if *confidence >= APPROX_AUTO_EXECUTE_CONFIDENCE =>
+            {
+                if let Some(candidate) = search.selected.as_ref() {
+                    log_approximate_candidate(input, candidate);
+                }
+                search.selected.clone()
+            }
+            _ => None,
+        }
+    }
+
+    fn fallback_for_search(
+        &mut self,
+        input: &str,
+        search: &MatchSearch,
+    ) -> Result<TurnResult, String> {
+        match &search.status {
+            MatchStatus::Approximate { .. } => {
+                if let Some(candidate) = search.selected.as_ref() {
+                    log_approximate_candidate(input, candidate);
+                    if let Some(intent) = candidate_intent(candidate) {
+                        let prompt = format!(
+                            "Did I understand you right? You wanted to {} ({}% confident). Reply yes or no.",
+                            intent.label,
+                            (candidate.confidence * 100.0).round()
+                        );
+                        let pending = PendingClarification {
+                            action: String::new(),
+                            arguments: BTreeMap::new(),
+                            reply: None,
+                            missing: PendingMissing::IntentConfirmation,
+                            prompt: prompt.clone(),
+                            intents: vec![intent],
+                        };
+                        let prompt = self.set_pending_ask(pending, prompt);
+                        return Ok(TurnResult {
+                            reply: prompt,
+                            trace: None,
+                        });
+                    }
+                }
+                Ok(unknown_command_result())
+            }
+            MatchStatus::Ambiguous { .. } => self.ask_for_intent_choice(input, &search.candidates),
+            MatchStatus::BelowThreshold { best_confidence } => {
+                if *best_confidence >= SUGGESTION_MIN_CONFIDENCE {
+                    self.ask_for_intent_choice(input, &search.candidates)
+                } else {
+                    Ok(unknown_command_result())
+                }
+            }
+            MatchStatus::NoMatch => Ok(unknown_command_result()),
+            MatchStatus::Exact => Ok(unknown_command_result()),
+        }
+    }
+
+    fn canonical_examples_now(&mut self) -> Vec<CanonicalExample> {
+        if self.canonical_examples.is_none() {
+            let mut examples = Vec::new();
+            for extension in &self.extensions {
+                if extension.template_json.is_empty() {
+                    continue;
+                }
+                examples.extend(canonicalizer::examples_from_template(
+                    &extension.manifest.id,
+                    &extension.template_json,
+                    canonicalizer::MAX_CANONICAL_EXAMPLES_PER_COMMAND,
+                ));
+            }
+            self.canonical_examples = Some(examples);
+        }
+        self.canonical_examples.clone().unwrap_or_default()
+    }
+
+    fn build_canonicalize_request(&mut self, input: &str) -> CanonicalizeRequest {
+        let examples = self.canonical_examples_now();
+        let selected = select_examples(&examples, input, CANONICALIZER_TOP_K);
+        CanonicalizeRequest {
+            input: input.to_string(),
+            context: self.canonical_context_lines(),
+            examples: selected,
+        }
+    }
+
+    fn canonical_context_lines(&self) -> Vec<String> {
+        let mut lines: Vec<String> = self
+            .recent_context
+            .iter()
+            .map(|line| truncate_context_line(line))
+            .collect();
+        if let Some(id) = self.recent_note_id.as_deref() {
+            if let Some(note) = self.note_by_id(id) {
+                lines.push(format!("Recent note: {}", note_label_of(&note)));
+            }
+        }
+        if let Some(id) = self.last_edited_note_id.as_deref() {
+            if Some(id) != self.recent_note_id.as_deref() {
+                if let Some(note) = self.note_by_id(id) {
+                    lines.push(format!("Last edited note: {}", note_label_of(&note)));
+                }
+            }
+        }
+        let timers = self.timer_entries();
+        if !timers.is_empty() {
+            lines.push(format!("Active timers: {}", format_timer_choices(&timers)));
+        }
+        let alarms = self.alarm_entries();
+        if !alarms.is_empty() {
+            lines.push(format!("Active alarms: {}", format_timer_choices(&alarms)));
+        }
+        lines
+            .into_iter()
+            .map(|line| truncate_context_line(&line))
+            .collect()
+    }
+
+    fn try_canonicalize(&mut self, input: &str) -> Option<String> {
+        self.canonicalizer.as_ref()?;
+        let request = self.build_canonicalize_request(input);
+        let canonicalizer = self.canonicalizer.as_mut()?;
+        match canonicalizer.canonicalize(&request) {
+            Ok(Some(text)) => {
+                let text = text.trim().to_string();
+                if text.is_empty() {
+                    None
+                } else {
+                    Some(text)
+                }
+            }
+            Ok(None) => None,
+            Err(error) => {
+                eprintln!("canonicalizer failed: {error}");
+                None
+            }
+        }
+    }
+
+    fn remember_context(&mut self, line: String) {
+        let line = truncate_context_line(&line);
+        if line.is_empty() {
+            return;
+        }
+        if self.recent_context.len() >= MAX_RECENT_CONTEXT_LINES {
+            self.recent_context.pop_front();
+        }
+        self.recent_context.push_back(line);
     }
 
     fn ask_for_intent_choice(
@@ -1683,10 +1831,9 @@ impl ExtensionRuntime {
                 }
             }
         }
-        Ok(TurnResult {
-            reply: format!("Deleted notes: {}.", deleted.join(", ")),
-            trace: None,
-        })
+        let reply = format!("Deleted notes: {}.", deleted.join(", "));
+        self.remember_context(format!("Last action: notes_delete_many -> {reply}"));
+        Ok(TurnResult { reply, trace: None })
     }
 
     fn ask_delete_note(
@@ -1786,6 +1933,7 @@ impl ExtensionRuntime {
                     .map(str::to_string)
                     .unwrap_or_else(|| "Done.".to_string()),
             };
+            self.remember_context(format!("Last action: {action} -> {reply}"));
             let trace = if action.starts_with("system_") {
                 None
             } else {
@@ -1819,6 +1967,7 @@ impl ExtensionRuntime {
             Some(error) => format!("{action} failed: {}", error.message),
             None => format!("{action} failed."),
         };
+        self.remember_context(format!("Last action: {action} failed -> {reply}"));
         let trace = if action.starts_with("system_") {
             None
         } else {
@@ -2984,6 +3133,27 @@ fn is_cancel_answer(normalized: &str) -> bool {
     )
 }
 
+fn unknown_command_result() -> TurnResult {
+    TurnResult {
+        reply: "I don't know that command yet. Open Extensions to see available commands."
+            .to_string(),
+        trace: None,
+    }
+}
+
+fn truncate_context_line(line: &str) -> String {
+    let clean = line.split_whitespace().collect::<Vec<_>>().join(" ");
+    if clean.chars().count() <= MAX_CONTEXT_LINE_CHARS {
+        return clean;
+    }
+    let mut shortened: String = clean
+        .chars()
+        .take(MAX_CONTEXT_LINE_CHARS.saturating_sub(1))
+        .collect();
+    shortened.push('…');
+    shortened
+}
+
 fn log_approximate_candidate(input: &str, candidate: &RuleMatch) {
     let preview: String = input.chars().take(120).collect();
     eprintln!(
@@ -3529,6 +3699,35 @@ mod tests {
             NotesStore::open(dir.join("notes.sqlite")).unwrap(),
         ));
         ExtensionRuntime::load(timers, notes, &dir.join("extensions"))
+    }
+
+    type FakeHandler = Box<dyn FnMut(&str) -> Result<Option<String>, String> + Send>;
+
+    struct FakeCanonicalizer {
+        calls: Arc<Mutex<Vec<CanonicalizeRequest>>>,
+        handler: FakeHandler,
+    }
+
+    impl Canonicalizer for FakeCanonicalizer {
+        fn canonicalize(
+            &mut self,
+            request: &CanonicalizeRequest,
+        ) -> Result<Option<String>, String> {
+            self.calls.lock().unwrap().push(request.clone());
+            (self.handler)(&request.input)
+        }
+    }
+
+    fn install_fake_canonicalizer(
+        runtime: &mut ExtensionRuntime,
+        handler: impl FnMut(&str) -> Result<Option<String>, String> + Send + 'static,
+    ) -> Arc<Mutex<Vec<CanonicalizeRequest>>> {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        runtime.set_canonicalizer(Box::new(FakeCanonicalizer {
+            calls: calls.clone(),
+            handler: Box::new(handler),
+        }));
+        calls
     }
 
     #[test]
@@ -5731,6 +5930,139 @@ mod tests {
         assert_eq!(
             cancelled.reply,
             "Timer cancelled: timer for 3 minutes (created later)."
+        );
+    }
+
+    #[test]
+    fn canonicalizer_fast_path_skips_model_for_high_confidence() {
+        let dir = tempdir().unwrap();
+        let mut runtime = test_runtime(dir.path());
+        let calls = install_fake_canonicalizer(&mut runtime, |_| {
+            Ok(Some("wake me up in 5 minutes".to_string()))
+        });
+        let result = runtime.handle_text("set a timer for 5 minutes").unwrap();
+        assert_eq!(result.reply, "Timer set for 5 minutes.");
+        assert!(calls.lock().unwrap().is_empty());
+        assert!(runtime.has_canonicalizer());
+    }
+
+    #[test]
+    fn canonicalizer_rewrites_low_confidence_input_and_reparses() {
+        let dir = tempdir().unwrap();
+        let mut runtime = test_runtime(dir.path());
+        let calls = install_fake_canonicalizer(&mut runtime, |input| match input {
+            "could you act as my alarm clock in half an hour to drink coffee" => {
+                Ok(Some("wake me up in 30 minutes to drink coffee".to_string()))
+            }
+            "Great timer for 3 minutes." => Ok(Some("set a timer for 3 minutes".to_string())),
+            "put down a memo to buy oat milk" => {
+                Ok(Some("write a note to buy oat milk".to_string()))
+            }
+            _ => Ok(None),
+        });
+
+        let alarm = runtime
+            .handle_text("could you act as my alarm clock in half an hour to drink coffee")
+            .unwrap();
+        assert!(
+            alarm
+                .reply
+                .contains("Wake-up alarm \"drink coffee\" set for "),
+            "{alarm:?}"
+        );
+        assert!(alarm.reply.contains("(in 30 minutes)"), "{alarm:?}");
+        let requests = calls.lock().unwrap().clone();
+        assert_eq!(requests.len(), 1);
+        assert!(
+            requests[0]
+                .examples
+                .iter()
+                .any(|example| example.command == "wake_up"),
+            "{:?}",
+            requests[0].examples
+        );
+
+        let timer = runtime.handle_text("Great timer for 3 minutes.").unwrap();
+        assert_eq!(timer.reply, "Timer set for 3 minutes.");
+        let note = runtime
+            .handle_text("put down a memo to buy oat milk")
+            .unwrap();
+        assert_eq!(note.reply, "Note created: \"buy oat milk\".");
+        assert_eq!(calls.lock().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn canonicalizer_uses_compact_context_and_keeps_destructive_confirmation() {
+        let dir = tempdir().unwrap();
+        let mut runtime = test_runtime(dir.path());
+        runtime
+            .handle_text("set a timer for 5 minutes to tea")
+            .unwrap();
+        let calls = install_fake_canonicalizer(&mut runtime, |input| match input {
+            "put that away" => Ok(Some("cancel the timer".to_string())),
+            "incinerate the paper reminder" => Ok(Some("delete this note".to_string())),
+            _ => Ok(None),
+        });
+        runtime.handle_text("write a note to buy milk").unwrap();
+        let cancelled = runtime.handle_text("put that away").unwrap();
+        assert_eq!(cancelled.reply, "Timer cancelled: \"tea\" (5 minutes).");
+        {
+            let requests = calls.lock().unwrap();
+            assert_eq!(requests.len(), 1);
+            let context = requests[0].context.join("\n");
+            assert!(context.contains("Active timers:"), "{context}");
+            assert!(context.contains("\"tea\" (5 minutes)"), "{context}");
+            assert!(context.contains("Recent note: \"buy milk\""), "{context}");
+            assert!(context.contains("Last action: timers_create"), "{context}");
+        }
+
+        // A canonical destructive rewrite still goes through the normal
+        // explicit note-delete confirmation path.
+        let asked = runtime
+            .handle_text("incinerate the paper reminder")
+            .unwrap();
+        assert!(
+            asked.reply.contains("Delete note \"buy milk\"?"),
+            "{asked:?}"
+        );
+        assert!(asked.trace.is_none());
+        let deleted = runtime.handle_text("yes").unwrap();
+        assert_eq!(deleted.reply, "Note \"buy milk\" deleted.");
+        assert_eq!(calls.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn canonicalizer_none_invalid_or_error_falls_back_to_original_ux() {
+        let dir = tempdir().unwrap();
+        let mut runtime = test_runtime(dir.path());
+        let calls = install_fake_canonicalizer(&mut runtime, |input| match input {
+            "xyzzy plugh" => Ok(None),
+            "zork quux" => Ok(Some("banana banana".to_string())),
+            "model failure" => Err("simulated timeout".to_string()),
+            _ => Ok(None),
+        });
+        for input in ["xyzzy plugh", "zork quux", "model failure"] {
+            let result = runtime.handle_text(input).unwrap();
+            assert!(
+                result.reply.contains("I don't know that command yet"),
+                "{input}: {result:?}"
+            );
+        }
+        assert_eq!(calls.lock().unwrap().len(), 3);
+
+        // The existing approximate-match confirmation remains when the
+        // canonicalizer declines to rewrite.
+        runtime
+            .handle_text("set a timer for 5 minutes to tea")
+            .unwrap();
+        runtime
+            .handle_text("set a timer for 6 minutes to two")
+            .unwrap();
+        install_fake_canonicalizer(&mut runtime, |_| Ok(None));
+        let asked = runtime.handle_text("Stop late this timer.").unwrap();
+        assert!(
+            asked.reply.contains("Did I understand you right?"),
+            "{asked:?}"
         );
     }
 

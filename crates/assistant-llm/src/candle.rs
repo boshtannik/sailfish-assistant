@@ -191,7 +191,29 @@ impl CandleModel {
         }
     }
 
+    /// Generate free-form text for a single user message using the configured
+    /// system instructions. Used by optional utilities such as the canonicalizer
+    /// proxy prototype; does not parse the result as a JSON action.
+    pub fn generate_text(&mut self, user_message: &str) -> Result<String, ModelError> {
+        let mut prompt = String::new();
+        prompt.push_str("<|im_start|>system\n");
+        prompt.push_str(&self.config.system_instructions);
+        prompt.push_str("<|im_end|>\n<|im_start|>user\n");
+        prompt.push_str(user_message);
+        prompt.push_str("<|im_end|>\n<|im_start|>assistant\n");
+        self.generate_with_stop(&prompt, |text| {
+            text.contains('\n') || text.trim_end().ends_with('.')
+        })
+    }
+
     fn generate(&mut self, prompt: &str) -> Result<String, ModelError> {
+        self.generate_with_stop(prompt, complete_json_object)
+    }
+
+    fn generate_with_stop<F>(&mut self, prompt: &str, should_stop: F) -> Result<String, ModelError>
+    where
+        F: Fn(&str) -> bool,
+    {
         let tokens = self
             .tokenizer
             .encode(prompt, false)
@@ -231,9 +253,8 @@ impl CandleModel {
             .and_then(|row| row.argmax(0))
             .and_then(|token| token.to_scalar::<u32>())
             .map_err(|error| ModelError::Other(format!("sample next token: {error}")))?;
-        let mut position = tokens.len();
         let mut output = Vec::new();
-        for step in 0..self.config.max_tokens {
+        for (step, position) in (tokens.len()..).take(self.config.max_tokens).enumerate() {
             if self.stop_tokens.contains(&next) {
                 break;
             }
@@ -242,7 +263,7 @@ impl CandleModel {
             // otherwise keep babbling until max_tokens, wasting seconds.
             if step >= 3 {
                 if let Ok(partial) = self.tokenizer.decode(&output, true) {
-                    if complete_json_object(&partial) {
+                    if should_stop(&partial) {
                         break;
                     }
                 }
@@ -254,7 +275,6 @@ impl CandleModel {
                 .weights
                 .forward(&input, position)
                 .map_err(|error| ModelError::Other(format!("model forward: {error}")))?;
-            position += 1;
             next = logits
                 .i(0)
                 .and_then(|row| row.argmax(0))

@@ -5,9 +5,14 @@ edition.workspace = true
 rust-version.workspace = true
 description = "Shared Rust command-rule parser and WASM action runtime for English extensions"
 
+[features]
+default = []
+qwen-canonicalizer = ["dep:assistant-llm", "assistant-llm/candle"]
+
 [dependencies]
 assistant-capabilities.workspace = true
 assistant-contract.workspace = true
+assistant-llm = { workspace = true, optional = true }
 assistant-extension-sdk.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -18,4 +23,11 @@ wasmi.workspace = true
 [dev-dependencies]
 extension-timers = { path = "../../extensions/timers" }
 extension-alarms = { path = "../../extensions/alarms" }
+extension-notes = { path = "../../extensions/notes" }
+extension-time = { path = "../../extensions/time" }
 tempfile.workspace = true
+
+[[bin]]
+name = "canonicalizer-probe"
+path = "src/bin/canonicalizer_probe.rs"
+required-features = ["qwen-canonicalizer"]

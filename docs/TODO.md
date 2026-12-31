@@ -62,6 +62,13 @@
 - [x] Remove `pkill -x jolla-clock`/Clock refresh behavior and test/doc claims; retain wake-up title suffix parsing.
 - [x] Rebuild/install release 0.1.0-105 and verify app still loads 4 WASM extensions cleanly without touching notes/timers.
 
+## Canonicalizer prototype (release 0.1.0-106, D-082)
+
+- [x] Add `canonicalizer` module: `Canonicalizer` trait, request/prompt rendering, `NONE` parsing, bounded per-pattern canonical example generation from extension templates, dependency-free top-K retrieval.
+- [x] Wire confidence-gated fallback into `ExtensionRuntime`: exact/≥0.90 bypass; other match statuses call optional canonicalizer, reparse rewritten sentence, accept only exact/≥0.90, otherwise preserve original confirmation/suggestions/unknown fallback; compact context history/active entity summary; destructive confirmations preserved.
+- [x] Add fake canonicalizer unit tests + usage-log harness integration test; default workspace 183 tests passing, clippy/fmt clean.
+- [x] Add optional `qwen-canonicalizer` feature with `QwenCanonicalizer` using existing Candle GGUF loader, `CandleModel::generate_text`, and `canonicalizer-probe --model PATH`; document prototype, safety flow and initial PC benchmark (Qwen 0.5B ~18–24 s/turn, numeric mistakes; GUI wiring deferred).
+
 ## Semantic features and constraints (merged from `experiment/semantic-features`)
 
 Merged into `master` and released in `0.1.0-95`; templates unified into Rust→WASM extension packages in `0.1.0-97`. Runtime matching stays permissive; grammar checks are optional tooling/diagnostics.

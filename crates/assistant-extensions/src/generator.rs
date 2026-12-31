@@ -162,6 +162,135 @@ pub fn generate_sentences(
     Ok(out)
 }
 
+/// Bounded strict generation for runtime helpers such as canonical-example
+/// prompts. Unlike [`generate_sentences`], this samples at most
+/// `max_per_pattern` expansions per pattern instead of expanding the full
+/// Cartesian product.
+pub fn generate_sentences_limited(
+    source: &str,
+    mode: GrammarMode,
+    max_per_pattern: usize,
+) -> Result<Vec<GeneratedSentence>, String> {
+    Ok(
+        generate_sentences_limited_with_pattern(source, mode, max_per_pattern)?
+            .into_iter()
+            .map(|(_, sentence)| sentence)
+            .collect(),
+    )
+}
+
+/// Like [`generate_sentences_limited`], retaining the command pattern index so
+/// callers can pick diverse examples across different phrasings.
+pub fn generate_sentences_limited_with_pattern(
+    source: &str,
+    mode: GrammarMode,
+    max_per_pattern: usize,
+) -> Result<Vec<(usize, GeneratedSentence)>, String> {
+    let ast = rules_ast(source)?;
+    let features = &ast.features;
+    let limit = max_per_pattern.max(1);
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for command in &ast.commands {
+        for (pattern_index, pattern) in command.patterns.iter().enumerate() {
+            for tokens in expand_node_limited(&pattern.ast, limit) {
+                if tokens.is_empty() {
+                    continue;
+                }
+                if mode == GrammarMode::Strict
+                    && !sentence_violations(&tokens, features, &command.name).is_empty()
+                {
+                    continue;
+                }
+                let text = render_tokens(&tokens);
+                if text.is_empty() || !seen.insert(text.clone()) {
+                    continue;
+                }
+                out.push((
+                    pattern_index,
+                    GeneratedSentence {
+                        command: command.name.clone(),
+                        action: command.action.clone(),
+                        text,
+                    },
+                ));
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn expand_node_limited(node: &PatternAstNode, limit: usize) -> Vec<Vec<GenToken>> {
+    if limit == 0 {
+        return Vec::new();
+    }
+    match node {
+        PatternAstNode::Literal { text } => vec![vec![GenToken {
+            text: text.clone(),
+            groups: Vec::new(),
+        }]],
+        PatternAstNode::Slot { name, parser } => vec![vec![GenToken {
+            text: sample_slot(name, parser),
+            groups: Vec::new(),
+        }]],
+        PatternAstNode::And { children } => expand_children_limited(children, limit),
+        PatternAstNode::Or { choices, group } => {
+            let per_choice = limit.div_ceil(choices.len().max(1)).max(1);
+            let mut out = Vec::new();
+            for choice in choices {
+                for mut sequence in expand_node_limited(choice, per_choice) {
+                    if let Some(group) = group {
+                        for token in &mut sequence {
+                            token.groups.push(group.clone());
+                        }
+                    }
+                    out.push(sequence);
+                    if out.len() >= limit {
+                        return out;
+                    }
+                }
+            }
+            out
+        }
+        PatternAstNode::Optional { children } => {
+            let mut out = vec![Vec::new()];
+            out.extend(expand_children_limited(children, limit.saturating_sub(1)));
+            out.truncate(limit);
+            out
+        }
+    }
+}
+
+fn expand_children_limited(children: &[PatternAstNode], limit: usize) -> Vec<Vec<GenToken>> {
+    if limit == 0 {
+        return Vec::new();
+    }
+    let mut sequences = vec![Vec::new()];
+    for child in children {
+        let choices = expand_node_limited(child, limit);
+        if choices.is_empty() {
+            return Vec::new();
+        }
+        let per_prefix = limit.div_ceil(sequences.len().max(1)).max(1);
+        let mut next = Vec::new();
+        for prefix in &sequences {
+            for suffix in choices.iter().take(per_prefix) {
+                let mut joined = prefix.clone();
+                joined.extend(suffix.iter().cloned());
+                next.push(joined);
+                if next.len() >= limit {
+                    break;
+                }
+            }
+            if next.len() >= limit {
+                break;
+            }
+        }
+        sequences = next;
+    }
+    sequences
+}
+
 pub fn generate_constrained_sentences(source: &str) -> Result<Vec<GeneratedSentence>, String> {
     generate_sentences(source, GrammarMode::Strict)
 }
