@@ -91,6 +91,11 @@
 - [x] Verify alarms: clock alarms use fixed set clock time (stable); legacy countdown wake-ups use initial duration. Add SDK tests for initial/live timer labels and alarm stability.
 - [x] Strip filler-only reference ids (`please` etc.) so `Delete the timer please.` cancels a sole timer directly and prompts with stable labels when multiple exist; add runtime test; bump timers v0.9.3, alarms v0.1.3, seed `builtin-wasm-8`; 196 tests passing.
 
+## Approximate clarification answers (release 0.1.0-111, D-087)
+
+- [x] Extend clarification-answer token matching with shared fuzzy `literal_similarity` and `do`→`to` homophone canonicalization; `Do put in the pizza.` now selects `"to put in the pizza" (3 minutes)` instead of failing.
+- [x] Add runtime regression test from the exact log timers/answer and rules similarity assertion; workspace 197 tests passing, clippy/fmt clean.
+
 ## Semantic features and constraints (merged from `experiment/semantic-features`)
 
 Merged into `master` and released in `0.1.0-95`; templates unified into Rust→WASM extension packages in `0.1.0-97`. Runtime matching stays permissive; grammar checks are optional tooling/diagnostics.

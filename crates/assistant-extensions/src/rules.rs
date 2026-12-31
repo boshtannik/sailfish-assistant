@@ -1273,7 +1273,7 @@ pub(crate) fn literal_similarity(literal: &str, token: &str) -> Option<f64> {
 
 fn canonical_homophone(word: &str) -> &str {
     match word {
-        "too" | "two" => "to",
+        "too" | "two" | "do" => "to",
         "fore" | "four" => "for",
         "rite" | "right" => "write",
         "red" => "read",
@@ -2116,6 +2116,7 @@ mod tests {
         }
         let typo = find_match(&rules, "create a note to buy bred").unwrap();
         assert_eq!(typo.captures["body"], Value::String("buy bred".into()));
+        assert!(literal_similarity("to", "do").is_some());
     }
 
     #[test]

@@ -3405,6 +3405,7 @@ fn token_matches(haystack: &str, needle: &str) -> bool {
         || (haystack.len() >= 3
             && needle.len() >= 3
             && (haystack.starts_with(needle) || needle.starts_with(haystack)))
+        || crate::rules::literal_similarity(haystack, needle).is_some()
 }
 
 fn note_haystack_words(note: &Value) -> Vec<String> {
@@ -5839,6 +5840,41 @@ mod tests {
         // With one timer left, a filler-only "please" id resolves contextually.
         let cancelled = runtime.handle_text("Delete the timer please.").unwrap();
         assert_eq!(cancelled.reply, "Timer cancelled: \"tea\" (5 minutes).");
+    }
+
+    #[test]
+    fn timer_clarification_answer_accepts_approximate_match() {
+        let dir = tempdir().unwrap();
+        let mut runtime = test_runtime(dir.path());
+        runtime
+            .handle_text("set timer for 3 minutes to pull out the pizza.")
+            .unwrap();
+        runtime
+            .handle_text("set timer to put in the pizza for 3 minutes.")
+            .unwrap();
+
+        let asked = runtime.handle_text("Delete the timer.").unwrap();
+        assert!(
+            asked.reply.contains("Which timer do you mean?"),
+            "{asked:?}"
+        );
+        assert!(
+            asked.reply.contains("\"pull out the pizza\" (3 minutes)"),
+            "{asked:?}"
+        );
+        assert!(
+            asked.reply.contains("\"to put in the pizza\" (3 minutes)"),
+            "{asked:?}"
+        );
+
+        let cancelled = runtime.handle_text("Do put in the pizza.").unwrap();
+        assert_eq!(
+            cancelled.reply,
+            "Timer cancelled: \"to put in the pizza\" (3 minutes)."
+        );
+        let listed = runtime.handle_text("timers").unwrap().reply;
+        assert!(listed.contains("pull out the pizza"), "{listed}");
+        assert!(!listed.contains("put in the pizza"), "{listed}");
     }
 
     #[test]

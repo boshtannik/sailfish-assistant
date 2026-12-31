@@ -534,3 +534,12 @@ Chronological decision log for the new Sailfish Assistant project. Status values
   3. Strip filler-only ids (`please`/`pls`/`now`/`the`) before contextual timer/alarm reference resolution so `Delete the timer please.` cancels the sole active timer directly, and with multiple timers asks using the stable labels.
   4. Tests cover initial-vs-live labels in the SDK, parsed `initial_duration_seconds` metadata, the log's pizza clarification/list behavior, filler-id resolution, and alarm label stability; workspace 196 tests passing, clippy/fmt clean.
 - **Why:** A timer identifier must stay stable while the countdown ticks; configured duration is what the user chose and remembers, while live remaining time remains available for status without breaking identification.
+
+## D-087 — Approximate matching for clarification answers
+- **Status:** Accepted (implemented; release `0.1.0-111`)
+- **Context:** The usage log showed `Which timer do you mean? Active timers: "pull out the pizza" (3 minutes); "to put in the pizza" (3 minutes).` followed by the dictated answer `Do put in the pizza.` which failed with `I couldn't find a timer matching ...` even though it clearly meant the second timer. The parser used approximate matching for commands, but clarification answer matching (`token_matches`) only did exact/prefix word matching.
+- **Decision:**
+  1. Extend `token_matches` used by timer/alarm and note clarification candidate matching with the shared `rules::literal_similarity` fuzzy matcher (homophones, stemming/plurals, small typos) while keeping exact/prefix matching first.
+  2. Add `do` → `to` to the shared homophone canonicalization, so `Do put in the pizza.` matches `"to put in the pizza"` without also matching `"pull out the pizza"`.
+  3. Add a runtime regression test using the exact transcript timers and answer (`Do put in the pizza.` cancels `"to put in the pizza" (3 minutes)` and leaves `"pull out the pizza"` active), plus a similarity assertion in rules tests. Workspace 197 tests passing, clippy/fmt clean.
+- **Why:** Clarification answers are natural/voice input too; using the same fuzzy vocabulary as the command parser avoids dead-end "couldn't find" replies while preserving unique-candidate confirmation when multiple timers/notes match.

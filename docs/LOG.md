@@ -486,3 +486,9 @@ Reviewed the docs as a new project member and adjusted:
 - Clock alarms already use fixed `alarm_time_seconds` labels (`wake-up alarm at HH:MM`); legacy countdown wake-ups now use initial duration (`wake-up alarm for 40 minutes`) via shared `timer_label`. Added SDK tests for initial-vs-live and clock/legacy alarm labels.
 - Cleaned filler-only reference ids in `resolve_reference_arguments` so `Delete the timer please.` resolves the sole timer contextually and asks with stable labels when several exist. Added runtime test covering the log's pizza timer clarification, `timers` live suffix, cancellation, and filler-only id.
 - Bumped timers v0.9.3, alarms v0.1.3, seed marker `builtin-wasm-8`; workspace 196 tests passing, clippy/fmt clean. Updated EXTENSIONS/DECISIONS (D-086)/TODO/SAILFISH/README.
+
+## 2026-12-31 — Approximate clarification-answer matching (RPM 0.1.0-111)
+
+- Phone log: after `Delete the timer.` offered `"pull out the pizza" (3 minutes); "to put in the pizza" (3 minutes)`, the answer `Do put in the pizza.` failed with `I couldn't find a timer matching ...`.
+- Extended `token_matches` (used for timer/alarm and note clarification candidate matching) with shared `rules::literal_similarity` fuzzy matching (homophones, stem/plural, typos) while keeping exact/prefix matching; added `do`→`to` to homophone canonicalization. `Do put in the pizza.` now resolves `"to put in the pizza" (3 minutes)` and does not match `"pull out the pizza"`.
+- Added runtime regression test using the exact log timers and answer plus rules similarity test; workspace 197 tests passing, clippy/fmt clean. Updated EXTENSIONS/DECISIONS (D-087)/TODO/SAILFISH/README. No extension package changes/version bumps needed.
