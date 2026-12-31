@@ -109,7 +109,6 @@ fn alarm_grammar_regression_corpus() {
         "set a alarm in 5 minutes",
         "wake me up until 6 pm",
         "set alarm on 5 minutes",
-        "set an alarm for 5 minutes towards tea",
     ];
     for sentence in rejected {
         assert!(

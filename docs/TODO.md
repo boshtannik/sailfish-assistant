@@ -51,6 +51,12 @@
 - [x] Add `initial_duration_seconds` metadata and match timer clarifications against the exact prompt snapshot stored in pending state, so answers like `for 1 minute 48 seconds` still resolve after the countdown ticks; strip leading `for`/`in`/`about` and accept live or configured duration.
 - [x] Add runtime snapshot test, update docs, release 0.1.0-103 verified on phone with 4 extensions and preserved notes/timers.
 
+## Clock visibility for wake-up alarms and wake titles (release 0.1.0-104, D-080)
+
+- [x] Refresh background `jolla-clock` after timed create/cancel so Nemo.Alarms' model repopulates and newly created wake-up alarms/timers appear in Sailfish Clock tabs; test runner call.
+- [x] Add optional wake-up alarm title suffix (`@alarm_title`) so `wake me up in 2 minutes to drink a coffee` creates a 2-minute alarm titled `drink a coffee` instead of misparsing the whole phrase as 14:00; include custom title in reply; add runtime test.
+- [x] Bump alarms v0.1.1 / seed `builtin-wasm-5`, rebuild packages, update docs, release 0.1.0-104 verified on phone (175 tests).
+
 ## Semantic features and constraints (merged from `experiment/semantic-features`)
 
 Merged into `master` and released in `0.1.0-95`; templates unified into Rust→WASM extension packages in `0.1.0-97`. Runtime matching stays permissive; grammar checks are optional tooling/diagnostics.

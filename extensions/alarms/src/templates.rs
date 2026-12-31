@@ -39,10 +39,11 @@ const ALARM_STATES: &[&str] = &["set", "active", "available", "running", "there"
 
 const MACRO_ALARM_QUESTION: &str =
     "@wh_choice [did] [@quantifier_all] [@article|@ownership|@demonstrative] @alarm_noun are [@alarm_state]";
+const MACRO_ALARM_TITLE: &str = "(@prep_to|@prep_for|@prep_topic) [@article] {title:rest}";
 
 const PATTERNS_WAKE_UP: &[&str] = &[
-    "@alarm_phrase [@prep_time] {when:duration}",
-    "@alarm_phrase [@prep_time] {when:clock}",
+    "@alarm_phrase [@prep_time] {when:duration} [@alarm_title]",
+    "@alarm_phrase [@prep_time] {when:clock} [@alarm_title]",
     "@alarm_phrase [@prep_time] {when:rest}",
 ];
 const PATTERNS_ALARM_LIST: &[&str] = &[
@@ -80,12 +81,13 @@ pub fn alarms_template() -> RulePackSpec {
         .lexicon("alarm_noun", ALARM_NOUNS)
         .lexicon("alarm_state", ALARM_STATES)
         .macro_("alarm_question", MACRO_ALARM_QUESTION)
+        .macro_("alarm_title", MACRO_ALARM_TITLE)
         .feature("alarm", inanimate_number(Number::Singular, true))
         .feature("alarms", inanimate_number(Number::Plural, true))
         .command(
             CommandBuilder::new(WAKE_UP, ACTION_ALARMS_WAKE)
                 .patterns(PATTERNS_WAKE_UP)
-                .arguments(&[("when", "{when}"), ("title", "Wake up")])
+                .arguments(&[("when", "{when}"), ("title", "{title|Wake up}")])
                 .reply(REPLY_MESSAGE),
         )
         .command(

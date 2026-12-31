@@ -174,6 +174,9 @@ fn timed_backend_create_list_get_cancel() {
                 && arg.contains("ticker=300")
         })));
         assert!(calls.iter().any(|args| args == &["-c42".to_string()]));
+        assert!(calls
+            .iter()
+            .any(|args| args == &["-x".to_string(), "jolla-clock".to_string()]));
     }
 
     let alarm = data(store.create_alarm("Wake up", 6, 30, 0, 3600));

@@ -23,6 +23,7 @@ const COOKIE_LINE_PREFIX: &str = "Cookie ";
 const TICK_LINE_PREFIX: &str = "Tick:";
 const TICK_REMAINING_PREFIX: &str = "(T-";
 const DELETED_MARKER: &str = "deleted = true";
+const CLOCK_APP_PROCESS: &str = "jolla-clock";
 
 /// Abstraction over `timedclient-qt5` execution for testability.
 pub trait CommandRunner: Send {
@@ -113,6 +114,16 @@ impl TimedBackend {
         Ok(parse_timed_info(&output, &self.application))
     }
 
+    /// Nemo.Alarms' `AlarmsModel` doesn't discover alarms/timers created by
+    /// other processes while the Clock app is already prestarted/running.
+    /// Stop the background Clock process after a timed mutation so its next
+    /// launch repopulates the alarm/timer list from timed.
+    fn refresh_clock_app(&self) {
+        let _ = self
+            .runner
+            .run("pkill", &["-x".to_string(), CLOCK_APP_PROCESS.to_string()]);
+    }
+
     fn add_event(
         &self,
         event: &str,
@@ -135,6 +146,7 @@ impl TimedBackend {
             )
             .with_hint("tell the user the timer service returned an unexpected response; do not claim the timer was created.")
         })?;
+        self.refresh_clock_app();
         Ok(Timer {
             id: format!("{TIMED_ID_PREFIX}{cookie}"),
             title: meta.title.to_string(),
@@ -262,6 +274,7 @@ impl TimerBackend for TimedBackend {
                 )
             })?;
         if output.contains(DELETED_MARKER) {
+            self.refresh_clock_app();
             Ok(())
         } else {
             Err(

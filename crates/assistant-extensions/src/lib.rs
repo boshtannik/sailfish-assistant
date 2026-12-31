@@ -2589,7 +2589,7 @@ impl ExtensionRuntime {
     }
 }
 
-const BUILTIN_SEED_GENERATION: &str = "builtin-wasm-4";
+const BUILTIN_SEED_GENERATION: &str = "builtin-wasm-5";
 const DELETED_BUILTINS_FILE: &str = ".deleted-builtins";
 
 fn read_deleted_builtins(extensions_dir: &Path) -> BTreeSet<String> {
@@ -3722,7 +3722,7 @@ mod tests {
         );
         assert_eq!(
             fs::read_to_string(extensions.join(".builtin-extensions.seeded")).unwrap(),
-            "builtin-wasm-4"
+            "builtin-wasm-5"
         );
     }
 
@@ -5635,6 +5635,27 @@ mod tests {
         assert!(!alarms.reply.contains("timer for"), "{alarms:?}");
         let cancelled = runtime.handle_text("cancel the alarm").unwrap();
         assert_eq!(cancelled.reply, "Alarm cancelled: wake-up alarm at 10:00.");
+    }
+
+    #[test]
+    fn wake_up_with_trailing_title_uses_duration_not_clock_time() {
+        let dir = tempdir().unwrap();
+        let mut runtime = test_runtime(dir.path());
+        let result = runtime
+            .handle_text("wake me up in 2 minutes to drink a coffee.")
+            .unwrap();
+        assert!(
+            result
+                .reply
+                .contains("Wake-up alarm \"drink a coffee\" set for "),
+            "{result:?}"
+        );
+        assert!(result.reply.contains("(in 2 minutes)"), "{result:?}");
+        let alarms = runtime.handle_text("alarms").unwrap().reply;
+        assert!(
+            alarms.contains("wake-up alarm \"drink a coffee\" at "),
+            "{alarms}"
+        );
     }
 
     #[test]

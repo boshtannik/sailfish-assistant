@@ -1,6 +1,7 @@
 use assistant_extension_sdk::{
-    export_extension, format_clock_time_seconds, host_call, json, timer_alarm_time_seconds,
-    timer_is_alarm, timer_label, timer_labels, RulePackSpec, ToolError, ToolResult, Value,
+    export_extension, format_clock_time_seconds, host_call, is_wakeup_title, json,
+    timer_alarm_time_seconds, timer_is_alarm, timer_label, timer_labels, RulePackSpec, ToolError,
+    ToolResult, Value,
 };
 
 mod templates;
@@ -53,7 +54,12 @@ fn alarms_wake(arguments: Value) -> ToolResult {
             let time = timer_alarm_time_seconds(timer)
                 .map(format_clock_time_seconds)
                 .unwrap_or_else(|| label_for(timer));
-            format!("Wake-up alarm set for {time} (in {wake_in}).")
+            let title = timer.get("title").and_then(Value::as_str).unwrap_or("");
+            if is_wakeup_title(title) {
+                format!("Wake-up alarm set for {time} (in {wake_in}).")
+            } else {
+                format!("Wake-up alarm \"{title}\" set for {time} (in {wake_in}).")
+            }
         }
         Some(_) => format!("Wake-up alarm set in {wake_in}."),
         None => "Wake-up alarm set.".to_string(),
