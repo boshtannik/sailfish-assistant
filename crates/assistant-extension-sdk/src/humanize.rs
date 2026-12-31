@@ -91,11 +91,22 @@ pub fn timer_alarm_time_seconds(timer: &Value) -> Option<u64> {
     timer.get("alarm_time_seconds").and_then(Value::as_u64)
 }
 
+/// Current live remaining time for countdown timers (seconds from the backend).
 pub fn timer_duration_seconds(timer: &Value) -> u64 {
     timer
         .get("duration_seconds")
         .and_then(Value::as_u64)
         .unwrap_or(0)
+}
+
+/// Configured duration chosen when the timer was created. Falls back to the
+/// live remaining value for legacy/backend payloads that lack the field.
+pub fn timer_initial_duration_seconds(timer: &Value) -> u64 {
+    timer
+        .get("initial_duration_seconds")
+        .and_then(Value::as_u64)
+        .filter(|seconds| *seconds > 0)
+        .unwrap_or_else(|| timer_duration_seconds(timer))
 }
 
 pub fn timer_is_alarm(timer: &Value) -> bool {
@@ -133,9 +144,23 @@ fn title_is_meaningful(title: &str) -> bool {
 /// - countdown wake-ups: `wake-up alarm for 40 minutes`
 /// - unnamed timers: `timer for 5 minutes`
 /// - named timers: `"tea" (5 minutes)`
+///
+/// Timer identity uses the configured initial duration so prompts and choices
+/// remain stable while a countdown ticks down.
 pub fn timer_label(timer: &Value) -> String {
+    timer_label_with_duration(timer, timer_initial_duration_seconds(timer))
+}
+
+/// Same shape as [`timer_label`] but using the live remaining value. Useful
+/// for showing current countdown progress in the timer list without changing
+/// the stable identity label.
+pub fn timer_remaining_label(timer: &Value) -> String {
+    timer_label_with_duration(timer, timer_duration_seconds(timer))
+}
+
+fn timer_label_with_duration(timer: &Value, duration_seconds: u64) -> String {
     let title = field_str(timer, "title").trim();
-    let duration = format_duration_human(timer_duration_seconds(timer));
+    let duration = format_duration_human(duration_seconds);
     if timer_is_alarm(timer) {
         if let Some(seconds_of_day) = timer_alarm_time_seconds(timer) {
             let clock = format_clock_time_seconds(seconds_of_day);
@@ -309,5 +334,64 @@ mod tests {
         let labels = timer_labels(&timers);
         assert_eq!(labels[0], "timer for 5 minutes (created later)");
         assert_eq!(labels[1], "timer for 5 minutes (created earlier)");
+    }
+
+    #[test]
+    fn timer_identity_uses_initial_duration_while_remaining_uses_live_value() {
+        let named = json!({
+            "id": "timed:1",
+            "title": "pull out the pizza",
+            "duration_seconds": 82,
+            "initial_duration_seconds": 120,
+            "kind": "countdown",
+            "state": "active"
+        });
+        assert_eq!(timer_label(&named), "\"pull out the pizza\" (2 minutes)");
+        assert_eq!(
+            timer_remaining_label(&named),
+            "\"pull out the pizza\" (1 minute 22 seconds)"
+        );
+
+        let unnamed = json!({
+            "id": "timed:2",
+            "title": "Timer",
+            "duration_seconds": 82,
+            "initial_duration_seconds": 120,
+            "kind": "countdown",
+            "state": "active"
+        });
+        assert_eq!(timer_label(&unnamed), "timer for 2 minutes");
+        assert_eq!(
+            timer_remaining_label(&unnamed),
+            "timer for 1 minute 22 seconds"
+        );
+
+        let legacy_wake = json!({
+            "id": "timed:3",
+            "title": "Wake up",
+            "duration_seconds": 30,
+            "initial_duration_seconds": 120,
+            "kind": "countdown",
+            "state": "active"
+        });
+        assert_eq!(timer_label(&legacy_wake), "wake-up alarm for 2 minutes");
+        assert_eq!(
+            timer_remaining_label(&legacy_wake),
+            "wake-up alarm for 30 seconds"
+        );
+
+        let clock_alarm = json!({
+            "id": "timed:4",
+            "title": "Wake up",
+            "duration_seconds": 60,
+            "kind": "alarm",
+            "alarm_time_seconds": 23400,
+            "state": "active"
+        });
+        assert_eq!(timer_label(&clock_alarm), "wake-up alarm at 06:30");
+        assert_eq!(
+            timer_remaining_label(&clock_alarm),
+            "wake-up alarm at 06:30"
+        );
     }
 }

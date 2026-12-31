@@ -12,7 +12,8 @@ pub mod template;
 
 pub use humanize::{
     format_clock_time_seconds, format_duration_human, is_wakeup_title, ordinal_word,
-    timer_alarm_time_seconds, timer_duration_seconds, timer_is_alarm, timer_label, timer_labels,
+    timer_alarm_time_seconds, timer_duration_seconds, timer_initial_duration_seconds,
+    timer_is_alarm, timer_label, timer_labels, timer_remaining_label,
 };
 pub use serde_json::{json, Value};
 pub use template::{

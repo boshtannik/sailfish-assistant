@@ -1428,27 +1428,24 @@ impl ExtensionRuntime {
             .unwrap_or("")
             .trim()
             .to_lowercase();
+        let cleaned_id = strip_answer_fillers(&id);
         let contextual = if is_alarm {
-            id.is_empty()
+            cleaned_id.is_empty()
                 || matches!(
-                    id.as_str(),
+                    cleaned_id.as_str(),
                     "it" | "this"
                         | "that"
                         | "alarm"
-                        | "the alarm"
                         | "my alarm"
                         | "wake up alarm"
-                        | "the wake up alarm"
                         | "wake-up alarm"
-                        | "the wake-up alarm"
                         | "wakeup alarm"
-                        | "the wakeup alarm"
                 )
         } else {
-            id.is_empty()
+            cleaned_id.is_empty()
                 || matches!(
-                    id.as_str(),
-                    "it" | "this" | "that" | "timer" | "the timer" | "my timer"
+                    cleaned_id.as_str(),
+                    "it" | "this" | "that" | "timer" | "my timer"
                 )
         };
         let entries = if is_alarm {
@@ -2747,7 +2744,7 @@ impl ExtensionRuntime {
     }
 }
 
-const BUILTIN_SEED_GENERATION: &str = "builtin-wasm-7";
+const BUILTIN_SEED_GENERATION: &str = "builtin-wasm-8";
 const DELETED_BUILTINS_FILE: &str = ".deleted-builtins";
 
 fn read_deleted_builtins(extensions_dir: &Path) -> BTreeSet<String> {
@@ -3953,7 +3950,7 @@ mod tests {
         );
         assert_eq!(
             fs::read_to_string(extensions.join(".builtin-extensions.seeded")).unwrap(),
-            "builtin-wasm-7"
+            "builtin-wasm-8"
         );
     }
 
@@ -5749,6 +5746,99 @@ mod tests {
         // A unique title phrase can also be used directly to read a note.
         let read = runtime.handle_text("read note buy milk").unwrap();
         assert_eq!(read.reply, "buy milk");
+    }
+
+    #[test]
+    fn timer_prompt_uses_initial_duration_while_list_shows_live_remaining() {
+        use assistant_capabilities::{Timer, TimerBackend};
+
+        struct FixedTimerBackend {
+            timers: Vec<Timer>,
+        }
+        impl TimerBackend for FixedTimerBackend {
+            fn create(&mut self, _title: &str, _duration_seconds: u64) -> Result<Timer, ToolError> {
+                Err(ToolError::new(ErrorCode::Failed, "not used in test"))
+            }
+            fn list(&self) -> Result<Vec<Timer>, ToolError> {
+                Ok(self.timers.clone())
+            }
+            fn get(&self, id: &str) -> Result<Timer, ToolError> {
+                self.timers
+                    .iter()
+                    .find(|timer| timer.id == id)
+                    .cloned()
+                    .ok_or_else(|| ToolError::new(ErrorCode::NotFound, "missing timer"))
+            }
+            fn cancel(&mut self, id: &str) -> Result<(), ToolError> {
+                let before = self.timers.len();
+                self.timers.retain(|timer| timer.id != id);
+                if self.timers.len() == before {
+                    Err(ToolError::new(ErrorCode::NotFound, "missing timer"))
+                } else {
+                    Ok(())
+                }
+            }
+        }
+
+        let dir = tempdir().unwrap();
+        let backend = FixedTimerBackend {
+            timers: vec![
+                Timer {
+                    id: "timed:1".into(),
+                    title: "pull out the pizza".into(),
+                    duration_seconds: 82,
+                    state: "active".into(),
+                    kind: "countdown".into(),
+                    initial_duration_seconds: Some(120),
+                    alarm_time_seconds: None,
+                    created_ms: Some(1),
+                },
+                Timer {
+                    id: "timed:2".into(),
+                    title: "tea".into(),
+                    duration_seconds: 240,
+                    state: "active".into(),
+                    kind: "countdown".into(),
+                    initial_duration_seconds: Some(300),
+                    alarm_time_seconds: None,
+                    created_ms: Some(2),
+                },
+            ],
+        };
+        let notes = Arc::new(Mutex::new(
+            NotesStore::open(dir.path().join("notes.sqlite")).unwrap(),
+        ));
+        let timers = Arc::new(Mutex::new(TimerStore::with_backend(Box::new(backend))));
+        let mut runtime = ExtensionRuntime::load(timers, notes, &dir.path().join("extensions"));
+
+        let asked = runtime.handle_text("Delete the timer please.").unwrap();
+        assert!(
+            asked.reply.contains("Which timer do you mean?"),
+            "{asked:?}"
+        );
+        assert!(
+            asked.reply.contains("\"pull out the pizza\" (2 minutes)"),
+            "{asked:?}"
+        );
+        assert!(asked.reply.contains("\"tea\" (5 minutes)"), "{asked:?}");
+        assert!(!asked.reply.contains("1 minute 22 seconds"), "{asked:?}");
+        assert!(!asked.reply.contains("4 minutes"), "{asked:?}");
+
+        let cancelled = runtime.handle_text("2 minutes").unwrap();
+        assert_eq!(
+            cancelled.reply,
+            "Timer cancelled: \"pull out the pizza\" (2 minutes)."
+        );
+        let listed = runtime.handle_text("timers").unwrap().reply;
+        assert!(
+            listed.contains("\"tea\" (5 minutes); 4 minutes left"),
+            "{listed}"
+        );
+        assert!(!listed.contains("pull out the pizza"), "{listed}");
+
+        // With one timer left, a filler-only "please" id resolves contextually.
+        let cancelled = runtime.handle_text("Delete the timer please.").unwrap();
+        assert_eq!(cancelled.reply, "Timer cancelled: \"tea\" (5 minutes).");
     }
 
     #[test]

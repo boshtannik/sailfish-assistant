@@ -85,6 +85,12 @@
 - [x] Add explicit `Clear history` chat menu option (replaces `New chat`); stopping speech, clearing persisted transcript and resetting runtime pending/recent conversation context without touching notes, timers, alarms or extensions.
 - [x] Move PTT microphone into a large centered button above the message field; widen input row accordingly; update voice hint. Add runtime context-clear test; workspace 194 tests passing.
 
+## Stable timer identity from initial duration (release 0.1.0-110, D-086)
+
+- [x] Make timer labels/prompts use configured `initial_duration_seconds` so identification does not change while dictating; keep live `duration_seconds` for expiry/matching and show a `; N left` suffix in the `timers` list.
+- [x] Verify alarms: clock alarms use fixed set clock time (stable); legacy countdown wake-ups use initial duration. Add SDK tests for initial/live timer labels and alarm stability.
+- [x] Strip filler-only reference ids (`please` etc.) so `Delete the timer please.` cancels a sole timer directly and prompts with stable labels when multiple exist; add runtime test; bump timers v0.9.3, alarms v0.1.3, seed `builtin-wasm-8`; 196 tests passing.
+
 ## Semantic features and constraints (merged from `experiment/semantic-features`)
 
 Merged into `master` and released in `0.1.0-95`; templates unified into Rust→WASM extension packages in `0.1.0-97`. Runtime matching stays permissive; grammar checks are optional tooling/diagnostics.

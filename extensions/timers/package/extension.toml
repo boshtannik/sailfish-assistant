@@ -1,6 +1,6 @@
 id = "timers"
 name = "Timers"
-version = "0.9.2"
+version = "0.9.3"
 description = "English countdown timer commands: create, list, get, cancel with human name+duration labels; wake-up alarms live in the separate alarms extension."
 runtime = "wasm"
 entry = "extension.wasm"

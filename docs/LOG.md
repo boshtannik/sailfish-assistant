@@ -478,3 +478,11 @@ Reviewed the docs as a new project member and adjusted:
 - Replaced `New chat` in the chat pull-up menu with explicit `Clear history`, stopped TTS when clearing, and added `ExtensionRuntime::clear_conversation_context()` (clears pending clarification, recent note ids/context) invoked from `AppBridge::clear_chat`; transcript persistence unchanged. Added runtime unit test.
 - Moved the microphone push-to-talk button out of the input row to its own centered row above the text field, enlarged it (`Theme.itemSizeLarge + Theme.paddingLarge`, `Theme.iconSizeLarge` icon), and let the text field use the freed width beside the send button. Updated Models & voice hint.
 - Workspace 194 tests passing, clippy/fmt clean; updated DECISIONS (D-085)/TODO/SAILFISH/README.
+
+## 2026-12-31 — Stable timer labels by initial duration; alarm check (RPM 0.1.0-110)
+
+- Phone log: `set timer for 2 minutes to pull out the pizza.` then `Delete the timer please.` prompted `Which timer do you mean? Active timers: "pull out the pizza" (1 minute 22 seconds)` — live remaining time was used as identity while dictating. Also `please` was captured as id in `timer_cancel`, forcing clarification.
+- SDK `humanize::timer_label` now uses `initial_duration_seconds` (fallback live only for old payloads); added `timer_initial_duration_seconds`/`timer_remaining_label`. Clarification prompts/get/cancel/duplicates now show stable `"pull out the pizza" (2 minutes)` / `timer for 2 minutes`; `timers` list appends live progress (`; 4 minutes left`) when different. `timer_matches` still accepts live remaining and initial duration.
+- Clock alarms already use fixed `alarm_time_seconds` labels (`wake-up alarm at HH:MM`); legacy countdown wake-ups now use initial duration (`wake-up alarm for 40 minutes`) via shared `timer_label`. Added SDK tests for initial-vs-live and clock/legacy alarm labels.
+- Cleaned filler-only reference ids in `resolve_reference_arguments` so `Delete the timer please.` resolves the sole timer contextually and asks with stable labels when several exist. Added runtime test covering the log's pizza timer clarification, `timers` live suffix, cancellation, and filler-only id.
+- Bumped timers v0.9.3, alarms v0.1.3, seed marker `builtin-wasm-8`; workspace 196 tests passing, clippy/fmt clean. Updated EXTENSIONS/DECISIONS (D-086)/TODO/SAILFISH/README.

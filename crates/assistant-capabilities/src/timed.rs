@@ -478,6 +478,7 @@ Cookie 251
         let timers = parse_timed_info_at(output, "sailfish_assistant", 910);
         assert_eq!(timers.len(), 2);
         assert_eq!(timers[0].duration_seconds, 90);
+        assert_eq!(timers[0].initial_duration_seconds, Some(420));
         assert_eq!(timers[0].kind, TIMER_KIND_COUNTDOWN);
         assert_eq!(timers[1].kind, TIMER_KIND_ALARM);
         assert_eq!(timers[1].alarm_time_seconds, Some(36000));
