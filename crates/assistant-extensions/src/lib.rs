@@ -1514,10 +1514,11 @@ impl ExtensionRuntime {
             return arguments;
         };
         let id = raw_id.trim();
+        let lower = id.to_lowercase();
         if id.is_empty()
             || id.chars().all(|ch| ch.is_ascii_digit())
             || matches!(
-                id.to_lowercase().as_str(),
+                lower.as_str(),
                 "this"
                     | "that"
                     | "current"
@@ -1530,6 +1531,32 @@ impl ExtensionRuntime {
             )
         {
             return arguments;
+        }
+        if matches!(
+            lower.as_str(),
+            "note" | "the note" | "a note" | "my note" | "this note" | "that note"
+        ) {
+            object.remove("id");
+            return Value::Object(object);
+        }
+        if matches!(
+            lower.as_str(),
+            "last note"
+                | "the last note"
+                | "latest note"
+                | "the latest note"
+                | "newest note"
+                | "the newest note"
+        ) {
+            if let Some(note_id) = self
+                .note_entries(1)
+                .first()
+                .and_then(|note| note.get("id"))
+                .and_then(Value::as_str)
+            {
+                object.insert("id".to_string(), Value::String(note_id.to_string()));
+            }
+            return Value::Object(object);
         }
         let matches = self.search_note_entries(id);
         if matches.len() == 1 {
@@ -2323,10 +2350,14 @@ impl ExtensionRuntime {
                     return PendingResolution::ChosenIntent(intent.clone());
                 }
             }
-            if self.find_runtime_match(raw).is_some() {
-                return PendingResolution::NotAnAnswer;
+            if !answer.is_empty()
+                && answer
+                    .chars()
+                    .all(|ch| ch.is_ascii_digit() || matches!(ch, '.' | ')' | ' '))
+            {
+                return PendingResolution::Ask(pending.clone(), pending.prompt.clone());
             }
-            return PendingResolution::Ask(pending.clone(), pending.prompt.clone());
+            return PendingResolution::NotAnAnswer;
         }
         match &pending.missing {
             PendingMissing::Body => {
@@ -2744,7 +2775,7 @@ impl ExtensionRuntime {
     }
 }
 
-const BUILTIN_SEED_GENERATION: &str = "builtin-wasm-8";
+const BUILTIN_SEED_GENERATION: &str = "builtin-wasm-9";
 const DELETED_BUILTINS_FILE: &str = ".deleted-builtins";
 
 fn read_deleted_builtins(extensions_dir: &Path) -> BTreeSet<String> {
@@ -3327,6 +3358,7 @@ fn is_answer_stopword(word: &str) -> bool {
             | "in"
             | "with"
             | "me"
+            | "do"
     )
 }
 
@@ -3951,7 +3983,7 @@ mod tests {
         );
         assert_eq!(
             fs::read_to_string(extensions.join(".builtin-extensions.seeded")).unwrap(),
-            "builtin-wasm-8"
+            "builtin-wasm-9"
         );
     }
 
@@ -4198,6 +4230,51 @@ mod tests {
             .unwrap()
             .reply
             .starts_with("It is "));
+    }
+
+    #[test]
+    fn append_delete_note_by_title_and_pending_suggestion_recovery() {
+        let dir = tempdir().unwrap();
+        let mut runtime = test_runtime(dir.path());
+        runtime.handle_text("create a to do list").unwrap();
+        let timer = runtime
+            .handle_text("set timer to drink the tea for 4 minutes.")
+            .unwrap();
+        assert_eq!(timer.reply, "Timer set: \"drink the tea\" (4 minutes).");
+
+        let suggestions = runtime
+            .handle_text("Great timer to drink the tea for 4 minutes.")
+            .unwrap();
+        assert!(
+            suggestions.reply.contains("Did you mean one of these"),
+            "{suggestions:?}"
+        );
+        // A new command must abandon a stale numbered-suggestion prompt.
+        let appended = runtime
+            .handle_text("Add into to-do list to buy the bread.")
+            .unwrap();
+        assert_eq!(appended.reply, "Note \"To-do list\" updated.");
+        assert_eq!(
+            runtime.handle_text("read last note").unwrap().reply,
+            "To-do list\nbuy the bread"
+        );
+
+        let appended = runtime
+            .handle_text("Append to do list to buy milk.")
+            .unwrap();
+        assert_eq!(appended.reply, "Note \"To-do list\" updated.");
+        assert_eq!(
+            runtime.handle_text("read last note").unwrap().reply,
+            "To-do list\nbuy the bread\nbuy milk"
+        );
+
+        let confirm = runtime.handle_text("delete to do list.").unwrap();
+        assert_eq!(
+            confirm.reply,
+            "Delete note \"To-do list\"? Say yes to confirm or no to cancel."
+        );
+        let deleted = runtime.handle_text("yes").unwrap();
+        assert_eq!(deleted.reply, "Note \"To-do list\" deleted.");
     }
 
     #[test]
@@ -5863,14 +5940,14 @@ mod tests {
             "{asked:?}"
         );
         assert!(
-            asked.reply.contains("\"to put in the pizza\" (3 minutes)"),
+            asked.reply.contains("\"put in the pizza\" (3 minutes)"),
             "{asked:?}"
         );
 
         let cancelled = runtime.handle_text("Do put in the pizza.").unwrap();
         assert_eq!(
             cancelled.reply,
-            "Timer cancelled: \"to put in the pizza\" (3 minutes)."
+            "Timer cancelled: \"put in the pizza\" (3 minutes)."
         );
         let listed = runtime.handle_text("timers").unwrap().reply;
         assert!(listed.contains("pull out the pizza"), "{listed}");

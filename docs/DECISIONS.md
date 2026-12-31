@@ -552,3 +552,14 @@ Chronological decision log for the new Sailfish Assistant project. Status values
   2. Grow the centered PTT button to `Theme.itemSizeLarge * 2` (square footprint) with `Theme.iconSizeExtraLarge` microphone icon, keeping hold-to-record / release-to-send behavior.
   3. Update Models & voice hint to refer to the large microphone button at the bottom.
 - **Why:** The assistant is now intentionally voice-first on the phone: one large, easy-to-hit push-to-talk control with no competing text-entry controls.
+
+## D-089 — Note append/delete by title, pending suggestion recovery, timer title connectors
+- **Status:** Accepted (implemented; release `0.1.0-113`; notes v0.13.0, timers v0.9.4, seed marker `builtin-wasm-9`)
+- **Context:** The latest transcript showed `Add into to-do list to buy the bread.` / `Append into to-do list to buy bread.` failing into ambiguous suggestions, followed by `Append to do list...`, `A pet into...`, and `delete to do list.` all repeating the stale numbered suggestion until `Cancel.`. The log also showed timer titles retaining a leading `to` (`set timer to drink the tea for 4 minutes.` → title `to drink the tea`).
+- **Decision:**
+  1. Add `note_append_by_title` (`@append_verb @prep_to {id:rest} @prep_to {body:rest}`) and runtime note-phrase normalization so `Add into to-do list to buy the bread.` / `Append to do list to buy milk.` resolve the `"To-do list"` note and append clean bodies (`buy the bread`, `buy milk`).
+  2. Add title-based list deletion (`@delete_verb [@article] {id:rest} list`) and confirm through the existing destructive note-confirmation flow; `delete to do list.` now targets `"To-do list"` instead of remaining stuck.
+  3. Make numbered-suggestion clarification abandon pending state when the user speaks a new non-number command, so stale `Did you mean...` prompts no longer swallow subsequent commands.
+  4. Extend the timer title-before-duration pattern with an optional connector/article (`timer [(@prep_to|@prep_for|@prep_topic) [@article]] {title:rest} for {duration}`), stripping leading `to/for/about` from titles (`set timer to drink the tea for 4 minutes.` → `"drink the tea"`).
+  5. Tests cover the exact log sequence (note create, timer title, suggestion abandonment, append by title, list delete confirmation) and update approximate clarification expectation; workspace 198 tests passing, clippy/fmt clean.
+- **Why:** Users should be able to refer to notes by their title naturally and recover from stale suggestions by simply issuing a new command; timer titles should not keep a leading preposition.

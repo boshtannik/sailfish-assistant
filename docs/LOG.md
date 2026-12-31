@@ -498,3 +498,10 @@ Reviewed the docs as a new project member and adjusted:
 - Removed the `TextField`, send button and `submit()` helper from `MainPage.qml`; the bottom panel now shows only status/error labels, the centered push-to-talk button and busy indicator.
 - Enlarged the centered PTT button to `Theme.itemSizeLarge * 2` square with `Theme.iconSizeExtraLarge` icon; updated Models & voice hint. No host/extension runtime changes.
 - Updated DECISIONS (D-088)/TODO/SAILFISH/README.
+
+## 2026-12-31 — Note title append/delete, stale suggestion recovery, timer connector titles (RPM 0.1.0-113)
+
+- Latest phone log failures: `Add into to-do list to buy the bread.` / `Append into to-do list to buy bread.` produced ambiguity; subsequent `Append to do list...`, `A pet into...`, `delete to do list.` repeated the old suggestion prompt until `Cancel.`; timer `set timer to drink the tea for 4 minutes.` kept title `to drink the tea`.
+- Added notes template `note_append_by_title` (`@append_verb @prep_to {id:rest} @prep_to {body:rest}`), title-based list delete pattern (`@delete_verb [@article] {id:rest} list`), and runtime note-phrase normalization (generic `the note` handling and latest-note aliases). Appends clean bodies to matching title notes; deletes still require yes/no confirmation.
+- Pending `IntentChoice` now abandons stale suggestion prompts for any new non-number command instead of repeating forever. Timer title-before-duration accepts optional `to/for/about` connector + article and strips it from the title; `set timer to drink the tea for 4 minutes.` → `"drink the tea" (4 minutes)`.
+- Added log-sequence runtime regression test; workspace 198 tests passing, clippy/fmt clean. Bumped notes v0.13.0, timers v0.9.4, seed marker `builtin-wasm-9`; updated EXTENSIONS/DECISIONS (D-089)/TODO/SAILFISH/README.

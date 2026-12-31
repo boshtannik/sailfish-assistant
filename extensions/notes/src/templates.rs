@@ -113,6 +113,12 @@ pub fn notes_template() -> RulePackSpec {
                 .reply("{result.message}"),
         )
         .command(
+            CommandBuilder::new("note_append_by_title", "notes_append")
+                .patterns(&["@append_verb @prep_to {id:rest} @prep_to {body:rest}"])
+                .arguments(&[("id", "{id}"), ("body", "{body}")])
+                .reply("{result.message}"),
+        )
+        .command(
             CommandBuilder::new("note_append_by_id", "notes_append")
                 .patterns(&[
                     "@append_verb {body:rest} @prep_to @opt_article note {id:rest}",
@@ -198,7 +204,7 @@ pub fn notes_template() -> RulePackSpec {
         )
         .command(
             CommandBuilder::new("note_delete", "notes_delete")
-                .patterns(&["@delete_verb @opt_article note", "@delete_verb notes {id:rest}", "@delete_verb [the] notes {id:rest}", "@delete_verb @opt_article note {id:rest}", "@delete_verb note [number] {id}"])
+                .patterns(&["@delete_verb @opt_article note", "@delete_verb notes {id:rest}", "@delete_verb [the] notes {id:rest}", "@delete_verb @opt_article note {id:rest}", "@delete_verb note [number] {id}", "@delete_verb [@article] {id:rest} list"])
                 .arguments(&[("id", "{id|}")])
                 .reply("{result.message}"),
         )

@@ -101,6 +101,12 @@
 - [x] Remove text input field and send button from MainPage; keep only centered push-to-talk + status/busy indicators.
 - [x] Enlarge PTT button to `Theme.itemSizeLarge * 2` with `Theme.iconSizeExtraLarge` microphone icon; update Models & voice hint.
 
+## Note title append/delete and stale suggestion recovery (release 0.1.0-113, D-089)
+
+- [x] Add `note_append_by_title` and title-based list delete patterns; `Add into to-do list to buy the bread.` / `Append to do list to buy milk.` append clean bodies and `delete to do list.` asks destructive confirmation.
+- [x] Abandon pending numbered-suggestion prompts when a new non-number command arrives; strip optional `to/for/about` connector from timer titles before duration (`drink the tea`, not `to drink the tea`).
+- [x] Add runtime log-sequence test; bump notes v0.13.0, timers v0.9.4, seed marker `builtin-wasm-9`; workspace 198 tests passing, clippy/fmt clean.
+
 ## Semantic features and constraints (merged from `experiment/semantic-features`)
 
 Merged into `master` and released in `0.1.0-95`; templates unified into Rust→WASM extension packages in `0.1.0-97`. Runtime matching stays permissive; grammar checks are optional tooling/diagnostics.
