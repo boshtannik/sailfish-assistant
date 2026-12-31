@@ -600,6 +600,7 @@ struct PendingClarification {
     intents: Vec<PendingIntent>,
 }
 
+#[derive(Debug)]
 enum PendingResolution {
     Resolved(BTreeMap<String, Value>),
     Confirmed(BTreeMap<String, Value>),
@@ -2001,8 +2002,12 @@ impl ExtensionRuntime {
                 }
                 let mut args = args;
                 args.remove("id");
+                args.insert(
+                    "candidates".to_string(),
+                    Value::Array(timers.clone()),
+                );
                 let prompt = format!(
-                    "Which timer do you mean? Active timers: {}. Reply with its name, duration, or alarm time.",
+                    "Which timer do you mean? Active timers: {}. Reply with its name or duration.",
                     format_timer_choices(&timers)
                 );
                 let pending = make_pending(args, PendingMissing::TimerId, &prompt);
@@ -2017,6 +2022,10 @@ impl ExtensionRuntime {
                 }
                 let mut args = args;
                 args.remove("id");
+                args.insert(
+                    "candidates".to_string(),
+                    Value::Array(alarms.clone()),
+                );
                 let prompt = format!(
                     "Which alarm do you mean? Active alarms: {}. Reply with its set time or title.",
                     format_timer_choices(&alarms)
@@ -2448,22 +2457,36 @@ impl ExtensionRuntime {
         entries: Vec<Value>,
         noun: &str,
     ) -> PendingResolution {
-        if entries.is_empty() {
+        let snapshot: Vec<Value> = pending
+            .arguments
+            .get("candidates")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        if entries.is_empty() && snapshot.is_empty() {
             return PendingResolution::Reply(format!("There are no active {noun}s."));
         }
+        // Match against the exact labels the user was shown in the prompt, so
+        // a live countdown that ticked down while the user answered still
+        // matches what they read/heard.
+        let candidates = if snapshot.is_empty() {
+            entries.clone()
+        } else {
+            snapshot
+        };
         let answer = strip_answer_fillers(normalized.to_lowercase().as_str());
         let last_forms = [format!("last {noun}"), format!("the last {noun}")];
         let first_forms = [format!("first {noun}"), format!("the first {noun}")];
         let chosen = if matches!(answer.as_str(), "last" | "latest")
             || last_forms.iter().any(|form| form == &answer)
         {
-            entries.last().cloned()
+            candidates.last().cloned()
         } else if matches!(answer.as_str(), "first")
             || first_forms.iter().any(|form| form == &answer)
         {
-            entries.first().cloned()
+            candidates.first().cloned()
         } else {
-            let matches: Vec<Value> = entries
+            let matches: Vec<Value> = candidates
                 .iter()
                 .filter(|entry| timer_matches(entry, &answer))
                 .cloned()
@@ -2473,10 +2496,13 @@ impl ExtensionRuntime {
                 Some(matches[0].clone())
             } else if matches.len() > 1 {
                 let prompt = format!(
-                    "I found several {noun}s: {}. Which one do you mean? Reply with its name, duration, or alarm time.",
+                    "I found several {noun}s: {}. Which one do you mean? Reply with its name or duration.",
                     format_timer_choices(&matches)
                 );
                 let mut updated = pending.clone();
+                updated
+                    .arguments
+                    .insert("candidates".to_string(), Value::Array(matches));
                 updated.prompt = prompt.clone();
                 return PendingResolution::Ask(updated, prompt);
             } else {
@@ -2488,17 +2514,26 @@ impl ExtensionRuntime {
                 return PendingResolution::Reply(format!("I couldn't read that {noun}."));
             };
             let mut args = pending.arguments.clone();
+            args.remove("candidates");
             args.insert("id".to_string(), Value::String(id));
             return PendingResolution::Resolved(args);
         }
         if self.find_runtime_match(raw).is_some() {
             return PendingResolution::NotAnAnswer;
         }
+        let listed = if entries.is_empty() {
+            candidates
+        } else {
+            entries
+        };
         let prompt = format!(
             "I couldn't find a {noun} matching \"{normalized}\". Active {noun}s: {}. Which {noun} do you mean? Reply with its name, duration, or alarm time.",
-            format_timer_choices(&entries)
+            format_timer_choices(&listed)
         );
         let mut updated = pending.clone();
+        updated
+            .arguments
+            .insert("candidates".to_string(), Value::Array(listed));
         updated.prompt = prompt.clone();
         PendingResolution::Ask(updated, prompt)
     }
@@ -3275,6 +3310,13 @@ fn format_note_search_choices(notes: &[Value]) -> String {
 }
 
 fn timer_matches(timer: &Value, answer: &str) -> bool {
+    let mut answer = answer.trim().to_lowercase();
+    for prefix in ["for ", "in ", "about "] {
+        if let Some(rest) = answer.strip_prefix(prefix) {
+            answer = rest.trim().to_string();
+            break;
+        }
+    }
     if answer.is_empty() {
         return false;
     }
@@ -3308,13 +3350,13 @@ fn timer_matches(timer: &Value, answer: &str) -> bool {
         .map(str::to_string)
         .unwrap_or_else(|| timer_label(timer))
         .to_lowercase();
-    if label == answer || label.contains(answer) {
+    if label == answer || label.contains(&answer) {
         return true;
     }
-    if !title.is_empty() && (title == answer || title.contains(answer)) {
+    if !title.is_empty() && (title == answer || title.contains(&answer)) {
         return true;
     }
-    let answer_words = plain_words(answer);
+    let answer_words = plain_words(&answer);
     let meaningful: Vec<&String> = answer_words
         .iter()
         .filter(|word| !is_answer_stopword(word) && !is_duplicate_word(word))
@@ -3328,14 +3370,19 @@ fn timer_matches(timer: &Value, answer: &str) -> bool {
             return true;
         }
     }
-    let answer_clean = strip_answer_fillers(answer);
+    let answer_clean = strip_answer_fillers(&answer);
     if let Some(seconds) = parse_duration_text(&answer_clean) {
-        if seconds == timer_duration_seconds(timer) {
+        if seconds == timer_duration_seconds(timer)
+            || timer
+                .get("initial_duration_seconds")
+                .and_then(Value::as_u64)
+                == Some(seconds)
+        {
             return true;
         }
     }
     if let Some(alarm_seconds) = timer.get("alarm_time_seconds").and_then(Value::as_u64) {
-        if alarm_time_matches(alarm_seconds, answer) {
+        if alarm_time_matches(alarm_seconds, &answer) {
             return true;
         }
     }
@@ -5403,6 +5450,66 @@ mod tests {
         // A unique title phrase can also be used directly to read a note.
         let read = runtime.handle_text("read note buy milk").unwrap();
         assert_eq!(read.reply, "buy milk");
+    }
+
+    #[test]
+    fn timer_clarification_matches_prompt_snapshot_after_remaining_time_changes() {
+        let dir = tempdir().unwrap();
+        let runtime = test_runtime(dir.path());
+        let snapshot = json!({
+            "id": "timed:7",
+            "title": "Timer",
+            "duration_seconds": 108,
+            "initial_duration_seconds": 120,
+            "kind": "countdown",
+            "label": "timer for 1 minute 48 seconds",
+            "state": "active"
+        });
+        let live = vec![json!({
+            "id": "timed:7",
+            "title": "Timer",
+            "duration_seconds": 58,
+            "initial_duration_seconds": 120,
+            "kind": "countdown",
+            "label": "timer for 58 seconds",
+            "state": "active"
+        })];
+        let mut arguments = BTreeMap::new();
+        arguments.insert("candidates".to_string(), Value::Array(vec![snapshot]));
+        let pending = PendingClarification {
+            action: "timers_cancel".to_string(),
+            arguments,
+            reply: None,
+            missing: PendingMissing::TimerId,
+            prompt: String::new(),
+            intents: Vec::new(),
+        };
+        let raw = "for 1 minute 48 seconds.";
+        let normalized = normalize_phrase(raw);
+        match runtime.resolve_domain_id(&pending, raw, &normalized, live, "timer") {
+            PendingResolution::Resolved(args) => {
+                assert_eq!(args.get("id"), Some(&json!("timed:7")));
+                assert!(!args.contains_key("candidates"));
+            }
+            other => panic!("expected snapshot match, got {other:?}"),
+        }
+        // The configured initial duration also matches when the user remembers it.
+        let live_now = vec![json!({
+            "id": "timed:7",
+            "title": "Timer",
+            "duration_seconds": 12,
+            "initial_duration_seconds": 120,
+            "kind": "countdown",
+            "label": "timer for 12 seconds",
+            "state": "active"
+        })];
+        let normalized = normalize_phrase("2 minutes");
+        match runtime.resolve_domain_id(&pending, "2 minutes", &normalized, live_now, "timer") {
+            PendingResolution::Resolved(args) => {
+                assert_eq!(args.get("id"), Some(&json!("timed:7")));
+            }
+            other => panic!("expected initial-duration match, got {other:?}"),
+        }
     }
 
     #[test]

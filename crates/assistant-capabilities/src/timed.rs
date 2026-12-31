@@ -141,6 +141,11 @@ impl TimedBackend {
             duration_seconds: meta.duration_seconds,
             state: "active".to_string(),
             kind: meta.kind.to_string(),
+            initial_duration_seconds: if meta.kind == TIMER_KIND_COUNTDOWN {
+                Some(meta.duration_seconds)
+            } else {
+                None
+            },
             alarm_time_seconds: meta.alarm_time_seconds,
             created_ms: Some(meta.created_ms),
         })
@@ -388,6 +393,11 @@ fn parse_timed_info_at(output: &str, creator: &str, now_secs: u64) -> Vec<Timer>
             duration_seconds,
             state: "active".to_string(),
             kind: kind.to_string(),
+            initial_duration_seconds: if kind == TIMER_KIND_COUNTDOWN {
+                block.time_of_day
+            } else {
+                None
+            },
             alarm_time_seconds,
             created_ms: block.created_ms,
         });

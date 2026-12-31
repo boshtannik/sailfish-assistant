@@ -42,6 +42,8 @@ pub struct Timer {
     #[serde(default = "default_timer_kind")]
     pub kind: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initial_duration_seconds: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alarm_time_seconds: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub created_ms: Option<u64>,
@@ -119,6 +121,7 @@ impl TimerBackend for MemoryTimerBackend {
             duration_seconds,
             state: "active".to_string(),
             kind: TIMER_KIND_COUNTDOWN.to_string(),
+            initial_duration_seconds: Some(duration_seconds),
             alarm_time_seconds: None,
             created_ms: Some(created_ms),
         };
@@ -148,6 +151,7 @@ impl TimerBackend for MemoryTimerBackend {
             duration_seconds,
             state: "active".to_string(),
             kind: TIMER_KIND_ALARM.to_string(),
+            initial_duration_seconds: None,
             alarm_time_seconds: Some(
                 u64::from(hour) * 3600 + u64::from(minute) * 60 + u64::from(second),
             ),
@@ -269,7 +273,17 @@ impl TimerStore {
     }
 
     pub fn list(&self) -> Result<Value, ToolError> {
-        let timers = self.all_timers()?;
+        let timers: Vec<Timer> = self
+            .all_timers()?
+            .into_iter()
+            .filter(|timer| {
+                if timer.is_wake_alarm() {
+                    is_live_alarm(timer)
+                } else {
+                    is_live_countdown(timer)
+                }
+            })
+            .collect();
         Ok(json!({ "timers": enrich_timers(&timers) }))
     }
 
@@ -277,7 +291,7 @@ impl TimerStore {
         let timers: Vec<Timer> = self
             .all_timers()?
             .into_iter()
-            .filter(|timer| !timer.is_wake_alarm())
+            .filter(|timer| !timer.is_wake_alarm() && is_live_countdown(timer))
             .collect();
         Ok(json!({ "timers": enrich_timers(&timers) }))
     }
@@ -286,7 +300,7 @@ impl TimerStore {
         let alarms: Vec<Timer> = self
             .all_timers()?
             .into_iter()
-            .filter(Timer::is_wake_alarm)
+            .filter(|timer| timer.is_wake_alarm() && is_live_alarm(timer))
             .collect();
         Ok(json!({ "alarms": enrich_timers(&alarms) }))
     }
@@ -422,6 +436,14 @@ fn enrich_timer_in_context(timer: &Timer, context: &[Timer]) -> Value {
     value
 }
 
+fn is_live_countdown(timer: &Timer) -> bool {
+    timer.duration_seconds > 0
+}
+
+fn is_live_alarm(timer: &Timer) -> bool {
+    timer.kind == TIMER_KIND_ALARM || timer.duration_seconds > 0
+}
+
 fn sort_timers(timers: &mut [Timer]) {
     timers.sort_by(|left, right| {
         left.created_ms
@@ -444,4 +466,35 @@ fn enrich_timers(timers: &[Timer]) -> Vec<Value> {
         }
     }
     values
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expired_countdowns_are_not_listed_as_active() {
+        let expired = Timer {
+            id: "timed:1".into(),
+            title: "Timer".into(),
+            duration_seconds: 0,
+            state: "active".into(),
+            kind: TIMER_KIND_COUNTDOWN.into(),
+            initial_duration_seconds: Some(80),
+            alarm_time_seconds: None,
+            created_ms: Some(1),
+        };
+        let live = Timer {
+            id: "timed:2".into(),
+            title: "Timer".into(),
+            duration_seconds: 30,
+            state: "active".into(),
+            kind: TIMER_KIND_COUNTDOWN.into(),
+            initial_duration_seconds: Some(80),
+            alarm_time_seconds: None,
+            created_ms: Some(2),
+        };
+        assert!(!is_live_countdown(&expired));
+        assert!(is_live_countdown(&live));
+    }
 }

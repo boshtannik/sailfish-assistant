@@ -45,6 +45,12 @@
 - [x] Filter `TimerStore` domains (`list_timers/get_timer/cancel_timer` vs `list_alarms/get_alarm/cancel_alarm`), isolate runtime timer/alarm reference resolution and clarifications, add `alarm_active`/`alarm_exists` predicates; make all wake-ups (clock and duration) create Sailfish Clock alarms with set-time labels; keep legacy `Wake up` countdown events on the alarms side.
 - [x] Add timer/alarm separation and permission tests, update generator/grammar corpus, seed marker `builtin-wasm-4`, package versions timers v0.9.0 / alarms v0.1.0, docs; release 0.1.0-102 built/installed/verified on phone with 4 WASM extensions.
 
+## Stable live timer labels and hide expired timers (release 0.1.0-103, D-079)
+
+- [x] Filter expired countdown events (live remaining 0) out of active timer lists/clarifications; add capabilities coverage.
+- [x] Add `initial_duration_seconds` metadata and match timer clarifications against the exact prompt snapshot stored in pending state, so answers like `for 1 minute 48 seconds` still resolve after the countdown ticks; strip leading `for`/`in`/`about` and accept live or configured duration.
+- [x] Add runtime snapshot test, update docs, release 0.1.0-103 verified on phone with 4 extensions and preserved notes/timers.
+
 ## Semantic features and constraints (merged from `experiment/semantic-features`)
 
 Merged into `master` and released in `0.1.0-95`; templates unified into Rust→WASM extension packages in `0.1.0-97`. Runtime matching stays permissive; grammar checks are optional tooling/diagnostics.
