@@ -597,24 +597,7 @@ fn clock_alarm_from_clock(now_hms: &str, clock: ClockTime) -> Option<(u32, u32, 
 }
 
 pub fn format_duration_human(seconds: u64) -> String {
-    let hours = seconds / 3600;
-    let minutes = (seconds % 3600) / 60;
-    let secs = seconds % 60;
-    if hours > 0 {
-        if minutes > 0 {
-            format!("{hours} h {minutes} min")
-        } else {
-            format!("{hours} h")
-        }
-    } else if minutes > 0 {
-        if secs > 0 {
-            format!("{minutes} min {secs} s")
-        } else {
-            format!("{minutes} min")
-        }
-    } else {
-        format!("{secs} s")
-    }
+    assistant_extension_sdk::format_duration_human(seconds)
 }
 
 #[cfg(test)]

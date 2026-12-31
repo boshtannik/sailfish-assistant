@@ -12,7 +12,9 @@ struct FakeEvent {
     application: String,
     creator: String,
     title: String,
-    remaining: u64,
+    event_type: String,
+    time_of_day: u64,
+    created_date: u64,
 }
 
 #[derive(Default)]
@@ -38,13 +40,14 @@ impl CommandRunner for FakeRunner {
             let mut out = String::new();
             for event in &state.events {
                 out.push_str(&format!(
-                    "Cookie {}\n  APPLICATION = '{}'\n  creator = '{}'\n  TITLE = '{}'\n  timeOfDayWithSeconds = '{}'\n  Tick: 123 (T-{} @ 2026-12-29 03:00:00 CET)\n",
+                    "Cookie {}\n  APPLICATION = '{}'\n  TITLE = '{}'\n  createdDate = '{}'\n  creator = '{}'\n  timeOfDayWithSeconds = '{}'\n  type = '{}'\n  Tick: 0 (inactive)\n",
                     event.cookie,
                     event.application,
-                    event.creator,
                     event.title,
-                    event.remaining,
-                    event.remaining
+                    event.created_date,
+                    event.creator,
+                    event.time_of_day,
+                    event.event_type
                 ));
             }
             return Ok(out);
@@ -53,8 +56,9 @@ impl CommandRunner for FakeRunner {
             let mut app = String::new();
             let mut creator = String::new();
             let mut title = String::new();
-            let mut ticker = String::new();
+            let mut event_type = String::new();
             let mut time_of_day = String::new();
+            let mut created_date = String::new();
             for part in event_spec.split(';') {
                 if let Some(v) = part.strip_prefix("APPLICATION=") {
                     app = v.to_string();
@@ -62,17 +66,14 @@ impl CommandRunner for FakeRunner {
                     creator = v.to_string();
                 } else if let Some(v) = part.strip_prefix("TITLE=") {
                     title = v.to_string();
-                } else if let Some(v) = part.strip_prefix("ticker=") {
-                    ticker = v.to_string();
+                } else if let Some(v) = part.strip_prefix("type=") {
+                    event_type = v.to_string();
                 } else if let Some(v) = part.strip_prefix("timeOfDayWithSeconds=") {
                     time_of_day = v.to_string();
+                } else if let Some(v) = part.strip_prefix("createdDate=") {
+                    created_date = v.to_string();
                 }
             }
-            let remaining = if !ticker.is_empty() {
-                ticker.parse().unwrap_or(0)
-            } else {
-                time_of_day.parse().unwrap_or(0)
-            };
             let cookie = state.next_cookie;
             state.next_cookie += 1;
             state.events.push(FakeEvent {
@@ -80,7 +81,9 @@ impl CommandRunner for FakeRunner {
                 application: app,
                 creator,
                 title,
-                remaining,
+                event_type,
+                time_of_day: time_of_day.parse().unwrap_or(0),
+                created_date: created_date.parse().unwrap_or(0),
             });
             return Ok(format!("event added, cookie is {cookie}\n"));
         }
@@ -127,11 +130,15 @@ fn timed_backend_create_list_get_cancel() {
     assert_eq!(created["timer"]["id"], "timed:42");
     assert_eq!(created["timer"]["title"], "Tea");
     assert_eq!(created["timer"]["duration_seconds"], 300);
+    assert_eq!(created["timer"]["kind"], "countdown");
+    assert_eq!(created["timer"]["label"], "\"Tea\" (5 minutes)");
 
     let listed = data(store.list());
     assert_eq!(listed["timers"].as_array().unwrap().len(), 1);
     assert_eq!(listed["timers"][0]["id"], "timed:42");
     assert_eq!(listed["timers"][0]["duration_seconds"], 300);
+    assert_eq!(listed["timers"][0]["kind"], "countdown");
+    assert_eq!(listed["timers"][0]["label"], "\"Tea\" (5 minutes)");
 
     let got = data(store.get(TimerIdArgs {
         id: "timed:42".into(),
@@ -172,6 +179,21 @@ fn timed_backend_create_list_get_cancel() {
     let alarm = data(store.create_alarm("Wake up", 6, 30, 0, 3600));
     assert_eq!(alarm["timer"]["title"], "Wake up");
     assert_eq!(alarm["timer"]["duration_seconds"], 3600);
+    assert_eq!(alarm["timer"]["kind"], "alarm");
+    assert_eq!(alarm["timer"]["alarm_time_seconds"], 23400);
+    assert_eq!(alarm["timer"]["label"], "wake-up alarm at 06:30");
+
+    let listed_alarm = data(store.list());
+    let alarms = listed_alarm["timers"].as_array().unwrap();
+    assert_eq!(alarms.len(), 1);
+    assert_eq!(alarms[0]["kind"], "alarm");
+    assert_eq!(alarms[0]["alarm_time_seconds"], 23400);
+    assert_eq!(alarms[0]["label"], "wake-up alarm at 06:30");
+
+    let cancelled_alarm = data(store.cancel(TimerIdArgs {
+        id: alarm["timer"]["id"].as_str().unwrap().to_string(),
+    }));
+    assert_eq!(cancelled_alarm["label"], "wake-up alarm at 06:30");
     let state = state.lock().unwrap();
     let alarm_call = state
         .calls

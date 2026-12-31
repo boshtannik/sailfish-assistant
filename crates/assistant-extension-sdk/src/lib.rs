@@ -7,8 +7,13 @@
 //! WASM modules may import `sailfish.capability` to call granted host
 //! capabilities (notes, timers, system time/date).
 
+pub mod humanize;
 pub mod template;
 
+pub use humanize::{
+    format_clock_time_seconds, format_duration_human, ordinal_word, timer_alarm_time_seconds,
+    timer_duration_seconds, timer_is_alarm, timer_label, timer_labels,
+};
 pub use serde_json::{json, Value};
 pub use template::{
     inanimate_number, Animacy, CommandBuilder, CommandSpec, ElseBranchSpec, Number,

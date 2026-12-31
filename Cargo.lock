@@ -92,6 +92,7 @@ name = "assistant-capabilities"
 version = "0.1.0"
 dependencies = [
  "assistant-contract",
+ "assistant-extension-sdk",
  "rusqlite",
  "schemars",
  "serde",
@@ -155,6 +156,7 @@ version = "0.1.0"
 dependencies = [
  "assistant-capabilities",
  "assistant-contract",
+ "assistant-extension-sdk",
  "extension-timers",
  "serde",
  "serde_json",

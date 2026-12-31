@@ -54,19 +54,19 @@ pub fn notes_template() -> RulePackSpec {
                     "@down_verb @prep_topic {body:rest}",
                 ])
                 .arguments(&[("body", "{body}")])
-                .reply("Note created (id {result.note.id})."),
+                .reply("{result.message}"),
         )
         .command(
             CommandBuilder::new("note_create_missing", "notes_create")
                 .patterns(&["@create_verb @opt_article_no_my [new] note", "remember", "@down_verb down", "note"])
                 .arguments(&[("body", "{body|}")])
-                .reply("Note created (id {result.note.id})."),
+                .reply("{result.message}"),
         )
         .command(
             CommandBuilder::new("note_create_todo", "notes_create")
                 .patterns(&["@create_verb [@article] @todo_phrase list"])
                 .arguments(&[("body", "To-do list")])
-                .reply("Note created (id {result.note.id})."),
+                .reply("{result.message}"),
         )
         .command(
             CommandBuilder::new("note_list", "notes_list")
@@ -110,7 +110,7 @@ pub fn notes_template() -> RulePackSpec {
                     "@append_only @opt_article note [and] [write] [@create_filler] [@prep_to|@prep_topic|@demonstrative_singular] @opt_article_no_my {body:rest}",
                 ])
                 .arguments(&[("id", "{id|}"), ("body", "{body}")])
-                .reply("Note {result.note.id} updated."),
+                .reply("{result.message}"),
         )
         .command(
             CommandBuilder::new("note_append_by_id", "notes_append")
@@ -123,7 +123,7 @@ pub fn notes_template() -> RulePackSpec {
                     "@append_verb @content_prefix {body:rest} [@prep_to] @opt_article note {id:digits}",
                 ])
                 .arguments(&[("id", "{id}"), ("body", "{body}")])
-                .reply("Note {result.note.id} updated."),
+                .reply("{result.message}"),
         )
         .command(
             CommandBuilder::new("note_append_latest", "notes_append_latest")
@@ -136,7 +136,7 @@ pub fn notes_template() -> RulePackSpec {
                     "@append_verb @content_prefix {body:rest} [@prep_to] @last_note",
                 ])
                 .arguments(&[("body", "{body}")])
-                .reply("Note {result.note.id} updated."),
+                .reply("{result.message}"),
         )
         .command(
             CommandBuilder::new("note_append_context", "notes_append")
@@ -149,19 +149,19 @@ pub fn notes_template() -> RulePackSpec {
                     "@append_verb [@prep_to] [the] @recent note [@prep_to|@prep_with] {body:rest}",
                 ])
                 .arguments(&[("id", "this"), ("body", "{body}")])
-                .reply("Note {result.note.id} updated."),
+                .reply("{result.message}"),
         )
         .command(
             CommandBuilder::new("note_remove_text", "notes_remove_text")
                 .patterns(&["@delete_verb {text:rest} from @opt_article note {id:digits}", "@delete_verb [the] @content_word {text:rest} from @opt_article note {id:digits}"])
                 .arguments(&[("id", "{id}"), ("text", "{text}")])
-                .reply("Removed text from note {result.note.id}."),
+                .reply("{result.message}"),
         )
         .command(
             CommandBuilder::new("note_remove_text_latest", "notes_remove_text")
                 .patterns(&["@delete_verb {text:rest} from @last_note", "@delete_verb [the] @content_word {text:rest} from @last_note"])
                 .arguments(&[("id", "last"), ("text", "{text}")])
-                .reply("Removed text from note {result.note.id}."),
+                .reply("{result.message}"),
         )
         .command(
             CommandBuilder::new("note_remove_text_context", "notes_remove_text")
@@ -172,7 +172,7 @@ pub fn notes_template() -> RulePackSpec {
                     "@delete_verb [the] @content_word {text:rest} from [the] @recent note",
                 ])
                 .arguments(&[("id", "this"), ("text", "{text}")])
-                .reply("Removed text from note {result.note.id}."),
+                .reply("{result.message}"),
         )
         .command(
             CommandBuilder::new("note_delete_this", "notes_delete")
@@ -182,25 +182,25 @@ pub fn notes_template() -> RulePackSpec {
                     "@delete_verb it",
                 ])
                 .arguments(&[("id", "this")])
-                .reply("Note {result.note.id} deleted."),
+                .reply("{result.message}"),
         )
         .command(
             CommandBuilder::new("note_delete_last_edited", "notes_delete")
                 .patterns(&["@delete_verb [the] last @edit_word note", "@delete_verb [the] note I @edit_word last", "@delete_verb [the] note I last @edit_word"])
                 .arguments(&[("id", "last-edited")])
-                .reply("Note {result.note.id} deleted."),
+                .reply("{result.message}"),
         )
         .command(
             CommandBuilder::new("note_delete_last", "notes_delete")
                 .patterns(&["@delete_verb @last_note"])
                 .arguments(&[("id", "last")])
-                .reply("Note {result.note.id} deleted."),
+                .reply("{result.message}"),
         )
         .command(
             CommandBuilder::new("note_delete", "notes_delete")
                 .patterns(&["@delete_verb @opt_article note", "@delete_verb notes {id:rest}", "@delete_verb [the] notes {id:rest}", "@delete_verb @opt_article note {id:rest}", "@delete_verb note [number] {id}"])
                 .arguments(&[("id", "{id|}")])
-                .reply("Note {result.note.id} deleted."),
+                .reply("{result.message}"),
         )
         .build()
 }

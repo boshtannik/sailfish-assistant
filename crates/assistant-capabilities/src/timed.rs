@@ -2,6 +2,7 @@ use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use assistant_contract::{ErrorCode, ToolError};
+use assistant_extension_sdk::humanize::{TIMER_KIND_ALARM, TIMER_KIND_COUNTDOWN};
 
 use crate::timers::{Timer, TimerBackend};
 
@@ -15,6 +16,8 @@ const APPLICATION_ATTR: &str = "APPLICATION";
 const CREATOR_ATTR: &str = "creator";
 const TITLE_ATTR: &str = "TITLE";
 const TIME_OF_DAY_ATTR: &str = "timeOfDayWithSeconds";
+const EVENT_TYPE_ATTR: &str = "type";
+const CREATED_DATE_ATTR: &str = "createdDate";
 const COOKIE_LINE_PREFIX: &str = "Cookie ";
 const TICK_LINE_PREFIX: &str = "Tick:";
 const TICK_REMAINING_PREFIX: &str = "(T-";
@@ -46,6 +49,14 @@ impl CommandRunner for SystemCommandRunner {
             ))
         }
     }
+}
+
+struct EventMeta<'a> {
+    title: &'a str,
+    duration_seconds: u64,
+    kind: &'a str,
+    alarm_time_seconds: Option<u64>,
+    created_ms: u64,
 }
 
 /// Sailfish `timed` backend using `timedclient-qt5`.
@@ -105,8 +116,7 @@ impl TimedBackend {
         &self,
         event: &str,
         prefix_args: &[String],
-        title: &str,
-        duration_seconds: u64,
+        meta: EventMeta<'_>,
     ) -> Result<Timer, ToolError> {
         let mut args = prefix_args.to_vec();
         args.push(format!("{EVENT_FLAG_PREFIX}{event}"));
@@ -126,9 +136,12 @@ impl TimedBackend {
         })?;
         Ok(Timer {
             id: format!("{TIMED_ID_PREFIX}{cookie}"),
-            title: title.to_string(),
-            duration_seconds,
+            title: meta.title.to_string(),
+            duration_seconds: meta.duration_seconds,
             state: "active".to_string(),
+            kind: meta.kind.to_string(),
+            alarm_time_seconds: meta.alarm_time_seconds,
+            created_ms: Some(meta.created_ms),
         })
     }
 }
@@ -151,7 +164,17 @@ impl TimerBackend for TimedBackend {
              ticker={duration_seconds}",
             self.application
         );
-        self.add_event(&event, &[], title, duration_seconds)
+        self.add_event(
+            &event,
+            &[],
+            EventMeta {
+                title,
+                duration_seconds,
+                kind: TIMER_KIND_COUNTDOWN,
+                alarm_time_seconds: None,
+                created_ms,
+            },
+        )
     }
 
     fn create_alarm(
@@ -187,7 +210,17 @@ impl TimerBackend for TimedBackend {
         let recurrence = format!(
             "{RECURRENCE_FLAG_PREFIX}hour={hour};minute={minute};everyDayOfWeek;everyDayOfMonth;everyMonth"
         );
-        self.add_event(&event, &[recurrence], title, duration_seconds)
+        self.add_event(
+            &event,
+            &[recurrence],
+            EventMeta {
+                title,
+                duration_seconds,
+                kind: TIMER_KIND_ALARM,
+                alarm_time_seconds: Some(time_of_day),
+                created_ms,
+            },
+        )
     }
 
     fn list(&self) -> Result<Vec<Timer>, ToolError> {
@@ -305,6 +338,8 @@ fn parse_timed_info(output: &str, creator: &str) -> Vec<Timer> {
         title: Option<String>,
         remaining: Option<u64>,
         time_of_day: Option<u64>,
+        event_type: Option<String>,
+        created_ms: Option<u64>,
     }
     fn flush(block: Block, creator: &str, out: &mut Vec<Timer>) {
         let Some(cookie) = block.cookie else {
@@ -318,11 +353,24 @@ fn parse_timed_info(output: &str, creator: &str) -> Vec<Timer> {
         let Some(title) = block.title else {
             return;
         };
+        let kind = if block.event_type.as_deref() == Some("clock") {
+            TIMER_KIND_ALARM
+        } else {
+            TIMER_KIND_COUNTDOWN
+        };
+        let alarm_time_seconds = if kind == TIMER_KIND_ALARM {
+            block.time_of_day
+        } else {
+            None
+        };
         out.push(Timer {
             id: format!("{TIMED_ID_PREFIX}{cookie}"),
             title,
             duration_seconds: block.remaining.or(block.time_of_day).unwrap_or(0),
             state: "active".to_string(),
+            kind: kind.to_string(),
+            alarm_time_seconds,
+            created_ms: block.created_ms,
         });
     }
 
@@ -345,6 +393,10 @@ fn parse_timed_info(output: &str, creator: &str) -> Vec<Timer> {
                 block.title = Some(value);
             } else if let Some(value) = attribute_value(trimmed, TIME_OF_DAY_ATTR) {
                 block.time_of_day = value.parse::<u64>().ok();
+            } else if let Some(value) = attribute_value(trimmed, EVENT_TYPE_ATTR) {
+                block.event_type = Some(value);
+            } else if let Some(value) = attribute_value(trimmed, CREATED_DATE_ATTR) {
+                block.created_ms = value.parse::<u64>().ok();
             } else if let Some(rest) = trimmed.strip_prefix(TICK_LINE_PREFIX) {
                 if let Some((_, after)) = rest.split_once(TICK_REMAINING_PREFIX) {
                     let digits: String = after.chars().take_while(|c| c.is_ascii_digit()).collect();

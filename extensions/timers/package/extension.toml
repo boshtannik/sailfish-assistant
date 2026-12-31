@@ -1,7 +1,7 @@
 id = "timers"
 name = "Timers"
-version = "0.7.0"
-description = "English timer and wake-up alarm commands: create, wake at clock/relative time, list (generalized question/show phrasing), cancel, get."
+version = "0.8.0"
+description = "English timer and wake-up alarm commands: create, wake at clock/relative time, list/cancel/get with human name+duration or alarm-time labels."
 runtime = "wasm"
 entry = "extension.wasm"
 actions = [

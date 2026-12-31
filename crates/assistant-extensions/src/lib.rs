@@ -28,6 +28,9 @@ use assistant_capabilities::{
     NotesGetArgs, NotesListArgs, NotesSearchArgs, NotesStore, TimerIdArgs, TimerStore,
 };
 use assistant_contract::{ErrorCode, Permission, ToolError, ToolResult};
+use assistant_extension_sdk::{
+    format_clock_time_seconds, timer_duration_seconds, timer_label, timer_labels,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -1228,6 +1231,7 @@ impl ExtensionRuntime {
             if let Some(resolved) = self.resolve_context_note_arguments(&arguments) {
                 arguments = resolved;
             }
+            arguments = self.resolve_note_phrase_arguments(arguments);
         }
         if matches!(action, "timers_cancel" | "timers_get") {
             arguments = self.resolve_timer_reference_arguments(arguments);
@@ -1265,6 +1269,30 @@ impl ExtensionRuntime {
             } else if !id.is_empty() {
                 object.remove("id");
             }
+        } else {
+            let timers = self.timer_entries();
+            let raw_id = object
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let exact = timers
+                .iter()
+                .any(|timer| timer.get("id").and_then(Value::as_str) == Some(raw_id.as_str()));
+            if !exact && !raw_id.is_empty() {
+                let answer = strip_answer_fillers(&raw_id.to_lowercase());
+                let matches: Vec<Value> = timers
+                    .iter()
+                    .filter(|timer| timer_matches(timer, &answer))
+                    .cloned()
+                    .collect();
+                if matches.len() == 1 {
+                    if let Some(timer_id) = matches[0].get("id").and_then(Value::as_str) {
+                        object.insert("id".to_string(), Value::String(timer_id.to_string()));
+                    }
+                }
+            }
         }
         Value::Object(object)
     }
@@ -1285,6 +1313,40 @@ impl ExtensionRuntime {
         }?;
         object.insert("id".to_string(), Value::String(resolved));
         Some(Value::Object(object))
+    }
+
+    fn resolve_note_phrase_arguments(&self, arguments: Value) -> Value {
+        let Some(mut object) = arguments.as_object().cloned() else {
+            return arguments;
+        };
+        let Some(raw_id) = object.get("id").and_then(Value::as_str) else {
+            return arguments;
+        };
+        let id = raw_id.trim();
+        if id.is_empty()
+            || id.chars().all(|ch| ch.is_ascii_digit())
+            || matches!(
+                id.to_lowercase().as_str(),
+                "this"
+                    | "that"
+                    | "current"
+                    | "recent"
+                    | "last"
+                    | "latest"
+                    | "newest"
+                    | "last-edited"
+                    | "last edited"
+            )
+        {
+            return arguments;
+        }
+        let matches = self.search_note_entries(id);
+        if matches.len() == 1 {
+            if let Some(note_id) = matches[0].get("id").and_then(Value::as_str) {
+                object.insert("id".to_string(), Value::String(note_id.to_string()));
+            }
+        }
+        Value::Object(object)
     }
 
     fn start_note_remove_text(
@@ -1339,33 +1401,25 @@ impl ExtensionRuntime {
                 "Which note should I remove text from?",
             );
         };
+        let note_label = note_label_of(&note);
         let has_text = match lock(&self.notes).contains_text(&id, &text) {
             Ok(value) => value,
             Err(error) => {
                 return Ok(TurnResult {
-                    reply: format!("Could not read note {id}: {}", error.message),
+                    reply: format!("Could not read note {note_label}: {}", error.message),
                     trace: None,
                 });
             }
         };
         if !has_text {
             return Ok(TurnResult {
-                reply: format!("I couldn't find \"{text}\" in note {id}."),
+                reply: format!("I couldn't find \"{text}\" in note {note_label}."),
                 trace: None,
             });
         }
-        let title = note
-            .get("title")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        let prompt = if title.is_empty() {
-            format!("Remove \"{text}\" from note {id}? Say yes to confirm or no to cancel.")
-        } else {
-            format!(
-                "Remove \"{text}\" from note {id} (\"{title}\")? Say yes to confirm or no to cancel."
-            )
-        };
+        let prompt = format!(
+            "Remove \"{text}\" from note {note_label}? Say yes to confirm or no to cancel."
+        );
         let mut resolved_args = BTreeMap::new();
         resolved_args.insert("id".to_string(), Value::String(id));
         resolved_args.insert("text".to_string(), Value::String(text));
@@ -1409,7 +1463,7 @@ impl ExtensionRuntime {
                     return self.ask_delete_note(
                         None,
                         reply_template,
-                        &format!("I couldn't find note(s) {}.", missing.join(", ")),
+                        "I couldn't find one or more of those notes.",
                     );
                 }
                 return self.ask_delete_multiple(&ids, reply_template);
@@ -1427,62 +1481,59 @@ impl ExtensionRuntime {
             "" => None,
             other if other.chars().all(|ch| ch.is_ascii_digit()) => Some(other.to_string()),
             other => {
-                if let Some(query) = delete_query_from_target(other) {
-                    if query.is_empty() {
-                        return self.ask_delete_note(
-                            None,
-                            reply_template,
-                            "Which note should I delete?",
-                        );
-                    }
-                    let matches = self.search_note_entries(&query);
-                    match matches.len() {
-                        0 => {
-                            return Ok(TurnResult {
-                                reply: format!("I couldn't find a note containing \"{query}\"."),
-                                trace: None,
-                            });
-                        }
-                        1 => matches[0]
-                            .get("id")
-                            .and_then(Value::as_str)
-                            .map(str::to_string),
-                        _ => {
-                            let prompt = format!(
-                                "I found several notes containing \"{query}\": {}. Which one should I delete? Say a note id, a phrase, or \"all of them\".",
-                                format_note_search_choices(&matches)
-                            );
-                            let candidate_ids: Vec<Value> = matches
-                                .iter()
-                                .filter_map(|note| {
-                                    note.get("id")
-                                        .and_then(Value::as_str)
-                                        .map(|id| Value::String(id.to_string()))
-                                })
-                                .collect();
-                            let mut arguments = BTreeMap::new();
-                            arguments.insert("candidates".to_string(), Value::Array(candidate_ids));
-                            let pending = PendingClarification {
-                                action: "notes_delete".to_string(),
-                                arguments,
-                                reply: reply_template.map(str::to_string),
-                                missing: PendingMissing::NoteId,
-                                prompt: prompt.clone(),
-                                intents: Vec::new(),
-                            };
-                            let prompt = self.set_pending_ask(pending, prompt);
-                            return Ok(TurnResult {
-                                reply: prompt,
-                                trace: None,
-                            });
-                        }
-                    }
-                } else {
+                let query =
+                    delete_query_from_target(other).unwrap_or_else(|| other.trim().to_string());
+                if query.is_empty()
+                    || is_ignorable_id_word(&query)
+                    || matches!(query.as_str(), "note" | "notes" | "it")
+                {
                     return self.ask_delete_note(
                         None,
                         reply_template,
                         "Which note should I delete?",
                     );
+                }
+                let matches = self.search_note_entries(&query);
+                match matches.len() {
+                    0 => {
+                        return Ok(TurnResult {
+                            reply: format!("I couldn't find a note containing \"{query}\"."),
+                            trace: None,
+                        });
+                    }
+                    1 => matches[0]
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .map(str::to_string),
+                    _ => {
+                        let prompt = format!(
+                            "I found several notes containing \"{query}\": {}. Which one should I delete? Say a phrase from the note or \"all of them\".",
+                            format_note_search_choices(&matches)
+                        );
+                        let candidate_ids: Vec<Value> = matches
+                            .iter()
+                            .filter_map(|note| {
+                                note.get("id")
+                                    .and_then(Value::as_str)
+                                    .map(|id| Value::String(id.to_string()))
+                            })
+                            .collect();
+                        let mut arguments = BTreeMap::new();
+                        arguments.insert("candidates".to_string(), Value::Array(candidate_ids));
+                        let pending = PendingClarification {
+                            action: "notes_delete".to_string(),
+                            arguments,
+                            reply: reply_template.map(str::to_string),
+                            missing: PendingMissing::NoteId,
+                            prompt: prompt.clone(),
+                            intents: Vec::new(),
+                        };
+                        let prompt = self.set_pending_ask(pending, prompt);
+                        return Ok(TurnResult {
+                            reply: prompt,
+                            trace: None,
+                        });
+                    }
                 }
             }
         };
@@ -1505,16 +1556,8 @@ impl ExtensionRuntime {
                 "Which note should I delete?",
             );
         };
-        let title = note
-            .get("title")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        let prompt = if title.is_empty() {
-            format!("Delete note {note_id}? Say yes to confirm or no to cancel.")
-        } else {
-            format!("Delete note {note_id} (\"{title}\")? Say yes to confirm or no to cancel.")
-        };
+        let note_label = note_label_of(&note);
+        let prompt = format!("Delete note {note_label}? Say yes to confirm or no to cancel.");
         let mut resolved_args = BTreeMap::new();
         resolved_args.insert("id".to_string(), Value::String(note_id));
         let pending = PendingClarification {
@@ -1540,10 +1583,9 @@ impl ExtensionRuntime {
         let mut labels = Vec::new();
         for id in ids {
             if let Some(note) = self.note_by_id(id) {
-                let title = note.get("title").and_then(Value::as_str).unwrap_or("");
-                labels.push(format!("[{id}] {title}"));
+                labels.push(note_label_of(&note));
             } else {
-                labels.push(format!("[{id}]"));
+                labels.push("\"unknown note\"".to_string());
             }
         }
         let prompt = format!(
@@ -1582,15 +1624,23 @@ impl ExtensionRuntime {
             let Some(id) = value.as_str() else {
                 continue;
             };
+            let fallback_label = self
+                .note_by_id(id)
+                .map(|note| note_label_of(&note))
+                .unwrap_or_else(|| "\"unknown note\"".to_string());
             let result = { lock(&self.notes).delete(id) };
             match result {
                 Ok(data) => {
                     self.update_note_context("notes_delete", &data);
-                    deleted.push(id.to_string());
+                    let label = data
+                        .get("note")
+                        .map(note_label_of)
+                        .unwrap_or(fallback_label);
+                    deleted.push(label);
                 }
                 Err(error) => {
                     return Ok(TurnResult {
-                        reply: format!("Could not delete note {id}: {}", error.message),
+                        reply: format!("Could not delete note {fallback_label}: {}", error.message),
                         trace: None,
                     });
                 }
@@ -1632,23 +1682,16 @@ impl ExtensionRuntime {
                 trace: None,
             });
         }
-        let prompt = if let Some(id) = attempted_id {
-            format!(
-                "I couldn't find note {id}. {prefix} Your notes: {}. Reply with a note id (or several like \"45 and 44\"), a few words from the note, or \"last note\".",
-                format_note_choices(&notes)
-            )
+        let answer_hint = "Reply with a few words from the note or \"last note\".";
+        let choices = format_note_choices(&notes);
+        let prompt = if attempted_id.is_some() {
+            format!("I couldn't find that note. {prefix} Your notes: {choices}. {answer_hint}")
         } else if action == "notes_delete"
             && (prefix.starts_with("Which note should") || prefix == "Which note should I delete?")
         {
-            format!(
-                "Which note should I delete? Your notes: {}. Reply with a note id (or several like \"45 and 44\"), a few words from the note, or \"last note\".",
-                format_note_choices(&notes)
-            )
+            format!("Which note should I delete? Your notes: {choices}. {answer_hint}")
         } else {
-            format!(
-                "{prefix} Your notes: {}. Reply with a note id (or several like \"45 and 44\"), a few words from the note, or \"last note\".",
-                format_note_choices(&notes)
-            )
+            format!("{prefix} Your notes: {choices}. {answer_hint}")
         };
         let pending = PendingClarification {
             action: action.to_string(),
@@ -1852,7 +1895,7 @@ impl ExtensionRuntime {
                     }
                 }
                 let prompt = format!(
-                    "Which note do you mean? Your notes: {}. Reply with a note id (or several like \"45 and 44\"), a few words from the note, or \"last note\".",
+                    "Which note do you mean? Your notes: {}. Reply with a few words from the note or \"last note\".",
                     format_note_choices(&notes)
                 );
                 let pending = make_pending(args, PendingMissing::NoteId, &prompt);
@@ -1862,8 +1905,12 @@ impl ExtensionRuntime {
                 if error.code == ErrorCode::NotFound {
                     let text = args.get("text").and_then(Value::as_str).unwrap_or("");
                     let id = args.get("id").and_then(Value::as_str).unwrap_or("");
+                    let label = self
+                        .note_by_id(id)
+                        .map(|note| note_label_of(&note))
+                        .unwrap_or_else(|| "\"that note\"".to_string());
                     Some(Clarification::Reply(format!(
-                        "I couldn't find \"{text}\" in note {id}."
+                        "I couldn't find \"{text}\" in note {label}."
                     )))
                 } else {
                     let mut args = args;
@@ -1886,7 +1933,11 @@ impl ExtensionRuntime {
                         if id.is_empty() {
                             "What should I add to the note?".to_string()
                         } else {
-                            format!("What should I add to note {id}?")
+                            let label = self
+                                .note_by_id(&id)
+                                .map(|note| note_label_of(&note))
+                                .unwrap_or_else(|| "\"that note\"".to_string());
+                            format!("What should I add to note {label}?")
                         }
                     }
                     _ => "What should I add to the last note?".to_string(),
@@ -1915,7 +1966,7 @@ impl ExtensionRuntime {
                 let mut args = args;
                 args.remove("id");
                 let prompt = format!(
-                    "Which timer do you mean? Active timers: {}. Reply with a timer id or a few words from its title.",
+                    "Which timer do you mean? Active timers: {}. Reply with its name, duration, or alarm time.",
                     format_timer_choices(&timers)
                 );
                 let pending = make_pending(args, PendingMissing::TimerId, &prompt);
@@ -2201,8 +2252,37 @@ impl ExtensionRuntime {
                 );
             };
             let mut args = pending.arguments.clone();
+            args.remove("candidates");
             args.insert("id".to_string(), Value::String(id));
             return PendingResolution::Resolved(args);
+        }
+
+        let candidate_notes: Vec<Value> = pending
+            .arguments
+            .get("candidates")
+            .and_then(Value::as_array)
+            .map(|candidates| {
+                candidates
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .filter_map(|id| self.note_by_id(id))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !candidate_notes.is_empty() {
+            let filtered: Vec<Value> = candidate_notes
+                .iter()
+                .filter(|note| note_matches_answer(note, &answer))
+                .cloned()
+                .collect();
+            if filtered.len() == 1 {
+                if let Some(id) = filtered[0].get("id").and_then(Value::as_str) {
+                    let mut args = pending.arguments.clone();
+                    args.remove("candidates");
+                    args.insert("id".to_string(), Value::String(id.to_string()));
+                    return PendingResolution::Resolved(args);
+                }
+            }
         }
 
         if pending.action == "notes_delete" {
@@ -2215,9 +2295,9 @@ impl ExtensionRuntime {
                         .collect();
                     if !missing.is_empty() {
                         let notes = self.note_entries(5);
+                        let _ = &missing;
                         let prompt = format!(
-                            "I couldn't find note(s) {}. Which notes should I delete? Your notes: {}. Reply with note ids like \"45 and 44\".",
-                            missing.join(", "),
+                            "I couldn't find one or more of those notes. Which notes should I delete? Your notes: {}. Reply with a few words from the note.",
                             format_note_choices(&notes)
                         );
                         let mut updated = pending.clone();
@@ -2230,11 +2310,26 @@ impl ExtensionRuntime {
         }
         if let Some(id) = parse_note_id_answer(&answer) {
             let mut args = pending.arguments.clone();
+            args.remove("candidates");
             args.insert("id".to_string(), Value::String(id));
             return PendingResolution::Resolved(args);
         }
 
         let matches = self.search_note_entries(normalized);
+        let matches = if matches.len() > 1 {
+            let filtered: Vec<Value> = matches
+                .iter()
+                .filter(|note| note_matches_answer(note, &answer))
+                .cloned()
+                .collect();
+            if filtered.is_empty() {
+                matches
+            } else {
+                filtered
+            }
+        } else {
+            matches
+        };
         match matches.len() {
             1 => {
                 let Some(id) = matches[0]
@@ -2245,6 +2340,7 @@ impl ExtensionRuntime {
                     return PendingResolution::Reply("I couldn't read that note.".to_string());
                 };
                 let mut args = pending.arguments.clone();
+                args.remove("candidates");
                 args.insert("id".to_string(), Value::String(id));
                 PendingResolution::Resolved(args)
             }
@@ -2257,17 +2353,30 @@ impl ExtensionRuntime {
                 if !notes.is_empty() {
                     prompt.push_str(&format!(" Your notes: {}.", format_note_choices(&notes)));
                 }
-                prompt.push_str(" Which note do you mean? Say a note id or \"last note\".");
+                prompt.push_str(
+                    " Which note do you mean? Say a few words from the note or \"last note\".",
+                );
                 let mut updated = pending.clone();
                 updated.prompt = prompt.clone();
                 PendingResolution::Ask(updated, prompt)
             }
             _ => {
                 let prompt = format!(
-                    "I found several matching notes: {}. Which one do you mean?",
+                    "I found several matching notes: {}. Which one do you mean? Say more words from the note.",
                     format_note_search_choices(&matches)
                 );
                 let mut updated = pending.clone();
+                let candidate_ids: Vec<Value> = matches
+                    .iter()
+                    .filter_map(|note| {
+                        note.get("id")
+                            .and_then(Value::as_str)
+                            .map(|id| Value::String(id.to_string()))
+                    })
+                    .collect();
+                updated
+                    .arguments
+                    .insert("candidates".to_string(), Value::Array(candidate_ids));
                 updated.prompt = prompt.clone();
                 PendingResolution::Ask(updated, prompt)
             }
@@ -2294,11 +2403,12 @@ impl ExtensionRuntime {
                     .filter(|timer| timer_matches(timer, &answer))
                     .cloned()
                     .collect();
+                let matches = filter_timers_by_order(matches, &answer);
                 if matches.len() == 1 {
                     Some(matches[0].clone())
                 } else if matches.len() > 1 {
                     let prompt = format!(
-                        "I found several timers: {}. Which one do you mean?",
+                        "I found several timers: {}. Which one do you mean? Reply with its name, duration, or alarm time.",
                         format_timer_choices(&matches)
                     );
                     let mut updated = pending.clone();
@@ -2321,7 +2431,7 @@ impl ExtensionRuntime {
             return PendingResolution::NotAnAnswer;
         }
         let prompt = format!(
-            "I couldn't find a timer matching \"{normalized}\". Active timers: {}. Which timer do you mean?",
+            "I couldn't find a timer matching \"{normalized}\". Active timers: {}. Which timer do you mean? Reply with its name, duration, or alarm time.",
             format_timer_choices(&timers)
         );
         let mut updated = pending.clone();
@@ -2370,7 +2480,7 @@ impl ExtensionRuntime {
     }
 }
 
-const BUILTIN_SEED_GENERATION: &str = "builtin-wasm-2";
+const BUILTIN_SEED_GENERATION: &str = "builtin-wasm-3";
 const DELETED_BUILTINS_FILE: &str = ".deleted-builtins";
 
 fn read_deleted_builtins(extensions_dir: &Path) -> BTreeSet<String> {
@@ -2891,42 +3001,183 @@ fn delete_query_from_target(target: &str) -> Option<String> {
     None
 }
 
-fn timer_matches(timer: &Value, answer: &str) -> bool {
-    if answer.is_empty() {
-        return false;
+fn note_label_of(note: &Value) -> String {
+    if let Some(label) = note.get("label").and_then(Value::as_str) {
+        return label.to_string();
     }
-    let id = timer
-        .get("id")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_lowercase();
-    let title = timer
+    let title = note
         .get("title")
         .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_lowercase();
-    id == answer
-        || (!id.is_empty() && answer == format!("timer {id}"))
-        || title == answer
-        || title.contains(answer)
-        || (!id.is_empty()
-            && answer.chars().all(|ch| ch.is_ascii_digit())
-            && id
-                .chars()
-                .filter(|ch| ch.is_ascii_digit())
-                .collect::<String>()
-                == answer)
+        .unwrap_or("(untitled)");
+    format!("\"{title}\"")
+}
+
+fn plain_words(input: &str) -> Vec<String> {
+    input
+        .split(|ch: char| !ch.is_alphanumeric() && ch != '\'')
+        .map(|word| word.trim_matches('\'').to_lowercase())
+        .filter(|word| !word.is_empty())
+        .collect()
+}
+
+fn is_answer_stopword(word: &str) -> bool {
+    matches!(
+        word,
+        "the"
+            | "a"
+            | "an"
+            | "one"
+            | "please"
+            | "my"
+            | "note"
+            | "notes"
+            | "that"
+            | "this"
+            | "it"
+            | "of"
+            | "to"
+            | "for"
+            | "from"
+            | "on"
+            | "in"
+            | "with"
+            | "me"
+    )
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DuplicateChoice {
+    First,
+    Second,
+    Third,
+    Last,
+}
+
+fn duplicate_choice(words: &[String]) -> Option<DuplicateChoice> {
+    if words.iter().any(|word| {
+        matches!(
+            word.as_str(),
+            "earlier" | "older" | "oldest" | "first" | "1st"
+        )
+    }) {
+        return Some(DuplicateChoice::First);
+    }
+    if words.iter().any(|word| {
+        matches!(
+            word.as_str(),
+            "later" | "newer" | "latest" | "newest" | "last"
+        )
+    }) {
+        return Some(DuplicateChoice::Last);
+    }
+    if words
+        .iter()
+        .any(|word| matches!(word.as_str(), "second" | "2nd"))
+    {
+        return Some(DuplicateChoice::Second);
+    }
+    if words
+        .iter()
+        .any(|word| matches!(word.as_str(), "third" | "3rd"))
+    {
+        return Some(DuplicateChoice::Third);
+    }
+    None
+}
+
+fn is_duplicate_word(word: &str) -> bool {
+    matches!(
+        word,
+        "earlier"
+            | "later"
+            | "older"
+            | "newer"
+            | "oldest"
+            | "newest"
+            | "latest"
+            | "first"
+            | "second"
+            | "third"
+            | "last"
+            | "1st"
+            | "2nd"
+            | "3rd"
+            | "created"
+    )
+}
+
+fn duplicate_choice_matches(choice: DuplicateChoice, index: usize, total: usize) -> bool {
+    match choice {
+        DuplicateChoice::First => index == 0,
+        DuplicateChoice::Second => index == 1,
+        DuplicateChoice::Third => index == 2,
+        DuplicateChoice::Last => index + 1 == total,
+    }
+}
+
+fn token_matches(haystack: &str, needle: &str) -> bool {
+    haystack == needle
+        || (haystack.len() >= 3
+            && needle.len() >= 3
+            && (haystack.starts_with(needle) || needle.starts_with(haystack)))
+}
+
+fn note_haystack_words(note: &Value) -> Vec<String> {
+    let mut text = String::new();
+    for key in ["label", "title", "body", "snippet", "disambiguator"] {
+        if let Some(value) = note.get(key).and_then(Value::as_str) {
+            text.push(' ');
+            text.push_str(value);
+        }
+    }
+    plain_words(&text)
+}
+
+fn note_matches_answer(note: &Value, answer: &str) -> bool {
+    let words = plain_words(answer);
+    if words.is_empty() {
+        return false;
+    }
+    let meaningful: Vec<String> = words
+        .iter()
+        .filter(|word| !is_answer_stopword(word))
+        .cloned()
+        .collect();
+    if meaningful.is_empty() {
+        return false;
+    }
+    let haystack = note_haystack_words(note);
+    if let Some(choice) = duplicate_choice(&words) {
+        if let (Some(index), Some(total)) = (
+            note.get("duplicate_index").and_then(Value::as_u64),
+            note.get("duplicate_total").and_then(Value::as_u64),
+        ) {
+            if !duplicate_choice_matches(choice, index as usize, total as usize) {
+                return false;
+            }
+            let rest: Vec<&String> = meaningful
+                .iter()
+                .filter(|word| !is_duplicate_word(word))
+                .collect();
+            if rest.is_empty() {
+                return true;
+            }
+            return rest
+                .iter()
+                .all(|needle| haystack.iter().any(|word| token_matches(word, needle)));
+        }
+        return false;
+    }
+    meaningful
+        .iter()
+        .all(|needle| haystack.iter().any(|word| token_matches(word, needle)))
 }
 
 fn format_note_choices(notes: &[Value]) -> String {
     notes
         .iter()
         .take(5)
-        .map(|note| {
-            let id = note.get("id").and_then(Value::as_str).unwrap_or("?");
-            let title = note.get("title").and_then(Value::as_str).unwrap_or("");
-            format!("[{id}] {title}")
-        })
+        .map(note_label_of)
         .collect::<Vec<_>>()
         .join("; ")
 }
@@ -2936,31 +3187,211 @@ fn format_note_search_choices(notes: &[Value]) -> String {
         .iter()
         .take(5)
         .map(|note| {
-            let id = note.get("id").and_then(Value::as_str).unwrap_or("?");
+            let label = note_label_of(note);
             let title = note.get("title").and_then(Value::as_str).unwrap_or("");
             let snippet = note.get("snippet").and_then(Value::as_str).unwrap_or("");
             if snippet.is_empty() || snippet == title {
-                format!("[{id}] {title}")
+                label
             } else {
-                format!("[{id}] {title} ({snippet})")
+                format!("{label} ({snippet})")
             }
         })
         .collect::<Vec<_>>()
         .join("; ")
 }
 
+fn timer_matches(timer: &Value, answer: &str) -> bool {
+    if answer.is_empty() {
+        return false;
+    }
+    let id = timer
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_lowercase();
+    if id == answer || (!id.is_empty() && answer == format!("timer {id}")) {
+        return true;
+    }
+    if !id.is_empty()
+        && answer.chars().all(|ch| ch.is_ascii_digit())
+        && id
+            .chars()
+            .filter(|ch| ch.is_ascii_digit())
+            .collect::<String>()
+            == answer
+    {
+        return true;
+    }
+    let title = timer
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_lowercase();
+    let label = timer
+        .get("label")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .unwrap_or_else(|| timer_label(timer))
+        .to_lowercase();
+    if label == answer || label.contains(answer) {
+        return true;
+    }
+    if !title.is_empty() && (title == answer || title.contains(answer)) {
+        return true;
+    }
+    let answer_words = plain_words(answer);
+    let meaningful: Vec<&String> = answer_words
+        .iter()
+        .filter(|word| !is_answer_stopword(word) && !is_duplicate_word(word))
+        .collect();
+    if !meaningful.is_empty() {
+        let label_words = plain_words(&label);
+        if meaningful
+            .iter()
+            .all(|needle| label_words.iter().any(|word| token_matches(word, needle)))
+        {
+            return true;
+        }
+    }
+    let answer_clean = strip_answer_fillers(answer);
+    if let Some(seconds) = parse_duration_text(&answer_clean) {
+        if seconds == timer_duration_seconds(timer) {
+            return true;
+        }
+    }
+    if let Some(alarm_seconds) = timer.get("alarm_time_seconds").and_then(Value::as_u64) {
+        if alarm_time_matches(alarm_seconds, answer) {
+            return true;
+        }
+    }
+    false
+}
+
+fn alarm_time_matches(alarm_seconds: u64, answer: &str) -> bool {
+    let clock = format_clock_time_seconds(alarm_seconds).to_lowercase();
+    if answer.contains(&clock) {
+        return true;
+    }
+    let mut tokens: Vec<String> = plain_words(answer)
+        .into_iter()
+        .filter(|word| {
+            !matches!(
+                word.as_str(),
+                "at" | "the"
+                    | "a"
+                    | "an"
+                    | "o"
+                    | "clock"
+                    | "oclock"
+                    | "wake"
+                    | "up"
+                    | "alarm"
+                    | "timer"
+                    | "created"
+                    | "earlier"
+                    | "later"
+                    | "it"
+                    | "is"
+                    | "for"
+                    | "on"
+                    | "my"
+                    | "please"
+            )
+        })
+        .collect();
+    if tokens.len() > 1 && tokens.last().map(String::as_str) == Some("one") {
+        tokens.pop();
+    }
+    if tokens.is_empty() {
+        return false;
+    }
+    let refs: Vec<&str> = tokens.iter().map(String::as_str).collect();
+    let Some((hour, minute, period)) = datetime::parse_clock_tokens(&refs) else {
+        return false;
+    };
+    let target = u64::from(hour) * 3600 + u64::from(minute) * 60;
+    let candidates: Vec<u32> = match period {
+        Some("am") => {
+            if hour == 12 {
+                vec![0]
+            } else {
+                vec![hour]
+            }
+        }
+        Some("pm") => {
+            if hour == 12 {
+                vec![12]
+            } else if hour < 12 {
+                vec![hour + 12]
+            } else {
+                vec![hour]
+            }
+        }
+        Some("night") => {
+            if hour == 12 {
+                vec![0]
+            } else if hour < 12 {
+                vec![hour + 12]
+            } else {
+                vec![hour]
+            }
+        }
+        _ => {
+            if hour == 0 {
+                vec![0]
+            } else if hour == 12 {
+                vec![12, 0]
+            } else if hour > 12 {
+                vec![hour]
+            } else {
+                vec![hour, hour + 12]
+            }
+        }
+    };
+    candidates.into_iter().any(|candidate_hour| {
+        u64::from(candidate_hour) * 3600 + u64::from(minute) * 60 == target
+            && target == alarm_seconds
+    })
+}
+
+fn filter_timers_by_order(matches: Vec<Value>, answer: &str) -> Vec<Value> {
+    if matches.len() <= 1 {
+        return matches;
+    }
+    let words = plain_words(answer);
+    let Some(choice) = duplicate_choice(&words) else {
+        return matches;
+    };
+    let index = match choice {
+        DuplicateChoice::First => 0,
+        DuplicateChoice::Second => 1,
+        DuplicateChoice::Third => 2,
+        DuplicateChoice::Last => matches.len() - 1,
+    };
+    if index < matches.len() {
+        vec![matches[index].clone()]
+    } else {
+        matches
+    }
+}
+
 fn format_timer_choices(timers: &[Value]) -> String {
+    let fallback_labels = timer_labels(timers);
     timers
         .iter()
-        .take(5)
-        .map(|timer| {
-            let id = timer.get("id").and_then(Value::as_str).unwrap_or("?");
-            let title = timer.get("title").and_then(Value::as_str).unwrap_or("");
-            let seconds = timer
-                .get("duration_seconds")
-                .and_then(Value::as_u64)
-                .unwrap_or(0);
-            format!("[{id}] {title} ({seconds} s)")
+        .enumerate()
+        .map(|(index, timer)| {
+            timer
+                .get("label")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .unwrap_or_else(|| {
+                    fallback_labels
+                        .get(index)
+                        .cloned()
+                        .unwrap_or_else(|| timer_label(timer))
+                })
         })
         .collect::<Vec<_>>()
         .join("; ")
@@ -2986,13 +3417,16 @@ mod tests {
         let created = runtime
             .handle_text("write a note to buy the bread in the shop.")
             .unwrap();
-        assert_eq!(created.reply, "Note created (id 1).");
+        assert_eq!(
+            created.reply,
+            "Note created: \"buy the bread in the shop\"."
+        );
         let result = runtime.handle_text("read last note").unwrap();
         assert_eq!(result.reply, "buy the bread in the shop");
         let second = runtime
             .handle_text("write a note to buy the bread and chips")
             .unwrap();
-        assert_eq!(second.reply, "Note created (id 2).");
+        assert_eq!(second.reply, "Note created: \"buy the bread and chips\".");
         let latest = runtime.handle_text("read last note").unwrap();
         assert_eq!(latest.reply, "buy the bread and chips");
     }
@@ -3002,11 +3436,11 @@ mod tests {
         let dir = tempdir().unwrap();
         let mut runtime = test_runtime(dir.path());
         let timer = runtime.handle_text("set a timer for 5 seconds.").unwrap();
-        assert!(timer.reply.contains("Timer set: Timer (5 s, id t1)"));
+        assert_eq!(timer.reply, "Timer set for 5 seconds.");
         let named = runtime
             .handle_text("start a timer for 10 minutes to boil water")
             .unwrap();
-        assert!(named.reply.contains("Timer set: boil water (600 s, id t2)"));
+        assert_eq!(named.reply, "Timer set: \"boil water\" (10 minutes).");
         let time = runtime.handle_text("what time is it?").unwrap();
         assert!(time.reply.starts_with("It is "));
         let delete = runtime.handle_text("delete the last note").unwrap();
@@ -3023,7 +3457,10 @@ mod tests {
         runtime.handle_text("write a note to buy the milk").unwrap();
         // Recent note after creation is id 2; cancel keeps it.
         let ask = runtime.handle_text("delete this note").unwrap();
-        assert!(ask.reply.contains("Delete note 2"), "{ask:?}");
+        assert!(
+            ask.reply.contains("Delete note \"buy the milk\""),
+            "{ask:?}"
+        );
         assert!(ask.reply.contains("yes to confirm"), "{ask:?}");
         assert!(ask.trace.is_none());
         assert_eq!(runtime.handle_text("no").unwrap().reply, "Okay, cancelled.");
@@ -3037,12 +3474,15 @@ mod tests {
         let read_old = runtime.handle_text("read note 1").unwrap();
         assert!(read_old.reply.contains("bread"));
         let ask = runtime.handle_text("Delay this note.").unwrap();
-        assert!(ask.reply.contains("Delete note 1"), "{ask:?}");
+        assert!(
+            ask.reply.contains("Delete note \"buy the bread\""),
+            "{ask:?}"
+        );
         let deleted = runtime.handle_text("yes").unwrap();
-        assert_eq!(deleted.reply, "Note 1 deleted.");
+        assert_eq!(deleted.reply, "Note \"buy the bread\" deleted.");
         let list = runtime.handle_text("notes").unwrap();
-        assert!(list.reply.contains("[2] buy the milk"), "{list:?}");
-        assert!(!list.reply.contains("[1]"), "{list:?}");
+        assert!(list.reply.contains("\"buy the milk\""), "{list:?}");
+        assert!(!list.reply.contains("\"buy the bread\""), "{list:?}");
 
         // Last edited note tracks the most recent create/append even after reading another.
         runtime
@@ -3051,18 +3491,24 @@ mod tests {
         // Id 3 is newest/last edited; read id 2 to change recent (not last-edited).
         runtime.handle_text("read note 2").unwrap();
         let ask = runtime.handle_text("delete last edited note").unwrap();
-        assert!(ask.reply.contains("Delete note 3"), "{ask:?}");
+        assert!(
+            ask.reply.contains("Delete note \"buy the bread again\""),
+            "{ask:?}"
+        );
         let deleted = runtime.handle_text("confirm").unwrap();
-        assert_eq!(deleted.reply, "Note 3 deleted.");
+        assert_eq!(deleted.reply, "Note \"buy the bread again\" deleted.");
         let list = runtime.handle_text("notes").unwrap();
-        assert!(list.reply.contains("[2] buy the milk"), "{list:?}");
-        assert!(!list.reply.contains("[3]"), "{list:?}");
+        assert!(list.reply.contains("\"buy the milk\""), "{list:?}");
+        assert!(!list.reply.contains("\"buy the bread again\""), "{list:?}");
 
         // Phrase-based deletion confirms and deletes the matching note only.
         let ask = runtime.handle_text("delete note containing milk").unwrap();
-        assert!(ask.reply.contains("Delete note 2"), "{ask:?}");
+        assert!(
+            ask.reply.contains("Delete note \"buy the milk\""),
+            "{ask:?}"
+        );
         let deleted = runtime.handle_text("yes").unwrap();
-        assert_eq!(deleted.reply, "Note 2 deleted.");
+        assert_eq!(deleted.reply, "Note \"buy the milk\" deleted.");
         assert!(runtime
             .handle_text("notes")
             .unwrap()
@@ -3079,12 +3525,12 @@ mod tests {
         let ask = runtime.handle_text("delete note containing buy").unwrap();
         assert!(ask.reply.contains("found several notes"), "{ask:?}");
         let ask = runtime.handle_text("bread").unwrap();
-        assert!(ask.reply.contains("Delete note 1"), "{ask:?}");
+        assert!(ask.reply.contains("Delete note \"buy bread\""), "{ask:?}");
         let deleted = runtime.handle_text("yes").unwrap();
-        assert_eq!(deleted.reply, "Note 1 deleted.");
+        assert_eq!(deleted.reply, "Note \"buy bread\" deleted.");
         let list = runtime.handle_text("notes").unwrap();
         assert!(list.reply.contains("butter"), "{list:?}");
-        assert!(!list.reply.contains("bread"), "{list:?}");
+        assert!(!list.reply.contains("buy bread"), "{list:?}");
 
         // Fresh runtime has no context yet: asks which note, then confirms.
         let dir2 = tempdir().unwrap();
@@ -3154,7 +3600,7 @@ mod tests {
         );
         assert_eq!(
             fs::read_to_string(extensions.join(".builtin-extensions.seeded")).unwrap(),
-            "builtin-wasm-2"
+            "builtin-wasm-3"
         );
     }
 
@@ -3233,25 +3679,34 @@ mod tests {
         let dir = tempdir().unwrap();
         let mut runtime = test_runtime(dir.path());
         let created = runtime.handle_text("write a note to buy bread").unwrap();
-        assert_eq!(created.reply, "Note created (id 1).");
+        assert_eq!(created.reply, "Note created: \"buy bread\".");
 
         let appended = runtime.handle_text("add milk to the last note").unwrap();
-        assert!(appended.reply.contains("Note 1 updated."), "{appended:?}");
+        assert!(
+            appended.reply.contains("Note \"buy bread\" updated."),
+            "{appended:?}"
+        );
         let read = runtime.handle_text("read my last note").unwrap();
         assert_eq!(read.reply, "buy bread\nmilk");
 
         let extended = runtime
             .handle_text("extend an last node with butter")
             .unwrap();
-        assert!(extended.reply.contains("Note 1 updated."), "{extended:?}");
+        assert!(
+            extended.reply.contains("Note \"buy bread\" updated."),
+            "{extended:?}"
+        );
         let body = runtime.handle_text("read last node").unwrap().reply;
         assert!(body.contains("butter"), "{body}");
 
         let by_id = runtime.handle_text("add eggs to note 1").unwrap();
-        assert!(by_id.reply.contains("Note 1 updated."), "{by_id:?}");
+        assert!(
+            by_id.reply.contains("Note \"buy bread\" updated."),
+            "{by_id:?}"
+        );
         let extended_by_id = runtime.handle_text("extend note 1 with cheese").unwrap();
         assert!(
-            extended_by_id.reply.contains("Note 1 updated."),
+            extended_by_id.reply.contains("Note \"buy bread\" updated."),
             "{extended_by_id:?}"
         );
         let final_body = runtime.handle_text("read note 1").unwrap().reply;
@@ -3265,7 +3720,10 @@ mod tests {
         let line = runtime
             .handle_text("add a line to the last note: mustard")
             .unwrap();
-        assert!(line.reply.contains("Note 1 updated."), "{line:?}");
+        assert!(
+            line.reply.contains("Note \"buy bread\" updated."),
+            "{line:?}"
+        );
         let body = runtime.handle_text("read last note").unwrap().reply;
         assert!(body.contains("mustard"), "{body}");
     }
@@ -3316,13 +3774,16 @@ mod tests {
         assert!(asked.reply.contains("Which note do you mean?"), "{asked:?}");
         assert!(!asked.reply.contains("failed"), "{asked:?}");
         assert!(!asked.reply.contains("Hint:"), "{asked:?}");
-        assert!(asked.reply.contains("[1] buy the bread"), "{asked:?}");
-        assert!(asked.reply.contains("[2] buy the milk"), "{asked:?}");
+        assert!(asked.reply.contains("\"buy the bread\""), "{asked:?}");
+        assert!(asked.reply.contains("\"buy the milk\""), "{asked:?}");
         assert!(asked.trace.is_none());
 
         // Answer by a unique phrase from the note body.
         let resolved = runtime.handle_text("bread").unwrap();
-        assert!(resolved.reply.contains("Note 1 updated."), "{resolved:?}");
+        assert!(
+            resolved.reply.contains("Note \"buy the bread\" updated."),
+            "{resolved:?}"
+        );
         let body = runtime.handle_text("read note 1").unwrap().reply;
         assert!(body.starts_with("buy the bread"), "{body}");
         assert!(body.contains("create application"), "{body}");
@@ -3333,7 +3794,10 @@ mod tests {
             .unwrap();
         assert!(asked.reply.contains("Which note do you mean?"));
         let resolved = runtime.handle_text("last note").unwrap();
-        assert!(resolved.reply.contains("Note 2 updated."), "{resolved:?}");
+        assert!(
+            resolved.reply.contains("Note \"buy the milk\" updated."),
+            "{resolved:?}"
+        );
 
         // "with the ..." strips the leading article from the pending append body.
         let asked = runtime
@@ -3341,7 +3805,10 @@ mod tests {
             .unwrap();
         assert!(asked.reply.contains("Which note do you mean?"), "{asked:?}");
         let resolved = runtime.handle_text("2").unwrap();
-        assert!(resolved.reply.contains("Note 2 updated."), "{resolved:?}");
+        assert!(
+            resolved.reply.contains("Note \"buy the milk\" updated."),
+            "{resolved:?}"
+        );
         let body = runtime.handle_text("read note 2").unwrap().reply;
         assert!(body.ends_with("pick up the keys"), "{body}");
 
@@ -3354,7 +3821,10 @@ mod tests {
             "{several:?}"
         );
         let resolved = runtime.handle_text("2").unwrap();
-        assert!(resolved.reply.contains("Note 2 updated."), "{resolved:?}");
+        assert!(
+            resolved.reply.contains("Note \"buy the milk\" updated."),
+            "{resolved:?}"
+        );
 
         // Cancellation and switching to a new command clear pending context.
         let asked = runtime
@@ -3388,7 +3858,10 @@ mod tests {
         let appended = runtime
             .handle_text("append last note to buy the milk")
             .unwrap();
-        assert!(appended.reply.contains("Note 1 updated."), "{appended:?}");
+        assert!(
+            appended.reply.contains("Note \"buy the bread\" updated."),
+            "{appended:?}"
+        );
         let body = runtime.handle_text("read note 1").unwrap().reply;
         assert!(body.contains("buy the milk"), "{body}");
         assert!(!body.contains("to buy the milk"), "{body}");
@@ -3401,11 +3874,14 @@ mod tests {
             asked.reply.contains("Which timer do you mean?"),
             "{asked:?}"
         );
-        assert!(asked.reply.contains("[t1] tea"), "{asked:?}");
-        assert!(!asked.reply.contains("failed"), "{asked:?}");
+        assert!(asked.reply.contains("\"tea\" (5 minutes)"), "{asked:?}");
+        assert!(!asked.reply.contains("t1"), "{asked:?}");
+        assert!(!asked.reply.contains("300 s"), "{asked:?}");
         let cancelled = runtime.handle_text("tea").unwrap();
         assert!(
-            cancelled.reply.contains("Timer t1 cancelled."),
+            cancelled
+                .reply
+                .contains("Timer cancelled: \"tea\" (5 minutes)."),
             "{cancelled:?}"
         );
         let asked = runtime.handle_text("show timer to").unwrap();
@@ -3457,12 +3933,14 @@ mod tests {
         ] {
             let answer = runtime.handle_text(query).unwrap();
             assert!(
-                answer.reply.starts_with("Wake-up alarm set in "),
+                answer.reply.starts_with("Wake-up alarm set "),
                 "{query} -> {answer:?}"
             );
         }
         let first = runtime.handle_text("wake me up in 40 minutes").unwrap();
-        assert!(first.reply.contains("40 min"), "{first:?}");
+        assert!(first.reply.contains("40 minutes"), "{first:?}");
+        let clock_alarm = runtime.handle_text("wake me up at 6 am").unwrap();
+        assert!(clock_alarm.reply.contains("for 06:00"), "{clock_alarm:?}");
         let bad_wake = runtime.handle_text("wake me up at banana").unwrap();
         assert!(
             bad_wake
@@ -3614,17 +4092,14 @@ mod tests {
         }
 
         let todo = runtime.handle_text("created to do list.").unwrap();
-        assert!(todo.reply.starts_with("Note created (id "), "{todo:?}");
+        assert_eq!(todo.reply, "Note created: \"To-do list\".");
         let body = runtime.handle_text("read last note").unwrap().reply;
         assert_eq!(body, "To-do list");
 
         let created = runtime
             .handle_text("add note to write the article.")
             .unwrap();
-        assert!(
-            created.reply.starts_with("Note created (id "),
-            "{created:?}"
-        );
+        assert!(created.reply.starts_with("Note created: "), "{created:?}");
         assert_eq!(
             runtime.handle_text("read last note").unwrap().reply,
             "write the article"
@@ -3632,10 +4107,7 @@ mod tests {
         let created2 = runtime
             .handle_text("Add note to write in the article.")
             .unwrap();
-        assert!(
-            created2.reply.starts_with("Note created (id "),
-            "{created2:?}"
-        );
+        assert!(created2.reply.starts_with("Note created: "), "{created2:?}");
         assert_eq!(
             runtime.handle_text("read last note").unwrap().reply,
             "write in the article"
@@ -3645,7 +4117,7 @@ mod tests {
             .handle_text("Create a new note, and write there to buy the groceries.")
             .unwrap();
         assert!(
-            verbose_note.reply.starts_with("Note created (id "),
+            verbose_note.reply.starts_with("Note created: "),
             "{verbose_note:?}"
         );
         assert_eq!(
@@ -3655,10 +4127,7 @@ mod tests {
         let new_note = runtime
             .handle_text("Create a new note to buy the groceries.")
             .unwrap();
-        assert!(
-            new_note.reply.starts_with("Note created (id "),
-            "{new_note:?}"
-        );
+        assert!(new_note.reply.starts_with("Note created: "), "{new_note:?}");
         assert_eq!(
             runtime.handle_text("read last note").unwrap().reply,
             "buy the groceries"
@@ -3666,7 +4135,7 @@ mod tests {
         let in_it = runtime
             .handle_text("Create a new note and write in it call mom")
             .unwrap();
-        assert!(in_it.reply.starts_with("Note created (id "), "{in_it:?}");
+        assert!(in_it.reply.starts_with("Note created: "), "{in_it:?}");
         assert_eq!(
             runtime.handle_text("read last note").unwrap().reply,
             "call mom"
@@ -3675,10 +4144,7 @@ mod tests {
         let old_asr = runtime
             .handle_text("right to buy the bread and the store.")
             .unwrap();
-        assert!(
-            old_asr.reply.starts_with("Note created (id "),
-            "{old_asr:?}"
-        );
+        assert!(old_asr.reply.starts_with("Note created: "), "{old_asr:?}");
         assert_eq!(
             runtime.handle_text("read last note").unwrap().reply,
             "buy the bread and the store"
@@ -3691,7 +4157,7 @@ mod tests {
             .handle_text("add note to write the article")
             .unwrap();
         let appended = runtime2.handle_text("add note 1 to buy milk").unwrap();
-        assert_eq!(appended.reply, "Note 1 updated.");
+        assert_eq!(appended.reply, "Note \"write the article\" updated.");
         assert_eq!(
             runtime2.handle_text("read note 1").unwrap().reply,
             "write the article\nbuy milk"
@@ -3703,10 +4169,7 @@ mod tests {
             .unwrap();
         assert!(asked.reply.contains("Which note do you mean?"), "{asked:?}");
         let created = runtime2.handle_text("New one.").unwrap();
-        assert!(
-            created.reply.starts_with("Note created (id "),
-            "{created:?}"
-        );
+        assert!(created.reply.starts_with("Note created: "), "{created:?}");
         assert_eq!(
             runtime2.handle_text("read last note").unwrap().reply,
             "call mom"
@@ -3752,7 +4215,10 @@ mod tests {
         assert!(runtime.handle_text("timers").unwrap().reply.contains("tea"));
 
         let asked = runtime.handle_text("delete this note").unwrap();
-        assert!(asked.reply.contains("Delete note 1"), "{asked:?}");
+        assert!(
+            asked.reply.contains("Delete note \"keep this\""),
+            "{asked:?}"
+        );
         assert!(asked.reply.contains("cancel"), "{asked:?}");
         assert_eq!(
             runtime.handle_text("cancel it.").unwrap().reply,
@@ -3783,7 +4249,7 @@ mod tests {
             .unwrap();
         assert!(asked.reply.contains("Which note do you mean?"), "{asked:?}");
         let appended = runtime.handle_text("The last one.").unwrap();
-        assert_eq!(appended.reply, "Note 1 updated.");
+        assert_eq!(appended.reply, "Note \"buy groceries\" updated.");
         assert_eq!(
             runtime.handle_text("read note 1").unwrap().reply,
             "buy groceries\n2 by bicycle"
@@ -3794,7 +4260,7 @@ mod tests {
             .unwrap();
         assert!(asked.reply.contains("Which note do you mean?"), "{asked:?}");
         let appended = runtime.handle_text("Last one.").unwrap();
-        assert_eq!(appended.reply, "Note 1 updated.");
+        assert_eq!(appended.reply, "Note \"buy groceries\" updated.");
         let body = runtime.handle_text("read note 1").unwrap().reply;
         assert!(body.ends_with("\nbuy a bicycle"), "{body}");
 
@@ -3823,10 +4289,13 @@ mod tests {
         let asked = runtime2
             .handle_text("delete note about buying the bicycle.")
             .unwrap();
-        assert!(asked.reply.contains("Delete note 1"), "{asked:?}");
+        assert!(
+            asked.reply.contains("Delete note \"buy a bicycle\""),
+            "{asked:?}"
+        );
         assert_eq!(
             runtime2.handle_text("yes").unwrap().reply,
-            "Note 1 deleted."
+            "Note \"buy a bicycle\" deleted."
         );
         let list = runtime2.handle_text("notes").unwrap();
         assert!(list.reply.contains("groceries bicycle bell"), "{list:?}");
@@ -3850,10 +4319,16 @@ mod tests {
             .handle_text("All of them or both of them.")
             .unwrap();
         assert!(confirm.reply.contains("Delete notes"), "{confirm:?}");
-        assert!(confirm.reply.contains("[1]"), "{confirm:?}");
-        assert!(confirm.reply.contains("[2]"), "{confirm:?}");
+        assert!(confirm.reply.contains("\"buy a bicycle\""), "{confirm:?}");
+        assert!(
+            confirm.reply.contains("\"buy bicycle bell\""),
+            "{confirm:?}"
+        );
         let deleted = runtime3.handle_text("yes").unwrap();
-        assert_eq!(deleted.reply, "Deleted notes: 1, 2.");
+        assert_eq!(
+            deleted.reply,
+            "Deleted notes: \"buy a bicycle\", \"buy bicycle bell\"."
+        );
         assert!(runtime3
             .handle_text("notes")
             .unwrap()
@@ -4256,51 +4731,42 @@ mod tests {
         let created = runtime
             .handle_text("Create a note to buy a bicycle.")
             .unwrap();
-        let note1 = created
-            .reply
-            .trim_start_matches("Note created (id ")
-            .trim_end_matches(").")
-            .to_string();
+        assert_eq!(created.reply, "Note created: \"buy a bicycle\".");
         let asked = runtime.handle_text("delete that note.").unwrap();
         assert!(
-            asked.reply.contains(&format!("Delete note {note1}")),
+            asked.reply.contains("Delete note \"buy a bicycle\""),
             "{asked:?}"
         );
         assert!(!asked.reply.contains("Which note"), "{asked:?}");
         let deleted = runtime.handle_text("yes").unwrap();
-        assert_eq!(deleted.reply, format!("Note {note1} deleted."));
+        assert_eq!(deleted.reply, "Note \"buy a bicycle\" deleted.");
 
-        let created = runtime.handle_text("Create a note to buy milk.").unwrap();
-        let note1 = created
-            .reply
-            .trim_start_matches("Note created (id ")
-            .trim_end_matches(").")
-            .to_string();
-        let created = runtime.handle_text("Create a note to buy bread.").unwrap();
-        let note2 = created
-            .reply
-            .trim_start_matches("Note created (id ")
-            .trim_end_matches(").")
-            .to_string();
+        runtime.handle_text("Create a note to buy milk.").unwrap();
+        runtime.handle_text("Create a note to buy bread.").unwrap();
+        let ids: Vec<String> = lock(&runtime.notes)
+            .list(NotesListArgs { limit: None })
+            .unwrap()["notes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|note| note.get("id").and_then(Value::as_str))
+            .map(str::to_string)
+            .collect();
+        assert_eq!(ids.len(), 2);
 
-        // Pending deletion accepts several numeric ids and asks once for both.
+        // Pending deletion accepts several numeric ids (kept internal) and asks once for both.
         let asked = runtime.handle_text("delete a note").unwrap();
         assert!(
             asked.reply.contains("Which note should I delete?"),
             "{asked:?}"
         );
         let ask_both = runtime
-            .handle_text(&format!("{note1} and {note2}."))
+            .handle_text(&format!("{} and {}.", ids[0], ids[1]))
             .unwrap();
         assert!(ask_both.reply.contains("Delete notes"), "{ask_both:?}");
-        assert!(
-            ask_both.reply.contains(&format!("[{note1}]")),
-            "{ask_both:?}"
-        );
-        assert!(
-            ask_both.reply.contains(&format!("[{note2}]")),
-            "{ask_both:?}"
-        );
+        assert!(ask_both.reply.contains("\"buy milk\""), "{ask_both:?}");
+        assert!(ask_both.reply.contains("\"buy bread\""), "{ask_both:?}");
+        assert!(!ask_both.reply.contains("[2]"), "{ask_both:?}");
         let cancelled = runtime.handle_text("no").unwrap();
         assert_eq!(cancelled.reply, "Okay, cancelled.");
 
@@ -4310,32 +4776,44 @@ mod tests {
             "{asked:?}"
         );
         let ask_both = runtime
-            .handle_text(&format!("{note1} and {note2}."))
+            .handle_text(&format!("{} and {}.", ids[0], ids[1]))
             .unwrap();
         assert!(ask_both.reply.contains("Delete notes"), "{ask_both:?}");
         let deleted = runtime.handle_text("yes").unwrap();
-        assert_eq!(deleted.reply, format!("Deleted notes: {note1}, {note2}."));
+        assert!(
+            deleted.reply.contains("Deleted notes:")
+                && deleted.reply.contains("\"buy milk\"")
+                && deleted.reply.contains("\"buy bread\""),
+            "{deleted:?}"
+        );
         assert!(runtime
             .handle_text("notes")
             .unwrap()
             .reply
             .contains("No notes"));
 
-        // Direct plural command with multiple ids also confirms and deletes both.
+        // Direct plural command with multiple internal ids also confirms and deletes both.
         runtime.handle_text("Create a note to call mom.").unwrap();
         runtime.handle_text("Create a note to call dad.").unwrap();
         let noted = runtime.handle_text("notes").unwrap().reply;
-        let ids: Vec<String> = noted
-            .lines()
-            .filter_map(|line| {
-                line.strip_prefix("- [")
-                    .and_then(|rest| rest.split(']').next())
-                    .map(str::to_string)
-            })
+        assert!(noted.contains("\"call mom\""), "{noted}");
+        assert!(noted.contains("\"call dad\""), "{noted}");
+        let ids: Vec<String> = lock(&runtime.notes)
+            .list(NotesListArgs { limit: None })
+            .unwrap()["notes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|note| note.get("id").and_then(Value::as_str))
+            .map(str::to_string)
             .collect();
-        assert_eq!(ids.len(), 2, "{noted}");
-        let direct = runtime.handle_text("delete notes 1 and 2").unwrap();
+        assert_eq!(ids.len(), 2);
+        let direct = runtime
+            .handle_text(&format!("delete notes {} and {}", ids[0], ids[1]))
+            .unwrap();
         assert!(direct.reply.contains("Delete notes"), "{direct:?}");
+        assert!(direct.reply.contains("\"call mom\""), "{direct:?}");
+        assert!(direct.reply.contains("\"call dad\""), "{direct:?}");
         let confirmed = runtime.handle_text("yes").unwrap();
         assert!(
             confirmed.reply.starts_with("Deleted notes:"),
@@ -4349,14 +4827,22 @@ mod tests {
 
         // Missing ids are rejected before any confirmation.
         runtime.handle_text("Create a note to keep me.").unwrap();
+        let keep_id = lock(&runtime.notes)
+            .list(NotesListArgs { limit: None })
+            .unwrap()["notes"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
         let asked = runtime.handle_text("delete a note").unwrap();
         assert!(
             asked.reply.contains("Which note should I delete?"),
             "{asked:?}"
         );
-        let retry = runtime.handle_text("1 and 9999").unwrap();
+        let retry = runtime.handle_text(&format!("{keep_id} and 9999")).unwrap();
         assert!(
-            retry.reply.contains("I couldn't find note(s) 9999"),
+            retry
+                .reply
+                .contains("I couldn't find one or more of those notes"),
             "{retry:?}"
         );
         assert!(runtime
@@ -4389,7 +4875,7 @@ mod tests {
         ] {
             let result = runtime.handle_text(query).unwrap();
             assert!(
-                result.reply.contains("tea") && result.reply.contains("300 s"),
+                result.reply.contains("tea") && result.reply.contains("5 minutes"),
                 "{query}: {result:?}"
             );
         }
@@ -4405,7 +4891,7 @@ mod tests {
         let titled = runtime
             .handle_text("set a timer for 10 seconds for a tea.")
             .unwrap();
-        assert!(titled.reply.contains("Timer set: tea (10 s"), "{titled:?}");
+        assert_eq!(titled.reply, "Timer set: \"tea\" (10 seconds).");
         assert!(!titled.reply.contains("for a tea"), "{titled:?}");
         let stopped = runtime.handle_text("Stop it.").unwrap();
         assert!(stopped.reply.contains("cancelled"), "{stopped:?}");
@@ -4422,15 +4908,17 @@ mod tests {
         let created = runtime
             .handle_text("Create a note to buy a bicycle.")
             .unwrap();
-        let note_id = created
-            .reply
-            .trim_start_matches("Note created (id ")
-            .trim_end_matches(").")
+        assert_eq!(created.reply, "Note created: \"buy a bicycle\".");
+        let note_id = lock(&runtime.notes)
+            .list(NotesListArgs { limit: None })
+            .unwrap()["notes"][0]["id"]
+            .as_str()
+            .unwrap()
             .to_string();
         let appended = runtime
             .handle_text("append that note to buy garbage packages.")
             .unwrap();
-        assert_eq!(appended.reply, format!("Note {note_id} updated."));
+        assert_eq!(appended.reply, "Note \"buy a bicycle\" updated.");
         let read = runtime
             .handle_text(&format!("read note {note_id}"))
             .unwrap();
@@ -4442,12 +4930,15 @@ mod tests {
         assert!(
             confirm
                 .reply
-                .contains(&format!("Remove \"by a bicycle\" from note {note_id}")),
+                .contains("Remove \"by a bicycle\" from note \"buy a bicycle\""),
             "{confirm:?}"
         );
         assert!(confirm.reply.contains("Say yes to confirm or no to cancel"));
         let removed = runtime.handle_text("yes").unwrap();
-        assert_eq!(removed.reply, format!("Removed text from note {note_id}."));
+        assert_eq!(
+            removed.reply,
+            "Removed text from note \"buy garbage packages\"."
+        );
         let read = runtime
             .handle_text(&format!("read note {note_id}"))
             .unwrap();
@@ -4456,7 +4947,12 @@ mod tests {
         let confirm = runtime
             .handle_text(&format!("delete garbage packages from note {note_id}"))
             .unwrap();
-        assert!(confirm.reply.contains("Remove \"garbage packages\""));
+        assert!(
+            confirm
+                .reply
+                .contains("Remove \"garbage packages\" from note \"buy garbage packages\""),
+            "{confirm:?}"
+        );
         let cancelled = runtime.handle_text("no").unwrap();
         assert_eq!(cancelled.reply, "Okay, cancelled.");
         let read = runtime
@@ -4470,7 +4966,7 @@ mod tests {
         assert!(
             missing
                 .reply
-                .contains(&format!("I couldn't find \"banana\" in note {note_id}.")),
+                .contains("I couldn't find \"banana\" in note \"buy garbage packages\"."),
             "{missing:?}"
         );
 
@@ -4771,15 +5267,206 @@ mod tests {
         let dir = tempdir().unwrap();
         let mut runtime = test_runtime(dir.path());
         let created = runtime.handle_text("set a timer for 5 minutes").unwrap();
-        assert!(created.reply.contains("id t1"), "{created:?}");
+        assert_eq!(created.reply, "Timer set for 5 minutes.");
         let cancelled = runtime.handle_text("Eliminate this timer.").unwrap();
-        assert!(
-            cancelled.reply.contains("Timer t1 cancelled"),
-            "{cancelled:?}"
-        );
+        assert_eq!(cancelled.reply, "Timer cancelled: timer for 5 minutes.");
         assert_eq!(
             runtime.handle_text("Show me my timer.").unwrap().reply,
             "No active timers."
+        );
+    }
+
+    #[test]
+    fn human_friendly_duplicate_note_labels_disambiguate_by_creation_and_answer() {
+        let dir = tempdir().unwrap();
+        let mut runtime = test_runtime(dir.path());
+        let first = runtime.handle_text("write a note to buy milk").unwrap();
+        assert_eq!(first.reply, "Note created: \"buy milk\".");
+        let second = runtime.handle_text("write a note to buy milk").unwrap();
+        assert_eq!(second.reply, "Note created: \"buy milk\" (created later).");
+
+        let list = runtime.handle_text("notes").unwrap().reply;
+        assert!(list.contains("\"buy milk\" (created earlier)"), "{list}");
+        assert!(list.contains("\"buy milk\" (created later)"), "{list}");
+        assert!(!list.contains("[1]"), "{list}");
+        assert!(!list.contains("[2]"), "{list}");
+
+        let asked = runtime.handle_text("delete note buy milk").unwrap();
+        assert!(
+            asked.reply.contains("\"buy milk\" (created earlier)")
+                && asked.reply.contains("\"buy milk\" (created later)"),
+            "{asked:?}"
+        );
+        assert!(!asked.reply.contains("note id"), "{asked:?}");
+        let confirm = runtime.handle_text("the earlier one").unwrap();
+        assert!(
+            confirm
+                .reply
+                .contains("Delete note \"buy milk\" (created earlier)?"),
+            "{confirm:?}"
+        );
+        assert_eq!(runtime.handle_text("no").unwrap().reply, "Okay, cancelled.");
+
+        // Answering by disambiguator selects the later duplicate too.
+        let asked = runtime.handle_text("delete note buy milk").unwrap();
+        assert!(asked.reply.contains("created earlier"), "{asked:?}");
+        let confirm = runtime.handle_text("created later").unwrap();
+        assert!(
+            confirm
+                .reply
+                .contains("Delete note \"buy milk\" (created later)?"),
+            "{confirm:?}"
+        );
+        let deleted = runtime.handle_text("yes").unwrap();
+        assert_eq!(deleted.reply, "Note \"buy milk\" (created later) deleted.");
+        // The remaining note is unique again, so its label drops the suffix.
+        let list = runtime.handle_text("notes").unwrap().reply;
+        assert!(list.contains("- \"buy milk\""), "{list}");
+        assert!(!list.contains("created earlier"), "{list}");
+
+        // A unique title phrase can also be used directly to read a note.
+        let read = runtime.handle_text("read note buy milk").unwrap();
+        assert_eq!(read.reply, "buy milk");
+    }
+
+    #[test]
+    fn human_friendly_timer_labels_and_clarification_answers() {
+        let dir = tempdir().unwrap();
+        let mut runtime = test_runtime(dir.path());
+        let first = runtime
+            .handle_text("set a timer for 5 minutes to tea")
+            .unwrap();
+        assert_eq!(first.reply, "Timer set: \"tea\" (5 minutes).");
+        let second = runtime
+            .handle_text("set a timer for 10 minutes to tea")
+            .unwrap();
+        assert_eq!(second.reply, "Timer set: \"tea\" (10 minutes).");
+        let unnamed = runtime.handle_text("set a timer for 7 minutes").unwrap();
+        assert_eq!(unnamed.reply, "Timer set for 7 minutes.");
+        let alarm = runtime.handle_text("wake me up at 6:30 am").unwrap();
+        assert!(
+            alarm.reply.starts_with("Wake-up alarm set for 06:30 (in "),
+            "{alarm:?}"
+        );
+
+        let listed = runtime.handle_text("timers").unwrap().reply;
+        for expected in [
+            "\"tea\" (5 minutes)",
+            "\"tea\" (10 minutes)",
+            "timer for 7 minutes",
+            "wake-up alarm at 06:30",
+        ] {
+            assert!(listed.contains(expected), "{listed}");
+        }
+        assert!(!listed.contains("timed:"), "{listed}");
+        assert!(!listed.contains("300 s"), "{listed}");
+        assert!(!listed.contains("id "), "{listed}");
+
+        // Same timer name is disambiguated by human duration.
+        let asked = runtime.handle_text("Stop the timer.").unwrap();
+        assert!(
+            asked.reply.contains("Which timer do you mean?"),
+            "{asked:?}"
+        );
+        assert!(asked.reply.contains("\"tea\" (5 minutes)"), "{asked:?}");
+        assert!(asked.reply.contains("\"tea\" (10 minutes)"), "{asked:?}");
+        assert!(asked.reply.contains("wake-up alarm at 06:30"), "{asked:?}");
+        assert!(!asked.reply.contains("timed:"), "{asked:?}");
+        assert!(!asked.reply.contains("300 s"), "{asked:?}");
+        let cancelled = runtime.handle_text("5 minutes").unwrap();
+        assert_eq!(cancelled.reply, "Timer cancelled: \"tea\" (5 minutes).");
+
+        let asked = runtime.handle_text("Stop the timer.").unwrap();
+        assert!(
+            asked.reply.contains("Which timer do you mean?"),
+            "{asked:?}"
+        );
+        let cancelled = runtime.handle_text("10 minutes").unwrap();
+        assert_eq!(cancelled.reply, "Timer cancelled: \"tea\" (10 minutes).");
+
+        // Nameless timer is identified by duration.
+        let asked = runtime.handle_text("Stop the timer.").unwrap();
+        assert!(asked.reply.contains("timer for 7 minutes"), "{asked:?}");
+        let cancelled = runtime.handle_text("7 minutes").unwrap();
+        assert_eq!(cancelled.reply, "Timer cancelled: timer for 7 minutes.");
+
+        // Add another timer, then answer alarm clarification by its set time.
+        runtime.handle_text("set a timer for 2 minutes").unwrap();
+        let asked = runtime.handle_text("Stop the timer.").unwrap();
+        assert!(asked.reply.contains("wake-up alarm at 06:30"), "{asked:?}");
+        assert!(asked.reply.contains("timer for 2 minutes"), "{asked:?}");
+        let cancelled = runtime.handle_text("6:30 am").unwrap();
+        assert_eq!(cancelled.reply, "Timer cancelled: wake-up alarm at 06:30.");
+
+        // Single remaining timer cancels directly without clarification.
+        let cancelled = runtime.handle_text("Stop the timer.").unwrap();
+        assert_eq!(cancelled.reply, "Timer cancelled: timer for 2 minutes.");
+    }
+
+    #[test]
+    fn transcript_timer_prompt_uses_human_labels_not_ids_or_seconds() {
+        let dir = tempdir().unwrap();
+        let mut runtime = test_runtime(dir.path());
+        runtime.handle_text("set a timer for 7 minutes").unwrap();
+        runtime.handle_text("set a timer for 5 minutes").unwrap();
+        runtime.handle_text("wake me up at 10 am").unwrap();
+        runtime.handle_text("set a timer for 10 seconds").unwrap();
+        runtime
+            .handle_text("set a timer for 1 minute and 10 seconds")
+            .unwrap();
+        runtime
+            .handle_text("set a timer for 1 minute and 20 seconds")
+            .unwrap();
+
+        let asked = runtime.handle_text("Stop the timer.").unwrap();
+        assert!(
+            asked.reply.contains("Which timer do you mean?"),
+            "{asked:?}"
+        );
+        for expected in [
+            "timer for 7 minutes",
+            "timer for 5 minutes",
+            "wake-up alarm at 10:00",
+            "timer for 10 seconds",
+            "timer for 1 minute 10 seconds",
+            "timer for 1 minute 20 seconds",
+        ] {
+            assert!(asked.reply.contains(expected), "{asked:?}");
+        }
+        assert!(!asked.reply.contains("timed:"), "{asked:?}");
+        assert!(!asked.reply.contains("420 s"), "{asked:?}");
+        assert!(!asked.reply.contains("300 s"), "{asked:?}");
+        assert!(!asked.reply.contains("36000"), "{asked:?}");
+        assert!(!asked.reply.contains("(10 s"), "{asked:?}");
+        runtime.handle_text("cancel").unwrap();
+    }
+
+    #[test]
+    fn duplicate_unnamed_timers_disambiguate_by_creation_order() {
+        let dir = tempdir().unwrap();
+        let mut runtime = test_runtime(dir.path());
+        runtime.handle_text("set a timer for 3 minutes").unwrap();
+        runtime.handle_text("set a timer for 3 minutes").unwrap();
+        let listed = runtime.handle_text("timers").unwrap().reply;
+        assert!(
+            listed.contains("timer for 3 minutes (created earlier)"),
+            "{listed}"
+        );
+        assert!(
+            listed.contains("timer for 3 minutes (created later)"),
+            "{listed}"
+        );
+        let asked = runtime.handle_text("Stop the timer.").unwrap();
+        assert!(
+            asked
+                .reply
+                .contains("timer for 3 minutes (created earlier)"),
+            "{asked:?}"
+        );
+        let cancelled = runtime.handle_text("later").unwrap();
+        assert_eq!(
+            cancelled.reply,
+            "Timer cancelled: timer for 3 minutes (created later)."
         );
     }
 
@@ -4898,10 +5585,10 @@ mod tests {
         .unwrap();
         let created = allowed.invoke("notes_create", json!({"body": "permission note"}));
         assert!(created.ok, "{:?}", created.error);
-        assert!(created.data.unwrap()["message"]
-            .as_str()
-            .unwrap()
-            .starts_with("Note created (id "));
+        assert_eq!(
+            created.data.unwrap()["message"].as_str().unwrap(),
+            "Note created: \"permission note\"."
+        );
     }
 
     #[test]

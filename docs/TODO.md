@@ -31,6 +31,13 @@
 - [x] Add `h`/`?`-toggle in-TUI legend panel explaining chart layers, symbols/confidence/ambiguity markers, notes and controls; move chart panning to `[`/`]`; add legend render test and docs.
 - [x] Update docs/tests; relaunch local debugger in gnome-terminal with the updated TUI.
 
+## Human-friendly identifiers for notes, timers and wake alarms (release 0.1.0-101, D-077)
+
+- [x] Add shared `assistant-extension-sdk::humanize` formatting: full-word durations, 24h clock time, ordinals, timer labels and creation-order duplicate disambiguation; delegate `datetime::format_duration_human`.
+- [x] Notes: limit titles to first line / 8 words / 60 chars; add `label`, `disambiguator`, `duplicate_index`, `duplicate_total` computed across notes by creation order (`rowid`); use human labels in notes WASM replies and runtime create/update/delete/remove/clarification/confirmation prompts; resolve duplicate disambiguators and direct title phrases.
+- [x] Timers: add `kind`/`alarm_time_seconds`/`created_ms` to `Timer`, parse `type`/`createdDate`/`timeOfDayWithSeconds` in `TimedBackend`, preserve alarm metadata in `MemoryTimerBackend`, enrich all timer JSON with human labels (name+duration / duration / alarm set time), return cancelled timer/label; timer WASM replies use labels only.
+- [x] Runtime timer prompts/matching accept names, durations, alarm times and duplicate order; remove ids/raw seconds from user-facing timer clarification and note delete prompts; add SDK/capability/runtime tests including transcript regression and docs (D-077, EXTENSIONS, README); release 0.1.0-101 verified on phone.
+
 ## Semantic features and constraints (merged from `experiment/semantic-features`)
 
 Merged into `master` and released in `0.1.0-95`; templates unified into Rust→WASM extension packages in `0.1.0-97`. Runtime matching stays permissive; grammar checks are optional tooling/diagnostics.

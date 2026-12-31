@@ -1,6 +1,8 @@
 use std::collections::BTreeMap;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use assistant_contract::{ErrorCode, ToolError};
+use assistant_extension_sdk::humanize::{timer_labels, TIMER_KIND_ALARM, TIMER_KIND_COUNTDOWN};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -17,7 +19,7 @@ pub struct TimerCreateArgs {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TimerIdArgs {
-    /// Timer id returned by `timers_create` or `timers_list`.
+    /// Internal timer id returned by `timers_create` or `timers_list`.
     pub id: String,
 }
 
@@ -25,12 +27,22 @@ pub struct TimerIdArgs {
 #[serde(deny_unknown_fields)]
 pub struct EmptyArgs {}
 
+fn default_timer_kind() -> String {
+    TIMER_KIND_COUNTDOWN.to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Timer {
     pub id: String,
     pub title: String,
     pub duration_seconds: u64,
     pub state: String,
+    #[serde(default = "default_timer_kind")]
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alarm_time_seconds: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_ms: Option<u64>,
 }
 
 /// Backend for timer operations. Implementations can be in-memory (PC) or timed-backed (Sailfish).
@@ -58,6 +70,7 @@ pub trait TimerBackend: Send {
 pub struct MemoryTimerBackend {
     timers: BTreeMap<String, Timer>,
     next_id: u64,
+    last_created_ms: u64,
 }
 
 impl MemoryTimerBackend {
@@ -65,19 +78,70 @@ impl MemoryTimerBackend {
         Self {
             timers: BTreeMap::new(),
             next_id: 1,
+            last_created_ms: 0,
         }
+    }
+
+    fn next_timer_id(&mut self) -> String {
+        let id = format!("t{}", self.next_id);
+        self.next_id += 1;
+        id
+    }
+
+    fn next_created_ms(&mut self) -> u64 {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_millis() as u64)
+            .unwrap_or(0);
+        let stamp = now.max(self.last_created_ms.saturating_add(1));
+        self.last_created_ms = stamp;
+        stamp
     }
 }
 
 impl TimerBackend for MemoryTimerBackend {
     fn create(&mut self, title: &str, duration_seconds: u64) -> Result<Timer, ToolError> {
-        let id = format!("t{}", self.next_id);
-        self.next_id += 1;
+        let id = self.next_timer_id();
+        let created_ms = self.next_created_ms();
         let timer = Timer {
             id: id.clone(),
             title: title.to_string(),
             duration_seconds,
             state: "active".to_string(),
+            kind: TIMER_KIND_COUNTDOWN.to_string(),
+            alarm_time_seconds: None,
+            created_ms: Some(created_ms),
+        };
+        self.timers.insert(id, timer.clone());
+        Ok(timer)
+    }
+
+    fn create_alarm(
+        &mut self,
+        title: &str,
+        hour: u32,
+        minute: u32,
+        second: u32,
+        duration_seconds: u64,
+    ) -> Result<Timer, ToolError> {
+        if hour > 23 || minute > 59 || second > 59 {
+            return Err(
+                ToolError::new(ErrorCode::InvalidArgument, "alarm time is out of range.")
+                    .with_field("when"),
+            );
+        }
+        let id = self.next_timer_id();
+        let created_ms = self.next_created_ms();
+        let timer = Timer {
+            id: id.clone(),
+            title: title.to_string(),
+            duration_seconds,
+            state: "active".to_string(),
+            kind: TIMER_KIND_ALARM.to_string(),
+            alarm_time_seconds: Some(
+                u64::from(hour) * 3600 + u64::from(minute) * 60 + u64::from(second),
+            ),
+            created_ms: Some(created_ms),
         };
         self.timers.insert(id, timer.clone());
         Ok(timer)
@@ -92,7 +156,7 @@ impl TimerBackend for MemoryTimerBackend {
             ToolError::new(ErrorCode::NotFound, format!("timer `{id}` was not found."))
                 .with_field("id")
                 .with_hint(
-                    "call `timers_list` to get currently active timer ids; do not guess ids.",
+                    "call `timers_list` to get currently active timers; do not guess timer ids.",
                 )
         })
     }
@@ -105,7 +169,7 @@ impl TimerBackend for MemoryTimerBackend {
                 ToolError::new(ErrorCode::NotFound, format!("timer `{id}` was not found."))
                     .with_field("id")
                     .with_hint(
-                        "call `timers_list` to get currently active timer ids; do not guess ids.",
+                        "call `timers_list` to get currently active timers; do not guess timer ids.",
                     ),
             )
         }
@@ -162,7 +226,8 @@ impl TimerStore {
             );
         }
         let timer = self.backend.create(title, args.duration_seconds)?;
-        Ok(json!({ "timer": timer }))
+        let enriched = self.enrich_timer(&timer);
+        Ok(json!({ "timer": enriched }))
     }
 
     pub fn create_alarm(
@@ -189,21 +254,78 @@ impl TimerStore {
         let timer = self
             .backend
             .create_alarm(title, hour, minute, second, duration_seconds)?;
-        Ok(json!({ "timer": timer }))
+        let enriched = self.enrich_timer(&timer);
+        Ok(json!({ "timer": enriched }))
     }
 
     pub fn list(&self) -> Result<Value, ToolError> {
-        let timers = self.backend.list()?;
-        Ok(json!({ "timers": timers }))
+        let mut timers = self.backend.list()?;
+        sort_timers(&mut timers);
+        Ok(json!({ "timers": enrich_timers(&timers) }))
     }
 
     pub fn get(&self, args: TimerIdArgs) -> Result<Value, ToolError> {
         let timer = self.backend.get(&args.id)?;
-        Ok(json!({ "timer": timer }))
+        let enriched = self.enrich_timer(&timer);
+        Ok(json!({ "timer": enriched }))
     }
 
     pub fn cancel(&mut self, args: TimerIdArgs) -> Result<Value, ToolError> {
+        let timer = self.backend.get(&args.id)?;
+        let enriched = self.enrich_timer(&timer);
+        let label = enriched.get("label").cloned();
         self.backend.cancel(&args.id)?;
-        Ok(json!({ "id": args.id, "cancelled": true }))
+        Ok(json!({
+            "id": args.id,
+            "cancelled": true,
+            "timer": enriched,
+            "label": label
+        }))
     }
+
+    fn enrich_timer(&self, timer: &Timer) -> Value {
+        let mut timers = self.backend.list().unwrap_or_default();
+        if !timers.iter().any(|item| item.id == timer.id) {
+            timers.push(timer.clone());
+        }
+        sort_timers(&mut timers);
+        let label = enrich_timers(&timers)
+            .into_iter()
+            .find(|value| value.get("id").and_then(Value::as_str) == Some(timer.id.as_str()))
+            .and_then(|value| {
+                value
+                    .get("label")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            });
+        let mut value = timer_to_json(timer);
+        if let (Some(label), Some(object)) = (label, value.as_object_mut()) {
+            object.insert("label".to_string(), Value::String(label));
+        }
+        value
+    }
+}
+
+fn sort_timers(timers: &mut [Timer]) {
+    timers.sort_by(|left, right| {
+        left.created_ms
+            .unwrap_or(0)
+            .cmp(&right.created_ms.unwrap_or(0))
+            .then_with(|| left.id.cmp(&right.id))
+    });
+}
+
+fn timer_to_json(timer: &Timer) -> Value {
+    serde_json::to_value(timer).unwrap_or_else(|_| json!({}))
+}
+
+fn enrich_timers(timers: &[Timer]) -> Vec<Value> {
+    let mut values: Vec<Value> = timers.iter().map(timer_to_json).collect();
+    let labels = timer_labels(&values);
+    for (value, label) in values.iter_mut().zip(labels) {
+        if let Some(object) = value.as_object_mut() {
+            object.insert("label".to_string(), Value::String(label));
+        }
+    }
+    values
 }

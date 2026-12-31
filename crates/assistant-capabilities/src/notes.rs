@@ -1,9 +1,11 @@
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use assistant_contract::{ErrorCode, ToolError};
+use assistant_extension_sdk::humanize::ordinal_word;
 use rusqlite::{params, Connection, OptionalExtension};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -12,7 +14,8 @@ use serde_json::{json, Value};
 const DEFAULT_LIMIT: usize = 10;
 const MAX_LIMIT: u32 = 50;
 const MAX_BODY_BYTES: usize = 1_048_576;
-const MAX_TITLE_CHARS: usize = 80;
+const MAX_TITLE_CHARS: usize = 60;
+const MAX_TITLE_WORDS: usize = 8;
 const SQLITE_BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Jolla Notes stores its QML LocalStorage database as MD5("silicanotes").sqlite.
@@ -154,17 +157,20 @@ impl NotesStore {
         let limit = parse_limit(args.limit)?;
         let conn = self.connect()?;
         let rows = load_rows(&conn)?;
+        let displays = note_display_map(&rows);
         let notes: Vec<Value> = rows
             .into_iter()
             .take(limit)
             .map(|row| {
-                json!({
+                let mut value = json!({
                     "id": row.id_string(),
                     "title": row.title(),
                     "pagenr": row.pagenr,
                     "color": row.color,
                     "size_bytes": row.body.len()
-                })
+                });
+                apply_note_display(&mut value, displays.get(&row.id));
+                value
             })
             .collect();
         Ok(json!({ "notes": notes }))
@@ -184,6 +190,7 @@ impl NotesStore {
         let limit = parse_limit(args.limit)?;
         let conn = self.connect()?;
         let rows = load_rows(&conn)?;
+        let displays = note_display_map(&rows);
         let needle = query.to_lowercase();
         let needle_tokens = search_tokens(query);
         let mut matches = Vec::new();
@@ -192,13 +199,15 @@ impl NotesStore {
             let normalized_match = !needle_tokens.is_empty()
                 && contains_token_window(&search_tokens(&row.body), &needle_tokens);
             if body_lower.contains(&needle) || normalized_match {
-                matches.push(json!({
+                let mut value = json!({
                     "id": row.id_string(),
                     "title": row.title(),
                     "pagenr": row.pagenr,
                     "color": row.color,
                     "snippet": snippet(&row.body)
-                }));
+                });
+                apply_note_display(&mut value, displays.get(&row.id));
+                matches.push(value);
                 if matches.len() >= limit {
                     break;
                 }
@@ -211,15 +220,16 @@ impl NotesStore {
         let id = validate_id(&args.id)?;
         let conn = self.connect()?;
         let row = get_row(&conn, id)?.ok_or_else(|| note_not_found(id))?;
-        Ok(json!({
-            "note": {
-                "id": row.id_string(),
-                "title": row.title(),
-                "pagenr": row.pagenr,
-                "color": row.color,
-                "body": row.body
-            }
-        }))
+        let displays = note_display_map(&load_rows(&conn)?);
+        let mut note = json!({
+            "id": row.id_string(),
+            "title": row.title(),
+            "pagenr": row.pagenr,
+            "color": row.color,
+            "body": row.body
+        });
+        apply_note_display(&mut note, displays.get(&row.id));
+        Ok(json!({ "note": note }))
     }
 
     pub fn create(&self, args: NotesCreateArgs) -> Result<Value, ToolError> {
@@ -239,16 +249,18 @@ impl NotesStore {
         )
         .map_err(sqlite_to_tool)?;
         let id = tx.last_insert_rowid();
+        let displays = note_display_map(&load_rows(&tx)?);
+        let display = displays.get(&id).cloned();
         tx.commit().map_err(sqlite_to_tool)?;
-        Ok(json!({
-            "note": {
-                "id": id.to_string(),
-                "title": note_title(&args.body),
-                "pagenr": 1,
-                "color": color,
-                "size_bytes": args.body.len()
-            }
-        }))
+        let mut note = json!({
+            "id": id.to_string(),
+            "title": note_title(&args.body),
+            "pagenr": 1,
+            "color": color,
+            "size_bytes": args.body.len()
+        });
+        apply_note_display(&mut note, display.as_ref());
+        Ok(json!({ "note": note }))
     }
 
     pub fn delete(&self, id: &str) -> Result<Value, ToolError> {
@@ -256,18 +268,22 @@ impl NotesStore {
         let mut conn = self.connect()?;
         let tx = conn.transaction().map_err(sqlite_to_tool)?;
         let row = get_row(&tx, id)?.ok_or_else(|| note_not_found(id))?;
+        let displays = note_display_map(&load_rows(&tx)?);
+        let display = displays.get(&row.id).cloned();
         tx.execute("DELETE FROM notes WHERE rowid = ?1", params![id])
             .map_err(sqlite_to_tool)?;
         tx.commit().map_err(sqlite_to_tool)?;
+        let mut note = json!({
+            "id": row.id_string(),
+            "title": row.title(),
+            "pagenr": row.pagenr,
+            "color": row.color,
+            "body": row.body
+        });
+        apply_note_display(&mut note, display.as_ref());
         Ok(json!({
             "deleted": true,
-            "note": {
-                "id": row.id_string(),
-                "title": row.title(),
-                "pagenr": row.pagenr,
-                "color": row.color,
-                "body": row.body
-            }
+            "note": note
         }))
     }
 
@@ -301,16 +317,18 @@ impl NotesStore {
             params![updated, id],
         )
         .map_err(sqlite_to_tool)?;
+        let displays = note_display_map(&load_rows(&tx)?);
+        let display = displays.get(&id).cloned();
         tx.commit().map_err(sqlite_to_tool)?;
-        Ok(json!({
-            "note": {
-                "id": id.to_string(),
-                "title": note_title(&updated),
-                "pagenr": row.pagenr,
-                "color": row.color,
-                "size_bytes": updated.len()
-            }
-        }))
+        let mut note = json!({
+            "id": id.to_string(),
+            "title": note_title(&updated),
+            "pagenr": row.pagenr,
+            "color": row.color,
+            "size_bytes": updated.len()
+        });
+        apply_note_display(&mut note, display.as_ref());
+        Ok(json!({ "note": note }))
     }
 
     /// Return whether `text` (matched with article/plural/homophone tolerance)
@@ -364,17 +382,19 @@ impl NotesStore {
             params![updated, id],
         )
         .map_err(sqlite_to_tool)?;
+        let displays = note_display_map(&load_rows(&tx)?);
+        let display = displays.get(&id).cloned();
         tx.commit().map_err(sqlite_to_tool)?;
-        Ok(json!({
-            "note": {
-                "id": id.to_string(),
-                "title": note_title(&updated),
-                "pagenr": row.pagenr,
-                "color": row.color,
-                "body": updated,
-                "size_bytes": updated.len()
-            }
-        }))
+        let mut note = json!({
+            "id": id.to_string(),
+            "title": note_title(&updated),
+            "pagenr": row.pagenr,
+            "color": row.color,
+            "body": updated,
+            "size_bytes": updated.len()
+        });
+        apply_note_display(&mut note, display.as_ref());
+        Ok(json!({ "note": note }))
     }
 
     fn connect(&self) -> Result<Connection, ToolError> {
@@ -491,13 +511,120 @@ fn note_title(body: &str) -> String {
         .map(str::trim)
         .find(|line| !line.is_empty())
         .unwrap_or("(untitled)");
-    let mut chars = first_line.chars();
-    let truncated: String = chars.by_ref().take(MAX_TITLE_CHARS).collect();
-    if chars.next().is_some() {
-        format!("{truncated}…")
-    } else {
-        truncated
+    let words: Vec<&str> = first_line.split_whitespace().collect();
+    let mut out = String::new();
+    let mut truncated = false;
+    for (index, word) in words.iter().enumerate() {
+        if index >= MAX_TITLE_WORDS {
+            truncated = true;
+            break;
+        }
+        let separator = usize::from(!out.is_empty());
+        let next_width = out.chars().count() + separator + word.chars().count();
+        if next_width > MAX_TITLE_CHARS {
+            if out.is_empty() {
+                let mut chars = word.chars();
+                out = chars.by_ref().take(MAX_TITLE_CHARS).collect();
+                truncated = chars.next().is_some() || words.len() > 1;
+            } else {
+                truncated = true;
+            }
+            break;
+        }
+        if separator == 1 {
+            out.push(' ');
+        }
+        out.push_str(word);
     }
+    if trimmed_words_truncated(&words, &out) {
+        truncated = true;
+    }
+    if truncated {
+        out.push('…');
+    }
+    if out.is_empty() {
+        "(untitled)".to_string()
+    } else {
+        out
+    }
+}
+
+fn trimmed_words_truncated(words: &[&str], out: &str) -> bool {
+    let kept = out.split_whitespace().count();
+    words.len() > kept
+}
+
+#[derive(Debug, Clone)]
+struct NoteDisplay {
+    label: String,
+    disambiguator: Option<String>,
+    duplicate_index: Option<usize>,
+    duplicate_total: Option<usize>,
+}
+
+fn note_display_map(rows: &[NoteRow]) -> BTreeMap<i64, NoteDisplay> {
+    let mut ordered: Vec<(i64, String)> = rows.iter().map(|row| (row.id, row.title())).collect();
+    ordered.sort_by_key(|(id, _)| *id);
+    let mut titles: BTreeMap<i64, String> = BTreeMap::new();
+    let mut groups: BTreeMap<String, Vec<i64>> = BTreeMap::new();
+    for (id, title) in &ordered {
+        titles.insert(*id, title.clone());
+        groups.entry(title.to_lowercase()).or_default().push(*id);
+    }
+    let mut displays = BTreeMap::new();
+    for mut ids in groups.into_values() {
+        ids.sort_unstable();
+        let total = ids.len();
+        for (rank, id) in ids.into_iter().enumerate() {
+            let base = titles.get(&id).cloned().unwrap_or_default();
+            let disambiguator = if total > 1 {
+                Some(if total == 2 {
+                    if rank == 0 {
+                        "created earlier".to_string()
+                    } else {
+                        "created later".to_string()
+                    }
+                } else {
+                    format!("created {} of {total}", ordinal_word(rank + 1))
+                })
+            } else {
+                None
+            };
+            let label = match &disambiguator {
+                Some(suffix) => format!("\"{base}\" ({suffix})"),
+                None => format!("\"{base}\""),
+            };
+            displays.insert(
+                id,
+                NoteDisplay {
+                    label,
+                    disambiguator,
+                    duplicate_index: (total > 1).then_some(rank),
+                    duplicate_total: (total > 1).then_some(total),
+                },
+            );
+        }
+    }
+    displays
+}
+
+fn apply_note_display(value: &mut Value, display: Option<&NoteDisplay>) {
+    let Some(display) = display else {
+        return;
+    };
+    let Some(object) = value.as_object_mut() else {
+        return;
+    };
+    object.insert("label".to_string(), json!(display.label));
+    object.insert("disambiguator".to_string(), json!(display.disambiguator));
+    object.insert(
+        "duplicate_index".to_string(),
+        json!(display.duplicate_index),
+    );
+    object.insert(
+        "duplicate_total".to_string(),
+        json!(display.duplicate_total),
+    );
 }
 
 struct MatchToken {
@@ -770,6 +897,42 @@ mod tests {
             .unwrap();
         assert_eq!(colors, [JOLLA_NOTES_COLORS[2], "#005fcc", "#cc0000"]);
     }
+    #[test]
+    fn duplicate_titles_get_creation_order_labels_and_long_titles_are_limited_words() {
+        let dir = tempdir().unwrap();
+        let store = NotesStore::open(test_db(&dir)).unwrap();
+        store
+            .create(NotesCreateArgs {
+                body: "buy milk\nfirst".to_string(),
+            })
+            .unwrap();
+        let second = store
+            .create(NotesCreateArgs {
+                body: "buy milk\nsecond".to_string(),
+            })
+            .unwrap();
+        assert_eq!(second["note"]["label"], "\"buy milk\" (created later)");
+        let listed = store.list(NotesListArgs { limit: None }).unwrap();
+        let notes = listed["notes"].as_array().unwrap();
+        assert_eq!(notes[0]["label"], "\"buy milk\" (created later)");
+        assert_eq!(notes[0]["disambiguator"], "created later");
+        assert_eq!(notes[0]["duplicate_index"], 1);
+        assert_eq!(notes[0]["duplicate_total"], 2);
+        assert_eq!(notes[1]["label"], "\"buy milk\" (created earlier)");
+        assert_eq!(notes[1]["disambiguator"], "created earlier");
+        assert_eq!(notes[1]["duplicate_index"], 0);
+        assert_eq!(notes[1]["duplicate_total"], 2);
+
+        let long = store
+            .create(NotesCreateArgs {
+                body: "one two three four five six seven eight nine ten\nmore".to_string(),
+            })
+            .unwrap();
+        let title = long["note"]["title"].as_str().unwrap();
+        assert_eq!(title, "one two three four five six seven eight…");
+        assert!(long["note"]["label"].as_str().unwrap().contains(title));
+    }
+
     #[test]
     fn removes_text_line_with_homophone_tolerance() {
         let dir = tempdir().unwrap();

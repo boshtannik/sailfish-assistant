@@ -23,6 +23,27 @@ fn with_message(result: ToolResult, message: String) -> ToolResult {
     ToolResult::success(data)
 }
 
+fn note_label(note: &Value) -> String {
+    if let Some(label) = note.get("label").and_then(Value::as_str) {
+        return label.to_string();
+    }
+    let title = note
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or("(untitled)");
+    format!("\"{title}\"")
+}
+
+fn result_note(result: &ToolResult) -> Option<&Value> {
+    result.data.as_ref().and_then(|data| data.get("note"))
+}
+
+fn result_note_label(result: &ToolResult) -> String {
+    result_note(result)
+        .map(note_label)
+        .unwrap_or_else(|| "\"note\"".to_string())
+}
+
 fn notes_list(arguments: Value) -> ToolResult {
     let result = host_call("notes.list", arguments);
     if !result.ok {
@@ -40,13 +61,7 @@ fn notes_list(arguments: Value) -> ToolResult {
     } else {
         notes
             .iter()
-            .map(|note| {
-                format!(
-                    "- [{}] {}",
-                    note.get("id").and_then(Value::as_str).unwrap_or(""),
-                    note.get("title").and_then(Value::as_str).unwrap_or("")
-                )
-            })
+            .map(|note| format!("- {}", note_label(note)))
             .collect::<Vec<_>>()
             .join("\n")
     };
@@ -71,12 +86,14 @@ fn notes_search(arguments: Value) -> ToolResult {
         matches
             .iter()
             .map(|note| {
-                format!(
-                    "- [{}] {}: {}",
-                    note.get("id").and_then(Value::as_str).unwrap_or(""),
-                    note.get("title").and_then(Value::as_str).unwrap_or(""),
-                    note.get("snippet").and_then(Value::as_str).unwrap_or("")
-                )
+                let label = note_label(note);
+                let title = note.get("title").and_then(Value::as_str).unwrap_or("");
+                let snippet = note.get("snippet").and_then(Value::as_str).unwrap_or("");
+                if snippet.is_empty() || snippet == title {
+                    format!("- {label}")
+                } else {
+                    format!("- {label}: {snippet}")
+                }
             })
             .collect::<Vec<_>>()
             .join("\n")
@@ -100,25 +117,13 @@ fn notes_get(arguments: Value) -> ToolResult {
     with_message(result, message)
 }
 
-fn note_id(data: &Value) -> String {
-    data.get("note")
-        .and_then(|note| note.get("id"))
-        .and_then(Value::as_str)
-        .unwrap_or("?")
-        .to_string()
-}
-
 fn notes_create(arguments: Value) -> ToolResult {
     let result = host_call("notes.create", arguments);
     if !result.ok {
         return result;
     }
-    let id = result
-        .data
-        .as_ref()
-        .map(note_id)
-        .unwrap_or_else(|| "?".to_string());
-    with_message(result, format!("Note created (id {id})."))
+    let label = result_note_label(&result);
+    with_message(result, format!("Note created: {label}."))
 }
 
 fn notes_append(capability: &str, arguments: Value) -> ToolResult {
@@ -126,12 +131,8 @@ fn notes_append(capability: &str, arguments: Value) -> ToolResult {
     if !result.ok {
         return result;
     }
-    let id = result
-        .data
-        .as_ref()
-        .map(note_id)
-        .unwrap_or_else(|| "?".to_string());
-    with_message(result, format!("Note {id} updated."))
+    let label = result_note_label(&result);
+    with_message(result, format!("Note {label} updated."))
 }
 
 fn notes_read_latest(arguments: Value) -> ToolResult {
@@ -155,12 +156,8 @@ fn notes_remove_text(arguments: Value) -> ToolResult {
     if !result.ok {
         return result;
     }
-    let id = result
-        .data
-        .as_ref()
-        .map(note_id)
-        .unwrap_or_else(|| "?".to_string());
-    with_message(result, format!("Removed text from note {id}."))
+    let label = result_note_label(&result);
+    with_message(result, format!("Removed text from note {label}."))
 }
 
 fn notes_delete(arguments: Value) -> ToolResult {
@@ -168,12 +165,8 @@ fn notes_delete(arguments: Value) -> ToolResult {
     if !result.ok {
         return result;
     }
-    let id = result
-        .data
-        .as_ref()
-        .map(note_id)
-        .unwrap_or_else(|| "?".to_string());
-    with_message(result, format!("Note {id} deleted."))
+    let label = result_note_label(&result);
+    with_message(result, format!("Note {label} deleted."))
 }
 
 #[allow(dead_code)]

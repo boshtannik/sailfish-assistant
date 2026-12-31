@@ -72,9 +72,8 @@ const PATTERNS_TIMER_GET: &[&str] = &[
     "@verb_show [me] [@article|@ownership|@demonstrative] @timer_noun [number] {id:rest}",
 ];
 
-const REPLY_TIMER_CREATE: &str =
-    "Timer set: {result.timer.title} ({result.timer.duration_seconds} s, id {result.timer.id})";
-const REPLY_WAKE_UP: &str = "Wake-up alarm set in {result.wake_in} (id {result.timer.id}).";
+const REPLY_TIMER_CREATE: &str = "{result.message}";
+const REPLY_WAKE_UP: &str = "{result.message}";
 const REPLY_MESSAGE: &str = "{result.message}";
 
 pub fn timers_template() -> RulePackSpec {

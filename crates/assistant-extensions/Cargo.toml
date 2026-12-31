@@ -8,6 +8,7 @@ description = "Shared Rust command-rule parser and WASM action runtime for Engli
 [dependencies]
 assistant-capabilities.workspace = true
 assistant-contract.workspace = true
+assistant-extension-sdk.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true

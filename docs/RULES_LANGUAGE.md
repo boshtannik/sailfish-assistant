@@ -249,7 +249,7 @@ CommandBuilder::new("wake_up", "timers_wake")
         "@alarm_phrase [at|in|after|for] {when:clock}",
     ])
     .arguments(&[("when", "{when}"), ("title", "Wake up")])
-    .reply("Wake-up alarm set in {result.wake_in} (id {result.timer.id}).")
+    .reply("{result.message}")
 ```
 
 JSON-equivalent command (optional v2 fields commented):
@@ -263,7 +263,7 @@ JSON-equivalent command (optional v2 fields commented):
     "@alarm_phrase [at|in|after|for] {when:clock}"
   ],
   "arguments": { "when": "{when}", "title": "Wake up" },
-  "reply": "Wake-up alarm set in {result.wake_in} (id {result.timer.id})."
+  "reply": "{result.message}"
 }
 ```
 
