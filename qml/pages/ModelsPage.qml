@@ -141,7 +141,7 @@ Page {
                 x: Theme.horizontalPageMargin
                 width: parent.width - 2 * Theme.horizontalPageMargin
                 wrapMode: Text.Wrap
-                text: qsTr("Models shared by harbour-opencode and harbour-translate are reused read-only and never deleted from here. Hold the microphone button in the chat to dictate; tap the speaker icon on an answer to hear it, or use the stop button while speaking.")
+                text: qsTr("Models shared by harbour-opencode and harbour-translate are reused read-only and never deleted from here. Hold the large microphone button above the message field to dictate; tap the speaker icon on an answer to hear it, or use the stop button while speaking.")
                 color: Theme.secondaryColor
                 font.pixelSize: Theme.fontSizeExtraSmall
             }

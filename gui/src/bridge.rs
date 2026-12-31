@@ -269,6 +269,11 @@ pub struct AppBridge {
                 return;
             }
             self.transcript.clear();
+            if let Some(extensions) = &self.extensions {
+                if let Ok(mut runtime) = extensions.lock() {
+                    runtime.clear_conversation_context();
+                }
+            }
             if let Err(error) = self.persist_transcript() {
                 self.set_error(&error);
             } else {

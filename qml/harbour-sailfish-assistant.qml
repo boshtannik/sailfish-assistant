@@ -83,6 +83,7 @@ ApplicationWindow {
 
     function clearChat() {
         if (typeof bridge === "undefined") return
+        stopSpeech()
         bridge.clear_chat()
         refresh()
     }

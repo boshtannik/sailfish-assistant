@@ -163,7 +163,7 @@ Page {
                 onClicked: pageStack.push(app.aboutPage)
             }
             MenuItem {
-                text: qsTr("New chat")
+                text: qsTr("Clear history")
                 onClicked: app.clearChat()
             }
         }
@@ -240,29 +240,34 @@ Page {
                 font.pixelSize: Theme.fontSizeExtraSmall
             }
 
-            Row {
+            Item {
                 width: parent.width
-                spacing: Theme.paddingSmall
+                height: micButton.height
 
                 IconButton {
                     id: micButton
-                    width: Theme.itemSizeMedium
-                    height: Theme.itemSizeMedium
-                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: Theme.itemSizeLarge + Theme.paddingLarge
+                    height: Theme.itemSizeLarge + Theme.paddingLarge
                     enabled: !app.busy && !app.transcribing
                     highlighted: app.listening
                     icon.source: app.listening
                                  ? "image://theme/icon-m-mic-mute"
                                  : "image://theme/icon-m-mic"
-                    icon.sourceSize.width: Theme.iconSizeMedium
-                    icon.sourceSize.height: Theme.iconSizeMedium
+                    icon.sourceSize.width: Theme.iconSizeLarge
+                    icon.sourceSize.height: Theme.iconSizeLarge
                     onPressed: app.startRecording()
                     onReleased: app.stopRecording()
                 }
+            }
+
+            Row {
+                width: parent.width
+                spacing: Theme.paddingSmall
 
                 TextField {
                     id: input
-                    width: parent.width - micButton.width - sendButton.width - 2 * parent.spacing
+                    width: parent.width - sendButton.width - parent.spacing
                     anchors.verticalCenter: parent.verticalCenter
                     placeholderText: app.busy
                                      ? qsTr("Thinking…")

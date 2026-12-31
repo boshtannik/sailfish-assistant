@@ -729,6 +729,15 @@ impl ExtensionRuntime {
         self.canonicalizer.is_some()
     }
 
+    /// Reset conversation-scoped state when the user clears chat history.
+    /// Timers, alarms, notes and installed extensions are untouched.
+    pub fn clear_conversation_context(&mut self) {
+        self.pending = None;
+        self.recent_note_id = None;
+        self.last_edited_note_id = None;
+        self.recent_context.clear();
+    }
+
     pub fn reload(&mut self) {
         self.rules.clear();
         self.extensions.clear();
@@ -3728,6 +3737,29 @@ mod tests {
             handler: Box::new(handler),
         }));
         calls
+    }
+
+    #[test]
+    fn clear_conversation_context_resets_pending_and_recent_state() {
+        let dir = tempdir().unwrap();
+        let mut runtime = test_runtime(dir.path());
+        runtime.handle_text("write a note to buy milk").unwrap();
+        assert!(runtime.recent_note_id.is_some());
+        assert!(runtime.last_edited_note_id.is_some());
+        assert!(!runtime.recent_context.is_empty());
+        runtime.pending = Some(PendingClarification {
+            action: "timers_create".into(),
+            arguments: BTreeMap::new(),
+            reply: None,
+            missing: PendingMissing::Duration,
+            prompt: "How long?".into(),
+            intents: Vec::new(),
+        });
+        runtime.clear_conversation_context();
+        assert!(runtime.pending.is_none());
+        assert!(runtime.recent_note_id.is_none());
+        assert!(runtime.last_edited_note_id.is_none());
+        assert!(runtime.recent_context.is_empty());
     }
 
     #[test]

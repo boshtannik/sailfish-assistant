@@ -472,3 +472,9 @@ Reviewed the docs as a new project member and adjusted:
 - Removed that unsafe title-before-`timer` pattern; kept `@verb_schedule [@article] timer {title:rest} for {duration:duration}` for the original `set the timer pizza for 5 minutes,` case; added explicit `@verb_schedule (me|us) [@article] timer for {duration:duration}` for `Make me a timer`/`set me a timer` with default title `Timer`.
 - Rechecked `wake me up...`: the old `wake me up in 2 minutes to drink a coffee.` 14:00 failure predates release 104; current alarms package parses it exactly (120 seconds, title `drink a coffee`). Added matching parser/runtime tests, plus `set me [@article] alarm` phrases so `set me an alarm in 2 minutes.` is exact instead of an 88.9% confirmation.
 - Added separate tests for each example; workspace 193 tests passing, clippy/fmt clean. Bumped timers v0.9.2, alarms v0.1.2, seed marker `builtin-wasm-7`; updated EXTENSIONS/DECISIONS (D-084)/TODO/SAILFISH/README.
+
+## 2026-12-31 — Clear-history option and large centered PTT button (RPM 0.1.0-109)
+
+- Replaced `New chat` in the chat pull-up menu with explicit `Clear history`, stopped TTS when clearing, and added `ExtensionRuntime::clear_conversation_context()` (clears pending clarification, recent note ids/context) invoked from `AppBridge::clear_chat`; transcript persistence unchanged. Added runtime unit test.
+- Moved the microphone push-to-talk button out of the input row to its own centered row above the text field, enlarged it (`Theme.itemSizeLarge + Theme.paddingLarge`, `Theme.iconSizeLarge` icon), and let the text field use the freed width beside the send button. Updated Models & voice hint.
+- Workspace 194 tests passing, clippy/fmt clean; updated DECISIONS (D-085)/TODO/SAILFISH/README.

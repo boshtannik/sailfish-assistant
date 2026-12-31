@@ -80,6 +80,11 @@
 - [x] Add `set me [@article] alarm` alarm phrases so `set me an alarm in 2 minutes.` is exact; verify `wake me up in 2 minutes to drink a coffee.` remains exact (120s, title `drink a coffee`).
 - [x] Add separate parser/runtime tests per example; bump timers v0.9.2, alarms v0.1.2, seed marker `builtin-wasm-7`; workspace 193 tests passing, clippy/fmt clean; docs/release updated.
 
+## Clear history and larger PTT button (release 0.1.0-109, D-085)
+
+- [x] Add explicit `Clear history` chat menu option (replaces `New chat`); stopping speech, clearing persisted transcript and resetting runtime pending/recent conversation context without touching notes, timers, alarms or extensions.
+- [x] Move PTT microphone into a large centered button above the message field; widen input row accordingly; update voice hint. Add runtime context-clear test; workspace 194 tests passing.
+
 ## Semantic features and constraints (merged from `experiment/semantic-features`)
 
 Merged into `master` and released in `0.1.0-95`; templates unified into Rust→WASM extension packages in `0.1.0-97`. Runtime matching stays permissive; grammar checks are optional tooling/diagnostics.

@@ -515,3 +515,12 @@ Chronological decision log for the new Sailfish Assistant project. Status values
   4. Add separate parser and runtime tests for each example: `Make me a timer...`, `set me a timer...`, `wake me up in 2 minutes to drink a coffee`, and `set me an alarm in 2 minutes`. Workspace 193 tests passing, clippy/fmt clean.
   5. Bump timers to v0.9.2, alarms to v0.1.2, and seed marker to `builtin-wasm-7`; rebuild WASM packages.
 - **Why:** Word-order patterns must not treat optional filler/recipient phrases as captured titles; explicit recipient patterns preserve natural English without weakening existing title parsing.
+
+## D-085 — Explicit clear-history option and large centered PTT button
+- **Status:** Accepted (implemented; release `0.1.0-109`)
+- **Context:** The user asked to add an option to clear history and to make the push-to-talk microphone button big, centered, and above the input.
+- **Decision:**
+  1. Replace the chat menu's ambiguous `New chat` label with an explicit **Clear history** option. `AppBridge::clear_chat` still persists an empty transcript, now also calls `ExtensionRuntime::clear_conversation_context()` to reset pending clarification, recent note ids and canonicalizer recent context, and QML `clearChat()` stops any current speech. Notes, timers, alarms and extensions are untouched.
+  2. Move the PTT microphone out of the input row into its own centered row above the text field, using a large `Theme.itemSizeLarge + Theme.paddingLarge` button with a large icon (`Theme.iconSizeLarge`); the text field now spans the row width minus the send button so the input stays balanced.
+  3. Add a runtime test for `clear_conversation_context()` and verify the QML in the installed Sailfish GUI; workspace 194 tests passing, clippy/fmt clean.
+- **Why:** Clear history should be discoverable and reset conversation-scoped context without touching stored user data, and the primary voice control should be easy to hit above the text field.
