@@ -87,6 +87,8 @@ pub struct CommandRule {
 
 #[derive(Debug, Clone)]
 pub struct CompiledRule {
+    pub extension_id: String,
+    pub language_version: u32,
     pub command: String,
     pub action: String,
     pub arguments: BTreeMap<String, String>,
@@ -101,25 +103,62 @@ pub struct CompiledRule {
 pub struct CompiledPattern {
     pub source: String,
     pub parts: Vec<Part>,
-    program: Vec<ProgramNode>,
-    start: usize,
+    pub(crate) program: Vec<ProgramNode>,
+    pub(crate) start: usize,
+    pub(crate) trace_ast: TraceAst,
     pub score: usize,
 }
 
+/// Internal AST nodes kept alongside the matching program so the debugger can
+/// report per-node matches, ambiguity and confidence without reimplementing the
+/// template parser. Every `Part` node gets an id; the program nodes point back
+/// to their origin AST node.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct TraceAst {
+    pub nodes: Vec<TraceAstNode>,
+    pub root: Vec<usize>,
+}
+
 #[derive(Debug, Clone)]
-enum ProgramNode {
+pub(crate) struct TraceAstNode {
+    pub kind: TraceAstKind,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum TraceAstKind {
+    Literal {
+        word: String,
+    },
+    Slot {
+        name: String,
+        kind: SlotKind,
+    },
+    Alt {
+        group: Option<String>,
+        branches: Vec<Vec<usize>>,
+    },
+    Optional {
+        children: Vec<usize>,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum ProgramNode {
     Accept,
     Literal {
         word: String,
         next: usize,
+        origin: usize,
     },
     Slot {
         name: String,
         kind: SlotKind,
         next: usize,
+        origin: usize,
     },
     Fork {
         starts: Vec<usize>,
+        origin: usize,
     },
 }
 
@@ -150,13 +189,16 @@ pub enum SlotKind {
     Digits,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub struct RuleMatch {
+    pub extension_id: String,
+    pub language_version: u32,
     pub command: String,
     pub action: String,
     pub arguments: BTreeMap<String, String>,
     pub reply: Option<String>,
     pub captures: BTreeMap<String, Value>,
+    pub pattern: String,
     pub score: usize,
     /// 0..=1 match confidence; 1.0 for exact template matches.
     pub confidence: f64,
@@ -170,12 +212,123 @@ pub struct RuleMatch {
     pub branch: String,
 }
 
-#[derive(Debug, Clone)]
-struct Token {
-    text: String,
-    raw: String,
+/// Outcome of a ranked match search. Includes candidates below the normal
+/// execution threshold and ambiguity metadata so callers can ask for
+/// confirmation or show "did you mean" suggestions.
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum MatchStatus {
+    Exact,
+    Approximate {
+        confidence: f64,
+    },
+    Ambiguous {
+        best_confidence: f64,
+        runner_up_confidence: f64,
+        margin: f64,
+    },
+    BelowThreshold {
+        best_confidence: f64,
+    },
+    NoMatch,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct AmbiguityInfo {
+    pub best_command: String,
+    pub best_action: String,
+    pub best_confidence: f64,
+    pub runner_up_command: String,
+    pub runner_up_action: String,
+    pub runner_up_confidence: f64,
+    pub margin: f64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct MatchSearch {
+    pub status: MatchStatus,
+    /// Ranked candidates. Exact searches contain the selected exact match;
+    /// fuzzy searches include all patterns with a positive confidence score,
+    /// including below-threshold candidates.
+    pub candidates: Vec<RuleMatch>,
+    pub selected: Option<RuleMatch>,
+    pub ambiguity: Option<AmbiguityInfo>,
+}
+
+/// Collect ranked fuzzy candidates including those below the execution
+/// threshold. Used by the debugger and by suggestion/confirmation logic.
+pub fn search_matches(rules: &[CompiledRule], input: &str) -> MatchSearch {
+    search_matches_with_provider(rules, input, &HostPredicateProvider::default())
+}
+
+pub fn search_matches_with_provider(
+    rules: &[CompiledRule],
+    input: &str,
+    provider: &dyn PredicateProvider,
+) -> MatchSearch {
+    let tokens = tokenize(input);
+    if tokens.is_empty() {
+        return MatchSearch {
+            status: MatchStatus::NoMatch,
+            candidates: Vec::new(),
+            selected: None,
+            ambiguity: None,
+        };
+    }
+    if let Some(exact) = find_exact_match(rules, &tokens, provider) {
+        return MatchSearch {
+            status: MatchStatus::Exact,
+            candidates: vec![exact.clone()],
+            selected: Some(exact),
+            ambiguity: None,
+        };
+    }
+    let evaluations = evaluate_fuzzy(rules, &tokens);
+    if evaluations.is_empty() {
+        return MatchSearch {
+            status: MatchStatus::NoMatch,
+            candidates: Vec::new(),
+            selected: None,
+            ambiguity: None,
+        };
+    }
+    let (selected_eval_index, status, ambiguity) = decide_fuzzy(rules, &evaluations);
+    let candidates: Vec<RuleMatch> = evaluations
+        .iter()
+        .map(|eval| {
+            finalize_match(
+                &rules[eval.rule_index],
+                eval.path.captures.clone(),
+                eval.pattern_source.clone(),
+                eval.pattern_score,
+                eval.confidence,
+                true,
+                provider,
+            )
+        })
+        .collect();
+    let selected = selected_eval_index.and_then(|index| candidates.get(index).cloned());
+    MatchSearch {
+        status,
+        candidates,
+        selected,
+        ambiguity,
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct Token {
+    pub(crate) text: String,
+    pub(crate) raw: String,
+}
+
+/// Versioned template compiler dispatcher.
+///
+/// Extensions embed declarative template JSON with a `language_version`, not a
+/// serialized host AST. The current dispatcher accepts 1..=2 and enforces the
+/// version gates (v2 definitions/guards/else are rejected in v1 packs). When a
+/// future AST/semantic change cannot stay backward-compatible, add a new
+/// language version and keep the old compiler semantics routed by version.
 pub fn compile_pack(extension_id: &str, pack: &RulePack) -> Result<Vec<CompiledRule>, String> {
     if !(MIN_RULE_LANGUAGE_VERSION..=RULE_LANGUAGE_VERSION).contains(&pack.language_version) {
         return Err(format!(
@@ -241,12 +394,13 @@ pub fn compile_pack(extension_id: &str, pack: &RulePack) -> Result<Vec<CompiledR
                     command.name
                 )
             })?;
-            let (program, start) = compile_program(&parts);
+            let (program, start, trace_ast) = compile_program(&parts);
             patterns.push(CompiledPattern {
                 source: source.clone(),
                 parts,
                 program,
                 start,
+                trace_ast,
                 score,
             });
         }
@@ -316,6 +470,8 @@ pub fn compile_pack(extension_id: &str, pack: &RulePack) -> Result<Vec<CompiledR
             }
         }
         out.push(CompiledRule {
+            extension_id: extension_id.to_string(),
+            language_version: pack.language_version,
             command: command.name.clone(),
             action: command.action.clone(),
             arguments: command.arguments.clone(),
@@ -571,9 +727,10 @@ pub fn find_exact_text_with_provider(
     }
 }
 
-fn finalize_match(
+pub(crate) fn finalize_match(
     rule: &CompiledRule,
     captures: BTreeMap<String, Value>,
+    pattern: String,
     score: usize,
     confidence: f64,
     approximate: bool,
@@ -623,11 +780,14 @@ fn finalize_match(
         )
     };
     RuleMatch {
+        extension_id: rule.extension_id.clone(),
+        language_version: rule.language_version,
         command: rule.command.clone(),
         action,
         arguments,
         reply,
         captures,
+        pattern,
         score,
         confidence,
         approximate,
@@ -642,7 +802,7 @@ fn find_exact_match(
     tokens: &[Token],
     provider: &dyn PredicateProvider,
 ) -> Option<RuleMatch> {
-    let mut best: Option<(&CompiledRule, BTreeMap<String, Value>, usize)> = None;
+    let mut best: Option<(&CompiledRule, BTreeMap<String, Value>, String, usize)> = None;
     for rule in rules {
         for pattern in &rule.patterns {
             let results = match_seq(&pattern.parts, tokens, 0, &BTreeMap::new());
@@ -652,20 +812,22 @@ fn find_exact_match(
                 }
                 let replace = match &best {
                     None => true,
-                    Some((_, _, score)) => pattern.score > *score,
+                    Some((_, _, _, score)) => pattern.score > *score,
                 };
                 if replace {
-                    best = Some((rule, captures, pattern.score));
+                    best = Some((rule, captures, pattern.source.clone(), pattern.score));
                 }
             }
         }
     }
-    best.map(|(rule, captures, score)| finalize_match(rule, captures, score, 1.0, false, provider))
+    best.map(|(rule, captures, pattern, score)| {
+        finalize_match(rule, captures, pattern, score, 1.0, false, provider)
+    })
 }
 
-const FUZZY_MIN_CONFIDENCE: f64 = 0.76;
-const FUZZY_MIN_LITERAL_SIMILARITY: f64 = 0.75;
-const FUZZY_AMBIGUITY_MARGIN: f64 = 0.04;
+pub(crate) const FUZZY_MIN_CONFIDENCE: f64 = 0.76;
+pub(crate) const FUZZY_MIN_LITERAL_SIMILARITY: f64 = 0.75;
+pub(crate) const FUZZY_AMBIGUITY_MARGIN: f64 = 0.04;
 const EXTRA_TOKEN_PENALTY: f64 = 0.5;
 const FILLER_TOKEN_PENALTY: f64 = 0.25;
 const FILLER_WORDS: &[&str] = &[
@@ -680,57 +842,133 @@ const FILLER_WORDS: &[&str] = &[
     "uh",
 ];
 
-fn compile_program(parts: &[Part]) -> (Vec<ProgramNode>, usize) {
+pub(crate) fn compile_program(parts: &[Part]) -> (Vec<ProgramNode>, usize, TraceAst) {
     let mut nodes = vec![ProgramNode::Accept];
-    let start = build_program_seq(parts, 0, &mut nodes);
-    (nodes, start)
+    let mut ast = TraceAst::default();
+    let (root, start) = build_program_seq(parts, 0, &mut nodes, &mut ast);
+    ast.root = root;
+    (nodes, start, ast)
 }
 
-fn build_program_seq(parts: &[Part], next: usize, nodes: &mut Vec<ProgramNode>) -> usize {
+fn build_program_seq(
+    parts: &[Part],
+    next: usize,
+    nodes: &mut Vec<ProgramNode>,
+    ast: &mut TraceAst,
+) -> (Vec<usize>, usize) {
     let mut next = next;
+    let mut root = Vec::new();
     for part in parts.iter().rev() {
-        next = match part {
+        let (part_ast_id, new_next) = match part {
             Part::Literal(word) => {
+                let program_node = nodes.len();
+                let ast_id = ast.nodes.len();
                 nodes.push(ProgramNode::Literal {
                     word: word.clone(),
                     next,
+                    origin: ast_id,
                 });
-                nodes.len() - 1
+                ast.nodes.push(TraceAstNode {
+                    kind: TraceAstKind::Literal { word: word.clone() },
+                });
+                (ast_id, program_node)
             }
             Part::Slot { name, kind } => {
+                let program_node = nodes.len();
+                let ast_id = ast.nodes.len();
                 nodes.push(ProgramNode::Slot {
                     name: name.clone(),
                     kind: *kind,
                     next,
+                    origin: ast_id,
                 });
-                nodes.len() - 1
+                ast.nodes.push(TraceAstNode {
+                    kind: TraceAstKind::Slot {
+                        name: name.clone(),
+                        kind: *kind,
+                    },
+                });
+                (ast_id, program_node)
             }
-            Part::Alt { branches, .. } => {
-                let starts = branches
-                    .iter()
-                    .map(|branch| build_program_seq(branch, next, nodes))
-                    .collect();
-                nodes.push(ProgramNode::Fork { starts });
-                nodes.len() - 1
+            Part::Alt { branches, group } => {
+                let mut branch_nodes = Vec::new();
+                let mut starts = Vec::new();
+                for branch in branches {
+                    let (branch_ast, branch_start) = build_program_seq(branch, next, nodes, ast);
+                    branch_nodes.push(branch_ast);
+                    starts.push(branch_start);
+                }
+                let program_node = nodes.len();
+                let ast_id = ast.nodes.len();
+                nodes.push(ProgramNode::Fork {
+                    starts,
+                    origin: ast_id,
+                });
+                ast.nodes.push(TraceAstNode {
+                    kind: TraceAstKind::Alt {
+                        group: group.clone(),
+                        branches: branch_nodes,
+                    },
+                });
+                (ast_id, program_node)
             }
             Part::Optional(inner) => {
-                let inner_start = build_program_seq(inner, next, nodes);
+                let (inner_ast, inner_start) = build_program_seq(inner, next, nodes, ast);
+                let program_node = nodes.len();
+                let ast_id = ast.nodes.len();
                 nodes.push(ProgramNode::Fork {
                     starts: vec![next, inner_start],
+                    origin: ast_id,
                 });
-                nodes.len() - 1
+                ast.nodes.push(TraceAstNode {
+                    kind: TraceAstKind::Optional {
+                        children: inner_ast,
+                    },
+                });
+                (ast_id, program_node)
             }
         };
+        root.push(part_ast_id);
+        next = new_next;
     }
-    next
+    root.reverse();
+    (root, next)
 }
 
 #[derive(Debug, Clone)]
-struct FuzzyPath {
-    matched: f64,
-    required: f64,
-    extra_penalty: f64,
-    captures: BTreeMap<String, Value>,
+pub(crate) enum FuzzyStepKind {
+    Extra {
+        token: usize,
+    },
+    Fork {
+        origin: usize,
+        choice: usize,
+    },
+    Literal {
+        origin: usize,
+        token: Option<usize>,
+        similarity: f64,
+    },
+    Slot {
+        origin: usize,
+        start: usize,
+        end: usize,
+        capture: Value,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct FuzzyStep {
+    pub kind: FuzzyStepKind,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct FuzzyPath {
+    pub(crate) matched: f64,
+    pub(crate) required: f64,
+    pub(crate) extra_penalty: f64,
+    pub(crate) captures: BTreeMap<String, Value>,
+    pub(crate) steps: Vec<FuzzyStep>,
 }
 
 impl FuzzyPath {
@@ -740,14 +978,15 @@ impl FuzzyPath {
             required: 0.0,
             extra_penalty: 0.0,
             captures: BTreeMap::new(),
+            steps: Vec::new(),
         }
     }
 
-    fn penalty(&self) -> f64 {
+    pub(crate) fn penalty(&self) -> f64 {
         (self.required - self.matched) + self.extra_penalty
     }
 
-    fn confidence(&self) -> f64 {
+    pub(crate) fn confidence(&self) -> f64 {
         let denominator = self.required + self.extra_penalty;
         if denominator <= f64::EPSILON || self.required <= 0.0 {
             0.0
@@ -758,14 +997,100 @@ impl FuzzyPath {
 }
 
 #[derive(Debug, Clone)]
-struct FuzzyCandidate {
-    rule_index: usize,
-    command: String,
-    action: String,
-    arguments: BTreeMap<String, String>,
-    captures: BTreeMap<String, Value>,
-    pattern_score: usize,
-    confidence: f64,
+pub(crate) struct FuzzyEvaluation {
+    pub(crate) rule_index: usize,
+    pub(crate) pattern_source: String,
+    pub(crate) pattern_score: usize,
+    pub(crate) confidence: f64,
+    pub(crate) path: FuzzyPath,
+}
+
+/// Evaluate every pattern with the fuzzy alignment matcher and return ranked
+/// candidates (highest confidence first). Includes below-threshold candidates.
+pub(crate) fn evaluate_fuzzy(rules: &[CompiledRule], tokens: &[Token]) -> Vec<FuzzyEvaluation> {
+    let mut evaluations = Vec::new();
+    for (rule_index, rule) in rules.iter().enumerate() {
+        for pattern in &rule.patterns {
+            let Some(path) = fuzzy_match_program(pattern, tokens) else {
+                continue;
+            };
+            let confidence = path.confidence();
+            if confidence <= 0.0 {
+                continue;
+            }
+            evaluations.push(FuzzyEvaluation {
+                rule_index,
+                pattern_source: pattern.source.clone(),
+                pattern_score: pattern.score,
+                confidence,
+                path,
+            });
+        }
+    }
+    evaluations.sort_by(|a, b| {
+        b.confidence
+            .partial_cmp(&a.confidence)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| b.pattern_score.cmp(&a.pattern_score))
+    });
+    evaluations
+}
+
+pub(crate) fn decide_fuzzy(
+    rules: &[CompiledRule],
+    evaluations: &[FuzzyEvaluation],
+) -> (Option<usize>, MatchStatus, Option<AmbiguityInfo>) {
+    let qualifying: Vec<usize> = evaluations
+        .iter()
+        .enumerate()
+        .filter(|(_, eval)| eval.confidence >= FUZZY_MIN_CONFIDENCE)
+        .map(|(index, _)| index)
+        .collect();
+    let Some(&best_index) = qualifying.first() else {
+        return (
+            None,
+            MatchStatus::BelowThreshold {
+                best_confidence: evaluations[0].confidence,
+            },
+            None,
+        );
+    };
+    let best = &evaluations[best_index];
+    let best_rule = &rules[best.rule_index];
+    for &other_index in qualifying.iter().skip(1) {
+        let other = &evaluations[other_index];
+        let other_rule = &rules[other.rule_index];
+        let different = other_rule.action != best_rule.action
+            || other_rule.command != best_rule.command
+            || other_rule.arguments != best_rule.arguments;
+        if different && best.confidence - other.confidence < FUZZY_AMBIGUITY_MARGIN {
+            let margin = best.confidence - other.confidence;
+            return (
+                None,
+                MatchStatus::Ambiguous {
+                    best_confidence: best.confidence,
+                    runner_up_confidence: other.confidence,
+                    margin,
+                },
+                Some(AmbiguityInfo {
+                    best_command: best_rule.command.clone(),
+                    best_action: best_rule.action.clone(),
+                    best_confidence: best.confidence,
+                    runner_up_command: other_rule.command.clone(),
+                    runner_up_action: other_rule.action.clone(),
+                    runner_up_confidence: other.confidence,
+                    margin,
+                }),
+            );
+        }
+    }
+    (
+        Some(best_index),
+        MatchStatus::Approximate {
+            confidence: best.confidence,
+        },
+        None,
+    )
 }
 
 fn find_approximate_match(
@@ -773,50 +1098,17 @@ fn find_approximate_match(
     tokens: &[Token],
     provider: &dyn PredicateProvider,
 ) -> Option<RuleMatch> {
-    let mut candidates: Vec<FuzzyCandidate> = Vec::new();
-    for (rule_index, rule) in rules.iter().enumerate() {
-        for pattern in &rule.patterns {
-            let Some(path) = fuzzy_match_program(pattern, tokens) else {
-                continue;
-            };
-            let confidence = path.confidence();
-            if confidence < FUZZY_MIN_CONFIDENCE {
-                continue;
-            }
-            candidates.push(FuzzyCandidate {
-                rule_index,
-                command: rule.command.clone(),
-                action: rule.action.clone(),
-                arguments: rule.arguments.clone(),
-                captures: path.captures,
-                pattern_score: pattern.score,
-                confidence,
-            });
-        }
-    }
-    if candidates.is_empty() {
+    let evaluations = evaluate_fuzzy(rules, tokens);
+    if evaluations.is_empty() {
         return None;
     }
-    candidates.sort_by(|a, b| {
-        b.confidence
-            .partial_cmp(&a.confidence)
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then_with(|| b.pattern_score.cmp(&a.pattern_score))
-    });
-    let best = &candidates[0];
-    // If a differently-behaving rule is nearly as good, ask for a clearer phrase
-    // instead of guessing between intents.
-    for other in candidates.iter().skip(1) {
-        let different = other.action != best.action
-            || other.command != best.command
-            || other.arguments != best.arguments;
-        if different && best.confidence - other.confidence < FUZZY_AMBIGUITY_MARGIN {
-            return None;
-        }
-    }
+    let (selected, _, _) = decide_fuzzy(rules, &evaluations);
+    let index = selected?;
+    let best = &evaluations[index];
     Some(finalize_match(
         &rules[best.rule_index],
-        best.captures.clone(),
+        best.path.captures.clone(),
+        best.pattern_source.clone(),
         best.pattern_score,
         best.confidence,
         true,
@@ -824,7 +1116,10 @@ fn find_approximate_match(
     ))
 }
 
-fn fuzzy_match_program(pattern: &CompiledPattern, tokens: &[Token]) -> Option<FuzzyPath> {
+pub(crate) fn fuzzy_match_program(
+    pattern: &CompiledPattern,
+    tokens: &[Token],
+) -> Option<FuzzyPath> {
     let nodes = &pattern.program;
     let n = tokens.len();
     let width = n + 1;
@@ -844,17 +1139,27 @@ fn fuzzy_match_program(pattern: &CompiledPattern, tokens: &[Token]) -> Option<Fu
             if i < n {
                 let mut next = path.clone();
                 next.extra_penalty += extra_penalty_for(&tokens[i].text);
+                next.steps.push(FuzzyStep {
+                    kind: FuzzyStepKind::Extra { token: i },
+                });
                 relax(&mut grid, node_index * width + i + 1, next);
             }
 
             match &nodes[node_index] {
                 ProgramNode::Accept => {}
-                ProgramNode::Fork { starts } => {
-                    for start in starts {
-                        relax(&mut grid, start * width + i, path.clone());
+                ProgramNode::Fork { starts, origin } => {
+                    for (choice, start) in starts.iter().enumerate() {
+                        let mut next = path.clone();
+                        next.steps.push(FuzzyStep {
+                            kind: FuzzyStepKind::Fork {
+                                origin: *origin,
+                                choice,
+                            },
+                        });
+                        relax(&mut grid, start * width + i, next);
                     }
                 }
-                ProgramNode::Literal { word, next } => {
+                ProgramNode::Literal { word, next, origin } => {
                     let target = *next * width;
                     if i < n {
                         if let Some(similarity) = literal_similarity(word, &tokens[i].text) {
@@ -862,6 +1167,13 @@ fn fuzzy_match_program(pattern: &CompiledPattern, tokens: &[Token]) -> Option<Fu
                                 let mut matched = path.clone();
                                 matched.required += 1.0;
                                 matched.matched += similarity;
+                                matched.steps.push(FuzzyStep {
+                                    kind: FuzzyStepKind::Literal {
+                                        origin: *origin,
+                                        token: Some(i),
+                                        similarity,
+                                    },
+                                });
                                 relax(&mut grid, target + i + 1, matched);
                             }
                         }
@@ -869,89 +1181,34 @@ fn fuzzy_match_program(pattern: &CompiledPattern, tokens: &[Token]) -> Option<Fu
                     // Missing required template word: keep going at a large cost.
                     let mut missing = path;
                     missing.required += 1.0;
+                    missing.steps.push(FuzzyStep {
+                        kind: FuzzyStepKind::Literal {
+                            origin: *origin,
+                            token: None,
+                            similarity: 0.0,
+                        },
+                    });
                     relax(&mut grid, target + i, missing);
                 }
-                ProgramNode::Slot { name, kind, next } => {
+                ProgramNode::Slot {
+                    name,
+                    kind,
+                    next,
+                    origin,
+                } => {
                     let target = *next * width;
-                    match kind {
-                        SlotKind::Word => {
-                            if i < n {
-                                let mut next_path = path;
-                                next_path
-                                    .captures
-                                    .insert(name.clone(), Value::String(tokens[i].raw.clone()));
-                                relax(&mut grid, target + i + 1, next_path);
-                            }
-                        }
-                        SlotKind::Number => {
-                            if i < n {
-                                if let Some(number) = parse_number(&tokens[i].text) {
-                                    let mut next_path = path;
-                                    next_path.captures.insert(name.clone(), json!(number));
-                                    relax(&mut grid, target + i + 1, next_path);
-                                }
-                            }
-                        }
-                        SlotKind::Duration => {
-                            let max_end = n.min(i + 8);
-                            for end in (i + 1..=max_end).rev() {
-                                let texts: Vec<&str> = tokens[i..end]
-                                    .iter()
-                                    .map(|token| token.text.as_str())
-                                    .collect();
-                                if let Some(seconds) = parse_duration_tokens(&texts) {
-                                    let mut next_path = path.clone();
-                                    next_path
-                                        .captures
-                                        .insert(name.clone(), json!({ "seconds": seconds }));
-                                    relax(&mut grid, target + end, next_path);
-                                }
-                            }
-                        }
-                        SlotKind::Rest => {
-                            for end in i + 1..=n {
-                                let text = tokens[i..end]
-                                    .iter()
-                                    .map(|token| token.raw.clone())
-                                    .collect::<Vec<_>>()
-                                    .join(" ");
-                                if text.is_empty() {
-                                    continue;
-                                }
-                                let mut next_path = path.clone();
-                                next_path.captures.insert(
-                                    name.clone(),
-                                    Value::String(strip_wrapping_quotes(&text)),
-                                );
-                                relax(&mut grid, target + end, next_path);
-                            }
-                        }
-                        SlotKind::Digits => {
-                            if i < n
-                                && !tokens[i].text.is_empty()
-                                && tokens[i].text.chars().all(|ch| ch.is_ascii_digit())
-                            {
-                                let mut next_path = path;
-                                next_path
-                                    .captures
-                                    .insert(name.clone(), Value::String(tokens[i].raw.clone()));
-                                relax(&mut grid, target + i + 1, next_path);
-                            }
-                        }
-                        SlotKind::Date | SlotKind::Clock | SlotKind::TimeOffset => {
-                            let max_end = n.min(i + 10);
-                            for end in (i + 1..=max_end).rev() {
-                                let texts: Vec<&str> = tokens[i..end]
-                                    .iter()
-                                    .map(|token| token.text.as_str())
-                                    .collect();
-                                if let Some(capture) = typed_slot_capture(*kind, &texts) {
-                                    let mut next_path = path.clone();
-                                    next_path.captures.insert(name.clone(), capture);
-                                    relax(&mut grid, target + end, next_path);
-                                }
-                            }
-                        }
+                    for (end, capture) in slot_match_options(*kind, tokens, i) {
+                        let mut next_path = path.clone();
+                        next_path.captures.insert(name.clone(), capture.clone());
+                        next_path.steps.push(FuzzyStep {
+                            kind: FuzzyStepKind::Slot {
+                                origin: *origin,
+                                start: i,
+                                end,
+                                capture,
+                            },
+                        });
+                        relax(&mut grid, target + end, next_path);
                     }
                 }
             }
@@ -975,7 +1232,7 @@ fn relax(grid: &mut [Option<FuzzyPath>], index: usize, candidate: FuzzyPath) {
     }
 }
 
-fn extra_penalty_for(token: &str) -> f64 {
+pub(crate) fn extra_penalty_for(token: &str) -> f64 {
     if FILLER_WORDS.contains(&token) {
         FILLER_TOKEN_PENALTY
     } else {
@@ -983,7 +1240,7 @@ fn extra_penalty_for(token: &str) -> f64 {
     }
 }
 
-fn literal_similarity(literal: &str, token: &str) -> Option<f64> {
+pub(crate) fn literal_similarity(literal: &str, token: &str) -> Option<f64> {
     if literal == token {
         return Some(1.0);
     }
@@ -1095,7 +1352,7 @@ pub fn parse_duration_text(input: &str) -> Option<u64> {
     parse_duration_tokens(&texts)
 }
 
-fn tokenize(input: &str) -> Vec<Token> {
+pub(crate) fn tokenize(input: &str) -> Vec<Token> {
     let mut tokens = Vec::new();
     let chars: Vec<(usize, char)> = input.char_indices().collect();
     let mut index = 0;
@@ -1424,29 +1681,22 @@ fn match_seq_into(
     }
 }
 
-fn match_slot(
-    name: &str,
+pub(crate) fn slot_match_options(
     kind: SlotKind,
-    rest: &[Part],
     tokens: &[Token],
     pos: usize,
-    captures: &BTreeMap<String, Value>,
-    out: &mut Vec<(usize, BTreeMap<String, Value>)>,
-) {
+) -> Vec<(usize, Value)> {
+    let mut out = Vec::new();
     match kind {
         SlotKind::Word => {
             if let Some(token) = tokens.get(pos) {
-                let mut next = captures.clone();
-                next.insert(name.to_string(), Value::String(token.raw.clone()));
-                match_seq_into(rest, tokens, pos + 1, &next, out);
+                out.push((pos + 1, Value::String(token.raw.clone())));
             }
         }
         SlotKind::Number => {
             if let Some(token) = tokens.get(pos) {
                 if let Some(number) = parse_number(&token.text) {
-                    let mut next = captures.clone();
-                    next.insert(name.to_string(), json!(number));
-                    match_seq_into(rest, tokens, pos + 1, &next, out);
+                    out.push((pos + 1, json!(number)));
                 }
             }
         }
@@ -1455,9 +1705,7 @@ fn match_slot(
             for end in (pos + 1..=max_end).rev() {
                 let texts: Vec<&str> = tokens[pos..end].iter().map(|t| t.text.as_str()).collect();
                 if let Some(seconds) = parse_duration_tokens(&texts) {
-                    let mut next = captures.clone();
-                    next.insert(name.to_string(), json!({ "seconds": seconds }));
-                    match_seq_into(rest, tokens, end, &next, out);
+                    out.push((end, json!({ "seconds": seconds })));
                 }
             }
         }
@@ -1469,38 +1717,43 @@ fn match_slot(
                     .collect::<Vec<_>>()
                     .join(" ");
                 if !text.is_empty() {
-                    let mut next = captures.clone();
-                    next.insert(
-                        name.to_string(),
-                        Value::String(strip_wrapping_quotes(&text)),
-                    );
-                    match_seq_into(rest, tokens, end, &next, out);
+                    out.push((end, Value::String(strip_wrapping_quotes(&text))));
                 }
             }
         }
         SlotKind::Digits => {
             if let Some(token) = tokens.get(pos) {
                 if !token.text.is_empty() && token.text.chars().all(|ch| ch.is_ascii_digit()) {
-                    let mut next = captures.clone();
-                    next.insert(name.to_string(), Value::String(token.raw.clone()));
-                    match_seq_into(rest, tokens, pos + 1, &next, out);
+                    out.push((pos + 1, Value::String(token.raw.clone())));
                 }
             }
         }
         SlotKind::Date | SlotKind::Clock | SlotKind::TimeOffset => {
             let max_end = tokens.len().min(pos + 10);
             for end in (pos + 1..=max_end).rev() {
-                let texts: Vec<&str> = tokens[pos..end]
-                    .iter()
-                    .map(|token| token.text.as_str())
-                    .collect();
+                let texts: Vec<&str> = tokens[pos..end].iter().map(|t| t.text.as_str()).collect();
                 if let Some(capture) = typed_slot_capture(kind, &texts) {
-                    let mut next = captures.clone();
-                    next.insert(name.to_string(), capture);
-                    match_seq_into(rest, tokens, end, &next, out);
+                    out.push((end, capture));
                 }
             }
         }
+    }
+    out
+}
+
+fn match_slot(
+    name: &str,
+    kind: SlotKind,
+    rest: &[Part],
+    tokens: &[Token],
+    pos: usize,
+    captures: &BTreeMap<String, Value>,
+    out: &mut Vec<(usize, BTreeMap<String, Value>)>,
+) {
+    for (end, capture) in slot_match_options(kind, tokens, pos) {
+        let mut next = captures.clone();
+        next.insert(name.to_string(), capture);
+        match_seq_into(rest, tokens, end, &next, out);
     }
 }
 

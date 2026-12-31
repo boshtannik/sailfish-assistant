@@ -1,0 +1,19 @@
+what time is it
+set a timer for 5 minutes
+set a timer for 10 seconds for a tea
+wake me up at 6 in the evening
+eliminate this timer
+show me all timers
+stop the timer
+write a note to buy bread
+append that note to buy milk
+add milk to the last note
+read last note
+delete that note
+delete buy a bicycle from the last note
+what date in a week
+what date is tomorrow
+extend an last node with butter
+set a timer for
+append the note to create application
+This is not a command

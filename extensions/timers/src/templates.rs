@@ -33,7 +33,7 @@ const ALARM_PHRASES: &[&str] = &[
 ];
 
 const MACRO_TIMER_QUESTION: &str =
-    "@wh_choice [did] [@quantifier_all] [@article|@ownership] @timer_noun are [@timer_state]";
+    "@wh_choice [did] [@quantifier_all] [@article|@ownership|@demonstrative] @timer_noun are [@timer_state]";
 const MACRO_TIMER_TITLE: &str = "(@prep_to|@prep_for|@prep_topic) [@article] {title:rest}";
 
 const PATTERNS_TIMER_CREATE: &[&str] = &[
@@ -49,27 +49,27 @@ const PATTERNS_WAKE_UP: &[&str] = &[
 ];
 const PATTERNS_TIMER_LIST: &[&str] = &[
     "timers",
-    "@verb_show [me] [@quantifier_all] [@article|@ownership] @timer_noun",
-    "@quantifier_all [@article|@ownership] @timer_noun",
-    "(@article|@ownership) @timer_noun",
-    "@wh_choice are [@quantifier_all] [@article|@ownership] @timer_noun",
+    "@verb_show [me] [@quantifier_all] [@article|@ownership|@demonstrative] @timer_noun",
+    "@quantifier_all [@article|@ownership|@demonstrative] @timer_noun",
+    "(@article|@ownership|@demonstrative) @timer_noun",
+    "@wh_choice are [@quantifier_all] [@article|@ownership|@demonstrative] @timer_noun",
     "@wh_choice @timer_noun do i have",
     "@timer_question",
 ];
 const PATTERNS_TIMER_CANCEL_CURRENT: &[&str] = &[
-    "@verb_cancel [@article|@ownership] @timer_noun",
+    "@verb_cancel [@article|@ownership|@demonstrative] @timer_noun",
     "@verb_cancel it",
     "@timer_noun @verb_cancel",
 ];
 const PATTERNS_TIMER_CANCEL: &[&str] = &[
-    "@verb_cancel [@quantifier_all] [@article|@ownership] @timer_noun [number] {id:rest}",
+    "@verb_cancel [@quantifier_all] [@article|@ownership|@demonstrative] @timer_noun [number] {id:rest}",
     "@timer_noun @verb_cancel [number] {id:rest}",
 ];
 const PATTERNS_TIMER_GET: &[&str] = &[
     "@timer_noun get {id:rest}",
     "@timer_noun status {id:rest}",
     "@verb_show [me] @timer_noun [number] {id:rest}",
-    "@verb_show [me] [@article|@ownership] @timer_noun [number] {id:rest}",
+    "@verb_show [me] [@article|@ownership|@demonstrative] @timer_noun [number] {id:rest}",
 ];
 
 const REPLY_TIMER_CREATE: &str =

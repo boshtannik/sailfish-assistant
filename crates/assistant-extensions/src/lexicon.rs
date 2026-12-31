@@ -20,6 +20,8 @@ pub fn standard_lexicons() -> BTreeMap<String, Vec<String>> {
             &["my", "your", "his", "her", "its", "our", "their"],
         ),
         ("demonstrative", &["this", "that", "these", "those"]),
+        ("demonstrative_singular", &["this", "that"]),
+        ("recent", &["current", "recent"]),
         ("wh_choice", &["what", "which"]),
         (
             "wh_word",
@@ -46,6 +48,10 @@ pub fn standard_lexicons() -> BTreeMap<String, Vec<String>> {
         ("prep_from", &["from", "out of", "off"]),
         ("prep_for", &["for"]),
         ("prep_topic", &["about", "regarding", "concerning"]),
+        (
+            "prep_search",
+            &["for", "about", "containing", "regarding", "concerning"],
+        ),
         ("prep_with", &["with", "by", "using", "via"]),
         ("prep_in", &["in", "inside", "within"]),
         ("prep_out", &["out", "outside"]),
@@ -173,6 +179,9 @@ pub fn standard_lexicons() -> BTreeMap<String, Vec<String>> {
                 "destroy",
                 "delete",
                 "remove",
+                "eliminate",
+                "terminate",
+                "purge",
                 "erase",
                 "clear",
                 "subtract",
@@ -200,10 +209,13 @@ pub fn standard_lexicons() -> BTreeMap<String, Vec<String>> {
                 "refuse",
                 "block",
                 "forbid",
+                "substitute",
+                "overwrite",
                 "lose",
                 "fail",
                 "revoke",
                 "dismiss",
+                "kill",
             ],
         ),
         // Action-specific verb families.
@@ -230,21 +242,52 @@ pub fn standard_lexicons() -> BTreeMap<String, Vec<String>> {
                 "open",
                 "enable",
                 "turn on",
+                "take",
+                "jot",
             ],
         ),
         (
             "verb_remove",
             &[
-                "remove", "delete", "erase", "clear", "destroy", "undo", "subtract", "deduct",
-                "discard", "drop", "cancel", "stop", "abort", "end", "finish", "close", "disable",
-                "turn off", "forget", "hide", "reject", "deny", "refuse", "block", "forbid",
+                "remove",
+                "delete",
+                "erase",
+                "clear",
+                "destroy",
+                "eliminate",
+                "terminate",
+                "purge",
+                "kill",
+                "undo",
+                "subtract",
+                "deduct",
+                "substitute",
+                "overwrite",
+                "discard",
+                "drop",
+                "forget",
+                "hide",
             ],
         ),
         (
             "verb_cancel",
             &[
-                "cancel", "stop", "abort", "dismiss", "end", "finish", "close", "disable", "clear",
-                "remove", "delete", "undo",
+                "cancel",
+                "stop",
+                "abort",
+                "dismiss",
+                "end",
+                "finish",
+                "close",
+                "disable",
+                "clear",
+                "remove",
+                "delete",
+                "eliminate",
+                "terminate",
+                "purge",
+                "kill",
+                "undo",
             ],
         ),
         (
@@ -264,8 +307,19 @@ pub fn standard_lexicons() -> BTreeMap<String, Vec<String>> {
         (
             "verb_change",
             &[
-                "change", "edit", "update", "modify", "set", "replace", "rename", "move", "adjust",
-                "append", "remove",
+                "change",
+                "edit",
+                "update",
+                "modify",
+                "set",
+                "replace",
+                "substitute",
+                "overwrite",
+                "rename",
+                "move",
+                "adjust",
+                "append",
+                "remove",
             ],
         ),
         (
@@ -285,6 +339,9 @@ pub fn standard_lexicons() -> BTreeMap<String, Vec<String>> {
             "verb_help",
             &["help", "assist", "support", "guide", "explain"],
         ),
+        // Grammar function classes.
+        ("copula_singular", &["is", "was"]),
+        ("time_now", &["now", "today"]),
         // States.
         (
             "state_active",
@@ -299,7 +356,7 @@ pub fn standard_lexicons() -> BTreeMap<String, Vec<String>> {
         ),
     ];
 
-    groups
+    let mut lexicons: BTreeMap<String, Vec<String>> = groups
         .iter()
         .map(|(name, entries)| {
             (
@@ -307,7 +364,21 @@ pub fn standard_lexicons() -> BTreeMap<String, Vec<String>> {
                 entries.iter().map(|item| (*item).to_string()).collect(),
             )
         })
-        .collect()
+        .collect();
+    // Friendly semantic aliases: "good" and "bad" verbs map to the positive /
+    // negative polarity classes. Templates should use these classes rather than
+    // inline raw word lists such as `(build|create|make)`.
+    for (alias, canonical) in [
+        ("verb_good", "verb_positive"),
+        ("verb_bad", "verb_negative"),
+        ("good_verbs", "verb_positive"),
+        ("bad_verbs", "verb_negative"),
+    ] {
+        if let Some(entries) = lexicons.get(canonical).cloned() {
+            lexicons.insert(alias.to_string(), entries);
+        }
+    }
+    lexicons
 }
 
 #[cfg(test)]
@@ -330,14 +401,23 @@ mod tests {
             "prep_down",
             "verb_positive",
             "verb_negative",
+            "verb_good",
+            "verb_bad",
             "verb_cancel",
             "verb_show",
+            "prep_search",
+            "demonstrative_singular",
+            "recent",
+            "copula_singular",
+            "time_now",
         ] {
             assert!(groups.contains_key(name), "missing standard group `{name}`");
         }
         assert!(groups["article"].iter().any(|word| word == "the"));
         assert!(groups["verb_positive"].iter().any(|word| word == "create"));
         assert!(groups["verb_negative"].iter().any(|word| word == "destroy"));
+        assert!(groups["verb_bad"].iter().any(|word| word == "eliminate"));
+        assert!(groups["verb_good"].iter().any(|word| word == "create"));
         assert!(groups["prep_over"].iter().any(|word| word == "over"));
         assert!(groups["prep_under"].iter().any(|word| word == "under"));
     }

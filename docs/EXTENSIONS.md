@@ -18,7 +18,7 @@ The bundled `notes`, `time`, and `timers` extensions are built from Rust crates 
 
 - `src/templates.rs` defines the template with typed `RulePackBuilder`/`CommandBuilder` (`language_version`, lexicons, macros, definitions, features, commands, replies, guards/else).
 - `src/lib.rs` implements actions by calling host capabilities and exports `alloc`/`dealloc`/`invoke`/`rules_json` via `export_extension!`.
-- `package/extension.toml` and `package/extension.wasm` are the checked-in built artifacts embedded in the app and materialized into the user extensions directory as normal packages (`builtin-wasm-1` seed marker). They load through the same extension scanner/WASM runtime as downloaded extensions.
+- `package/extension.toml` and `package/extension.wasm` are the checked-in built artifacts embedded in the app and materialized into the user extensions directory as normal packages (`builtin-wasm-2` seed marker). They load through the same extension scanner/WASM runtime as downloaded extensions.
 - Deleted bundled extensions are remembered in `.deleted-builtins` and their package directories are removed; they stay deleted across restarts. Bundled IDs (`notes`, `timers`, `time`) are reserved for external installs.
 
 Run `tools/build-extension-packages.sh` after changing any extension Rust template/action code to rebuild all package WAsm binaries (the `${target}` `wasm32-unknown-unknown` target must be installed). The example package can also be built alone with `examples/wasm-extension-example/build_package.sh`.
@@ -92,7 +92,7 @@ permissions = []
 
 While developing from a Rust crate you can either run `rulesc check path/to/package` / `rulesc match path/to/package "sentence"` against the built package, or write `template_json()` to a `.json` file and pass that to `rulesc`.
 
-**Shared semantic groups:** every template can use host standard lexicons such as `@article`, `@ownership`, `@prep_to`/`@prep_over`/`@prep_under`, `@verb_positive`/`@verb_negative`, `@verb_cancel`, `@verb_show`, `@verb_query`, etc. without redeclaring raw word lists; local `lexicons` override a standard group of the same name. AST output preserves the `group` name on lexicon alternatives. See `docs/LANGUAGE_NOTEBOOK.md` and `docs/RULES_LANGUAGE.md`.
+**Shared semantic groups:** every template uses host standard lexicons such as `@article`, `@ownership`, `@demonstrative`/`@demonstrative_singular`, `@recent`, `@prep_to`, `@prep_with`, `@prep_topic`, `@prep_search`, `@prep_over`/`@prep_under`, `@verb_positive`/`@verb_negative` (aliases `@verb_good`/`@verb_bad`/`@good_verbs`/`@bad_verbs`), `@verb_create`, `@verb_remove`, `@verb_cancel`, `@verb_show`, `@verb_query`, etc. Templates should reference these groups (or named local groups composed from them) rather than raw inline word lists like `(to|into)` or `(delete|remove)`; for example `@prep_to`, `@prep_with`, `@verb_cancel` (which includes `eliminate`) and `@demonstrative_singular`. Local lexicons can add domain words or compose standard tokens (e.g. notes' `delete_verb` combines `@verb_remove` with the ASR alias `delay`). AST/trace output preserves group names on lexicon alternatives. Use `rulesc trace` / `rulesc tui` to inspect group expansion and per-node matching; see `docs/PARSER_DEBUGGER.md`, `docs/LANGUAGE_NOTEBOOK.md` and `docs/RULES_LANGUAGE.md`.
 
 Pattern syntax (shared Rust parser on the host):
 
@@ -130,7 +130,7 @@ Bundled manifests declare exactly the permissions they need (`notes`: read+write
 
 ### Grammar diagnostics/generator
 
-`rulesc grammar [--json] [--strict] <template.json | extension-dir>` and `rulesc generate [--stats] [--permissive] <template.json | extension-dir>` preview grammar-aware warnings/generation; `--permissive` disables grammar filtering. Runtime matching stays permissive by default, so poor-grammar/ASR templates continue to match. Templates are authored in typed Rust in each extension crate and embedded into `extension.wasm`; use `rulesc` on the package directory or an exported template JSON.
+`rulesc grammar [--json] [--strict] <template.json | extension-dir>` and `rulesc generate [--stats] [--permissive] <template.json | extension-dir>` preview grammar-aware warnings/generation; `--permissive` disables grammar filtering. Runtime matching stays permissive by default, so poor-grammar/ASR templates continue to match. Templates are authored in typed Rust in each extension crate and embedded into `extension.wasm`; use `rulesc` on the package directory or an exported template JSON. For explainable parse traces (tokens, groups, per-node confidence, ambiguity, incomplete-sentence failed node, candidate rank) use `rulesc trace` or the interactive `rulesc tui` with multiple templates and an examples file; see `docs/PARSER_DEBUGGER.md`. At runtime, high-confidence approximate matches still execute immediately; borderline approximate matches ask `Did I understand you right? ... yes/no`, and ambiguous/below-threshold candidates can be offered as `Did you mean ...?` choices.
 
 Guard predicates available in v2 packs: built-ins from `BuiltinProvider` (`fact`, `equals`/`not_equals`, `greater`/`less` and `*_or_equal`, `contains`, `exists`/`is_present`, `is_null`, `is_empty`), read-only `file_exists(path)`, and app-state predicates `note_exists(id)` and `timer_active(id)`/`timer_exists(id)`. `rulesc match --fact name=value` supplies facts for template testing; the app runtime exposes no dynamic facts by default (use definitions for constants). Guards are evaluated after pattern selection; false/error uses `else` or an implicit empty no-op, and `notes_delete` from any branch still requires explicit confirmation.
 
@@ -212,7 +212,7 @@ Open **Extensions** (pull-down menu on chat):
   - an `https://…` URL downloaded with `curl` (archive must be `.zip` or `.tar.gz`)
 - The archive must contain `extension.toml` at its root or inside one top-level directory. Packages with duplicate ids/actions, undeclared actions, unknown permissions, invalid templates/WASM are rejected before install; errors appear on the Extensions page.
 - Installed extensions load immediately on success and appear in the same list; templates/actions participate in parsing/execution immediately.
-- Bundled packages are refreshed when a release bumps the seed marker (`builtin-wasm-1`) or when package files are missing; deleted built-ins stay deleted; downloaded extensions are untouched.
+- Bundled packages are refreshed when a release bumps the seed marker (`builtin-wasm-2`) or when package files are missing; deleted built-ins stay deleted; downloaded extensions are untouched.
 
 ## Build/install the example
 

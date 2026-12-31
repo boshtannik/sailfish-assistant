@@ -2,12 +2,15 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::ExitCode;
 
+use assistant_extensions::trace::{format_report, trace_input_with_provider};
 use assistant_extensions::{
     analyze_grammar, check_extension_dir, check_rules_source, compiled_extension_dir,
-    extension_template_json, generate_sentences, rules_ast, CompiledRules, GrammarMode,
-    HostPredicateProvider, MIN_RULE_LANGUAGE_VERSION, RULE_LANGUAGE_VERSION,
+    extension_template_json, generate_sentences, rules_ast, CompiledRule, CompiledRules,
+    GrammarMode, HostPredicateProvider, MIN_RULE_LANGUAGE_VERSION, RULE_LANGUAGE_VERSION,
 };
 use serde_json::{json, Value};
+
+mod tui;
 
 fn read_template_source(path: &str) -> Result<String, String> {
     let p = Path::new(path);
@@ -172,6 +175,12 @@ fn main() -> ExitCode {
             }
         }
     }
+    if args[0] == "trace" || args[0] == "explain" {
+        return run_trace(&args);
+    }
+    if args[0] == "tui" {
+        return run_tui(&args);
+    }
     if args[0] == "match" {
         return run_match(&args);
     }
@@ -258,6 +267,129 @@ fn main() -> ExitCode {
         ExitCode::from(1)
     } else {
         ExitCode::SUCCESS
+    }
+}
+
+fn load_debug_rules(path: &str) -> Result<Vec<CompiledRule>, String> {
+    let p = Path::new(path);
+    if p.is_dir() {
+        Ok(compiled_extension_dir(p)?.rules().to_vec())
+    } else {
+        let source = std::fs::read_to_string(p).map_err(|error| format!("read file: {error}"))?;
+        let label = p
+            .file_stem()
+            .and_then(|name| name.to_str())
+            .filter(|name| !name.is_empty())
+            .unwrap_or("template");
+        Ok(CompiledRules::from_source_with_label(label, &source)?
+            .rules()
+            .to_vec())
+    }
+}
+
+fn run_trace(args: &[String]) -> ExitCode {
+    let json_output = args.iter().any(|arg| arg == "--json");
+    let mut facts: BTreeMap<String, Value> = BTreeMap::new();
+    let mut positionals: Vec<&String> = Vec::new();
+    let mut index = 1;
+    while index < args.len() {
+        let arg = &args[index];
+        if arg == "--json" {
+            index += 1;
+            continue;
+        }
+        if arg == "--fact" {
+            let Some(spec) = args.get(index + 1) else {
+                eprintln!("rulesc: `--fact` expects name=value");
+                return ExitCode::from(2);
+            };
+            if let Err(error) = parse_fact(spec, &mut facts) {
+                eprintln!("rulesc: {error}");
+                return ExitCode::from(2);
+            }
+            index += 2;
+            continue;
+        }
+        if let Some(spec) = arg.strip_prefix("--fact=") {
+            if let Err(error) = parse_fact(spec, &mut facts) {
+                eprintln!("rulesc: {error}");
+                return ExitCode::from(2);
+            }
+            index += 1;
+            continue;
+        }
+        if arg == "--help" || arg == "-h" {
+            print_usage();
+            return ExitCode::SUCCESS;
+        }
+        if arg.starts_with("--") {
+            eprintln!("rulesc: unknown option `{arg}`");
+            return ExitCode::from(2);
+        }
+        positionals.push(arg);
+        index += 1;
+    }
+    let Some(source_path) = positionals.first() else {
+        eprintln!("rulesc: `trace` needs a template JSON file or extension directory");
+        return ExitCode::from(2);
+    };
+    let rules = match load_debug_rules(source_path) {
+        Ok(rules) => rules,
+        Err(error) => {
+            print_error(json_output, source_path, &error);
+            return ExitCode::from(1);
+        }
+    };
+    let provider = facts.iter().fold(
+        HostPredicateProvider::default(),
+        |provider, (name, value)| provider.with_fact(name.clone(), value.clone()),
+    );
+    let sentences: Vec<String> = if positionals.len() > 1 {
+        vec![positionals[1..]
+            .iter()
+            .map(|part| part.as_str())
+            .collect::<Vec<_>>()
+            .join(" ")]
+    } else {
+        use std::io::BufRead;
+        let stdin = std::io::stdin();
+        stdin
+            .lock()
+            .lines()
+            .map_while(Result::ok)
+            .map(|line| line.trim().to_string())
+            .filter(|line| !line.is_empty())
+            .collect()
+    };
+    if sentences.is_empty() {
+        eprintln!("rulesc: `trace` needs a sentence or newline-separated sentences on stdin");
+        return ExitCode::from(2);
+    }
+    for (index, sentence) in sentences.iter().enumerate() {
+        let report = trace_input_with_provider(&rules, sentence, &provider);
+        if json_output {
+            let payload = serde_json::to_value(&report).unwrap_or(Value::Null);
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&payload).unwrap_or_default()
+            );
+        } else {
+            if index > 0 {
+                println!("\n{}", "─".repeat(72));
+            }
+            print!("{}", format_report(&report));
+        }
+    }
+    ExitCode::SUCCESS
+}
+
+fn run_tui(args: &[String]) -> ExitCode {
+    match crate::tui::run(args) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("rulesc tui: {error}");
+            ExitCode::from(1)
+        }
     }
 }
 
@@ -461,6 +593,8 @@ fn print_usage() {
            rulesc check [--json] <template.json | extension-dir> [...]\n  \
            rulesc ast [--compact] [--json] <template.json | extension-dir>\n  \
            rulesc match [--json] [--exact-only] [--fact name=value]... <template.json | extension-dir> [sentence...]\n  \
+           rulesc trace [--json] [--fact name=value]... <template.json | extension-dir> [sentence...]\n  \
+           rulesc tui [--examples FILE] [--template <template.json|extension-dir>]...\n  \
            rulesc generate [--stats] [--permissive] <template.json | extension-dir>\n  \
            rulesc grammar [--json] [--strict] <template.json | extension-dir>\n  \
            rulesc language\n  \
@@ -476,6 +610,10 @@ fn print_usage() {
          `match` tests raw sentences/lists and reports branch/guard results;\n\
          `--fact name=value` supplies runtime facts to guard predicates (JSON value\n\
          when valid, otherwise a string).\n\
+         `trace` prints the full layer-by-layer AST/group/node match trace with\n\
+         per-node weights, ambiguities, candidate ranking and incomplete-sentence\n\
+         diagnostics. `tui` opens the interactive debugger over example sentences\n\
+         and one or more templates (edit files and press r to reload).\n\
          `generate` expands templates through the constrained grammar filter\n\
          (`--stats` prints per-command counts; `--permissive` disables grammar\n\
          filtering and emits every raw template expansion).\n\

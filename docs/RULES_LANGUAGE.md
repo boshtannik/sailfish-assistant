@@ -135,17 +135,30 @@ Every pack also gets a host-provided semantic lexicon table (see `standard_lexic
 Templates may reference these groups without declaring them locally:
 
 - Function classes: `@article` (`a/an/the`), `@ownership` (`my/your/his/her/...`),
-  `@demonstrative`, `@wh_choice` (`what/which`), `@wh_word`,
-  `@quantifier_all`, `@conjunction`, `@pronoun`.
+  `@demonstrative`, `@demonstrative_singular` (`this/that`), `@recent`
+  (`current/recent`), `@wh_choice` (`what/which`), `@wh_word`,
+  `@quantifier_all`, `@conjunction`, `@pronoun`, `@copula_singular` (`is/was`),
+  `@time_now` (`now/today`).
 - Preposition/direction families: `@prep_to`, `@prep_from`, `@prep_for`,
-  `@prep_topic`, `@prep_with`, `@prep_in`, `@prep_out`, `@prep_over`,
-  `@prep_under`, `@prep_left`, `@prep_right`, `@prep_up`, `@prep_down`,
-  `@prep_before`, `@prep_after`, `@prep_between`, `@prep_location`,
-  `@prep_time`, and umbrella `@preposition`.
+  `@prep_topic`, `@prep_search` (`for/about/containing/...`), `@prep_with`,
+  `@prep_in`, `@prep_out`, `@prep_over`, `@prep_under`, `@prep_left`,
+  `@prep_right`, `@prep_up`, `@prep_down`, `@prep_before`, `@prep_after`,
+  `@prep_between`, `@prep_location`, `@prep_time`, and umbrella
+  `@preposition`.
 - Verb polarity/action families: `@verb_positive`, `@verb_negative`,
+  `@verb_good`/`@verb_bad` (aliases: `@good_verbs`/`@bad_verbs`),
   `@verb_create`, `@verb_remove`, `@verb_cancel`, `@verb_show`, `@verb_query`,
   `@verb_change`, `@verb_move`, `@verb_schedule`, `@verb_help`.
 - State helper: `@state_active`.
+
+Templates should use these semantic groups (or local named lexicons composed
+from them) instead of inline raw-word alternatives such as `(to|into)`,
+`(with|by)` or `(delete|remove)`: e.g. `@prep_to`, `@prep_with`,
+`@demonstrative_singular`, `@verb_bad`. This keeps reusable English classes in
+the host vocabulary and lets extension-specific lexicons add domain words (for
+example notes add `delay` to `@verb_remove` through a local `delete_verb`
+lexicon). `@verb_bad` includes `eliminate`, `destroy`, `delete`, `remove`,
+`cancel`, etc.
 
 Local lexicon entries override a standard group of the same name, so packs
 remain self-contained; a local macro colliding with a standard lexicon is
@@ -545,6 +558,11 @@ printf 'append milk to the last note\nnonsense\n' | rulesc match path/to/templat
 - Exit code `0` only if every tested sentence matched (regardless of guard branch), `1` if any failed, `2` on usage errors.
 - Plain output includes the selected branch and guard result, e.g. `... -> command=demo action=primary_action branch=then guard=true captures={...}`; guard errors show `guard_error="..."`.
 
+### Parser debugger: `rulesc trace` and `rulesc tui`
+
+`rulesc trace [--json] [--fact name=value]... <template.json | extension-dir> [sentence...]` prints the layer-by-layer parse:
+tokenization, candidate ranking, exact/fuzzy confidence formula, per-node AST/group spans with `confidence`/`status`, extra-token penalties, ambiguity markers, guard branch and incomplete-sentence failure node. `rulesc tui [--examples FILE] [--template SOURCE]...` is the interactive version: it loads multiple templates and an examples text file, shows which sentence matched which template, lets you cycle candidate parse attempts and inspect per-node confidence, and reloads edited template files with `r`. Both tools consume the compiler's own `CompiledRule`/`TraceAst` structures. See [`PARSER_DEBUGGER.md`](PARSER_DEBUGGER.md) for worked examples, confidence arithmetic, ambiguity propagation and the versioned-compiler compatibility policy.
+
 ---
 
 ## 9. Authoring checklist (humans and LLMs)
@@ -619,4 +637,5 @@ Exported template JSON:
 - The host accepts `1..=2`. Version `1` supports only the original token-template layer; definitions (`is`/`definitions`), `if` and `else` require version `2`.
 - Any grammar or runtime-semantics change bumps the version. In particular, v2 features are gated so an older v1 compiler cannot silently ignore a guard and execute its action unconditionally. Older compilers reject newer versions with a clear diagnostic; newer compilers optionally keep accepting older versions as a checked subset.
 - Pure tooling/optimization changes that do not alter declared language semantics do not bump the version.
+- Extensions embed only declarative template JSON with `language_version`, never a serialized host AST. Old extensions keep loading through the host's version-aware compiler: the current compiler accepts both `1` and `2`; if a future AST/semantic change is incompatible, keep the old versioned compiler branch/parser semantics and route by `language_version` instead of rewriting old packages.
 - Rust library/extension changes are validated by `cargo test`/`clippy`; extension packages are validated by the compiler and `rulesc check`.

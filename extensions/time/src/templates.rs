@@ -4,19 +4,15 @@ use assistant_extension_sdk::{CommandBuilder, RulePackBuilder, RulePackSpec};
 pub const BUILTIN_TIME_ID: &str = "time";
 pub fn time_template() -> RulePackSpec {
     RulePackBuilder::new(1, "en")
-        .lexicon("question_word", &["what", "which"])
         .macro_("time_question", "what [is] [the] time")
-        .macro_("time_relative_question", "what [is|was] [the] time")
-        .macro_("date_question", "@question_word [is|was] [the] date")
-        .macro_("date_will", "@question_word will [the] date [be]")
+        .macro_("time_relative_question", "what @copula_singular [the] time")
+        .macro_("date_question", "@wh_choice @copula_singular [the] date")
+        .macro_("date_will", "@wh_choice will [the] date [be]")
         .macro_("date_whats", "what's the date")
-        .macro_("date_what", "@question_word date")
-        .macro_("date_day", "@question_word day [is] [it]")
-        .macro_("date_day_what", "@question_word [is|was] [the] day")
-        .macro_(
-            "date_day_of_week",
-            "@question_word day of [the] week [is] [it]",
-        )
+        .macro_("date_what", "@wh_choice date")
+        .macro_("date_day", "@wh_choice day [is] [it]")
+        .macro_("date_day_what", "@wh_choice @copula_singular [the] day")
+        .macro_("date_day_of_week", "@wh_choice day of [the] week [is] [it]")
         .macro_("date_plain", "date")
         .macro_("date_tell", "tell me [the] date")
         .macro_("date_current", "current date")
@@ -48,11 +44,11 @@ pub fn time_template() -> RulePackSpec {
         .command(
             CommandBuilder::new("date", "system_date")
                 .patterns(&[
-                    "@date_question [is] [it] [now|today]",
-                    "what [is] [the] date [now|today] [will] [be]",
-                    "what's the date [now|today]",
+                    "@date_question [is] [it] @time_now",
+                    "what [is] [the] date @time_now [will] [be]",
+                    "what's the date @time_now",
                     "what's today's date",
-                    "what date is it [now|today]",
+                    "what date is it @time_now",
                     "what date is today",
                     "what day is [it] [today]",
                     "what day [is] [it] [today]",

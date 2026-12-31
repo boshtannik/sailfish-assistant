@@ -13,6 +13,7 @@ mod host_services;
 mod lexicon;
 mod predicate;
 mod rules;
+pub mod trace;
 mod wasm;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -54,7 +55,9 @@ use crate::rules::{
     render_reply, Part, RulePack, SlotKind,
 };
 pub use crate::rules::{
-    ElseBranchRule, RuleMatch, MIN_RULE_LANGUAGE_VERSION, RULE_LANGUAGE_VERSION,
+    search_matches, search_matches_with_provider, AmbiguityInfo, CompiledPattern, CompiledRule,
+    ElseBranchRule, MatchSearch, MatchStatus, RuleMatch, MIN_RULE_LANGUAGE_VERSION,
+    RULE_LANGUAGE_VERSION,
 };
 use crate::wasm::WasmExtension;
 
@@ -225,13 +228,21 @@ pub struct CompiledRules {
 
 impl CompiledRules {
     pub fn from_source(source: &str) -> Result<Self, String> {
+        Self::from_source_with_label("rules", source)
+    }
+
+    pub fn from_source_with_label(label: &str, source: &str) -> Result<Self, String> {
         let pack = parse_rule_pack(source)?;
         let features = grammar::merged_feature_table(&pack.features);
-        let compiled = compile_pack("rules", &pack)?;
+        let compiled = compile_pack(label, &pack)?;
         Ok(Self {
             rules: compiled,
             features,
         })
+    }
+
+    pub fn rules(&self) -> &[rules::CompiledRule] {
+        &self.rules
     }
 
     pub fn features(&self) -> &FeatureTable {
@@ -454,6 +465,9 @@ struct LoadedExtension {
     error: Option<String>,
 }
 
+const APPROX_AUTO_EXECUTE_CONFIDENCE: f64 = 0.90;
+const SUGGESTION_MIN_CONFIDENCE: f64 = 0.50;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum PendingMissing {
     NoteId,
@@ -463,6 +477,16 @@ enum PendingMissing {
     Duration,
     Field(String),
     Confirmation,
+    IntentConfirmation,
+    IntentChoice,
+}
+
+#[derive(Debug, Clone)]
+struct PendingIntent {
+    label: String,
+    action: String,
+    arguments: BTreeMap<String, Value>,
+    reply: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -472,11 +496,13 @@ struct PendingClarification {
     reply: Option<String>,
     missing: PendingMissing,
     prompt: String,
+    intents: Vec<PendingIntent>,
 }
 
 enum PendingResolution {
     Resolved(BTreeMap<String, Value>),
     Confirmed(BTreeMap<String, Value>),
+    ChosenIntent(PendingIntent),
     NewNote(String),
     DeleteMultiple(Vec<String>),
     Ask(PendingClarification, String),
@@ -890,6 +916,25 @@ impl ExtensionRuntime {
                         pending.reply.as_deref(),
                     );
                 }
+                PendingResolution::ChosenIntent(intent) => {
+                    if intent.action.is_empty() {
+                        return Ok(TurnResult {
+                            reply: intent.reply.clone().unwrap_or_default(),
+                            trace: None,
+                        });
+                    }
+                    let arguments_value = Value::Object(
+                        intent
+                            .arguments
+                            .into_iter()
+                            .collect::<serde_json::Map<String, Value>>(),
+                    );
+                    return self.run_action(
+                        &intent.action,
+                        arguments_value,
+                        intent.reply.as_deref(),
+                    );
+                }
                 PendingResolution::NewNote(body) => {
                     return self.execute_action("notes_create", json!({ "body": body }), None);
                 }
@@ -930,7 +975,55 @@ impl ExtensionRuntime {
             }
         }
 
-        let Some(matched) = self.find_runtime_match(input) else {
+        let search = self.search_runtime_matches(input);
+        let matched = match &search.status {
+            MatchStatus::Exact => search.selected.clone(),
+            MatchStatus::Approximate { confidence }
+                if *confidence >= APPROX_AUTO_EXECUTE_CONFIDENCE =>
+            {
+                if let Some(candidate) = search.selected.as_ref() {
+                    log_approximate_candidate(input, candidate);
+                }
+                search.selected.clone()
+            }
+            MatchStatus::Approximate { .. } => {
+                if let Some(candidate) = search.selected.as_ref() {
+                    log_approximate_candidate(input, candidate);
+                    if let Some(intent) = candidate_intent(candidate) {
+                        let prompt = format!(
+                            "Did I understand you right? You wanted to {} ({}% confident). Reply yes or no.",
+                            intent.label,
+                            (candidate.confidence * 100.0).round()
+                        );
+                        let pending = PendingClarification {
+                            action: String::new(),
+                            arguments: BTreeMap::new(),
+                            reply: None,
+                            missing: PendingMissing::IntentConfirmation,
+                            prompt: prompt.clone(),
+                            intents: vec![intent],
+                        };
+                        let prompt = self.set_pending_ask(pending, prompt);
+                        return Ok(TurnResult {
+                            reply: prompt,
+                            trace: None,
+                        });
+                    }
+                }
+                None
+            }
+            MatchStatus::Ambiguous { .. } => {
+                return self.ask_for_intent_choice(input, &search.candidates);
+            }
+            MatchStatus::BelowThreshold { best_confidence } => {
+                if *best_confidence >= SUGGESTION_MIN_CONFIDENCE {
+                    return self.ask_for_intent_choice(input, &search.candidates);
+                }
+                None
+            }
+            MatchStatus::NoMatch => None,
+        };
+        let Some(matched) = matched else {
             return Ok(TurnResult {
                 reply: "I don't know that command yet. Open Extensions to see available commands."
                     .to_string(),
@@ -941,15 +1034,6 @@ impl ExtensionRuntime {
             eprintln!(
                 "guard evaluation error for command `{}`: {error}",
                 matched.command
-            );
-        }
-        if matched.approximate {
-            let preview: String = input.chars().take(120).collect();
-            eprintln!(
-                "approximate command match ({:.0}%): `{}` -> {}",
-                matched.confidence * 100.0,
-                preview,
-                matched.action
             );
         }
         if matched.action.is_empty() {
@@ -973,6 +1057,73 @@ impl ExtensionRuntime {
                 .collect::<serde_json::Map<String, Value>>(),
         );
         self.run_action(&matched.action, arguments_value, matched.reply.as_deref())
+    }
+
+    fn search_runtime_matches(&self, input: &str) -> MatchSearch {
+        let provider = RuntimePredicateProvider {
+            notes: self.notes.as_ref(),
+            timers: self.timers.as_ref(),
+        };
+        search_matches_with_provider(&self.rules, input, &provider)
+    }
+
+    fn ask_for_intent_choice(
+        &mut self,
+        input: &str,
+        candidates: &[RuleMatch],
+    ) -> Result<TurnResult, String> {
+        let mut intents: Vec<PendingIntent> = Vec::new();
+        let mut seen: BTreeSet<(String, String)> = BTreeSet::new();
+        for candidate in candidates {
+            let Some(intent) = candidate_intent(candidate) else {
+                continue;
+            };
+            let key = (intent.action.clone(), format!("{:?}", intent.arguments));
+            if seen.insert(key) {
+                intents.push(intent);
+            }
+            if intents.len() >= 3 {
+                break;
+            }
+        }
+        if intents.is_empty() {
+            return Ok(TurnResult {
+                reply: "I don't know that command yet. Open Extensions to see available commands."
+                    .to_string(),
+                trace: None,
+            });
+        }
+        let prompt = if intents.len() == 1 {
+            format!(
+                "Did I understand you right? Did you mean: {}? Reply yes or no.",
+                intents[0].label
+            )
+        } else {
+            let mut text = format!("Did you mean one of these for \"{}\"?\n", input.trim());
+            for (index, intent) in intents.iter().enumerate() {
+                text.push_str(&format!("{}) {}\n", index + 1, intent.label));
+            }
+            text.push_str("Reply with a number or cancel.");
+            text
+        };
+        let missing = if intents.len() == 1 {
+            PendingMissing::IntentConfirmation
+        } else {
+            PendingMissing::IntentChoice
+        };
+        let pending = PendingClarification {
+            action: String::new(),
+            arguments: BTreeMap::new(),
+            reply: None,
+            missing,
+            prompt: prompt.clone(),
+            intents,
+        };
+        let prompt = self.set_pending_ask(pending, prompt);
+        Ok(TurnResult {
+            reply: prompt,
+            trace: None,
+        })
     }
 
     fn run_action(
@@ -1072,6 +1223,7 @@ impl ExtensionRuntime {
                 reply: reply_template.map(str::to_string),
                 missing: PendingMissing::Field("text".to_string()),
                 prompt: prompt.clone(),
+                intents: Vec::new(),
             };
             let prompt = self.set_pending_ask(pending, prompt);
             return Ok(TurnResult {
@@ -1131,6 +1283,7 @@ impl ExtensionRuntime {
             reply: reply_template.map(str::to_string),
             missing: PendingMissing::Confirmation,
             prompt: prompt.clone(),
+            intents: Vec::new(),
         };
         let prompt = self.set_pending_ask(pending, prompt);
         Ok(TurnResult {
@@ -1223,6 +1376,7 @@ impl ExtensionRuntime {
                                 reply: reply_template.map(str::to_string),
                                 missing: PendingMissing::NoteId,
                                 prompt: prompt.clone(),
+                                intents: Vec::new(),
                             };
                             let prompt = self.set_pending_ask(pending, prompt);
                             return Ok(TurnResult {
@@ -1277,6 +1431,7 @@ impl ExtensionRuntime {
             reply: reply_template.map(str::to_string),
             missing: PendingMissing::Confirmation,
             prompt: prompt.clone(),
+            intents: Vec::new(),
         };
         let prompt = self.set_pending_ask(pending, prompt);
         Ok(TurnResult {
@@ -1314,6 +1469,7 @@ impl ExtensionRuntime {
             reply: reply_template.map(str::to_string),
             missing: PendingMissing::Confirmation,
             prompt: prompt.clone(),
+            intents: Vec::new(),
         };
         let prompt = self.set_pending_ask(pending, prompt);
         Ok(TurnResult {
@@ -1408,6 +1564,7 @@ impl ExtensionRuntime {
             reply: reply_template.map(str::to_string),
             missing: PendingMissing::NoteId,
             prompt: prompt.clone(),
+            intents: Vec::new(),
         };
         let prompt = self.set_pending_ask(pending, prompt);
         Ok(TurnResult {
@@ -1565,6 +1722,7 @@ impl ExtensionRuntime {
                     reply: reply_template.map(str::to_string),
                     missing,
                     prompt: prompt.to_string(),
+                    intents: Vec::new(),
                 }
             };
 
@@ -1759,6 +1917,58 @@ impl ExtensionRuntime {
             }
             return PendingResolution::Ask(pending.clone(), pending.prompt.clone());
         }
+        if pending.missing == PendingMissing::IntentConfirmation {
+            let answer = strip_answer_fillers(normalized.to_lowercase().as_str());
+            if matches!(
+                answer.as_str(),
+                "yes"
+                    | "yeah"
+                    | "yep"
+                    | "confirm"
+                    | "confirmed"
+                    | "do it"
+                    | "sure"
+                    | "ok"
+                    | "okay"
+                    | "yes please"
+                    | "correct"
+                    | "right"
+            ) {
+                if let Some(intent) = pending.intents.first() {
+                    return PendingResolution::ChosenIntent(intent.clone());
+                }
+            }
+            if matches!(
+                answer.as_str(),
+                "no" | "nope"
+                    | "cancel"
+                    | "never mind"
+                    | "nevermind"
+                    | "do not"
+                    | "dont"
+                    | "don't"
+                    | "wrong"
+                    | "not that"
+            ) {
+                return PendingResolution::Cancelled;
+            }
+            if self.find_runtime_match(raw).is_some() {
+                return PendingResolution::NotAnAnswer;
+            }
+            return PendingResolution::Ask(pending.clone(), pending.prompt.clone());
+        }
+        if pending.missing == PendingMissing::IntentChoice {
+            let answer = normalized.to_lowercase();
+            if let Some(index) = parse_intent_choice(&answer, pending.intents.len()) {
+                if let Some(intent) = pending.intents.get(index) {
+                    return PendingResolution::ChosenIntent(intent.clone());
+                }
+            }
+            if self.find_runtime_match(raw).is_some() {
+                return PendingResolution::NotAnAnswer;
+            }
+            return PendingResolution::Ask(pending.clone(), pending.prompt.clone());
+        }
         match &pending.missing {
             PendingMissing::Body => {
                 if normalized.is_empty() {
@@ -1803,6 +2013,9 @@ impl ExtensionRuntime {
             PendingMissing::NoteId => self.resolve_note_id(pending, raw, &normalized),
             PendingMissing::TimerId => self.resolve_timer_id(pending, raw, &normalized),
             PendingMissing::Confirmation => {
+                PendingResolution::Ask(pending.clone(), pending.prompt.clone())
+            }
+            PendingMissing::IntentConfirmation | PendingMissing::IntentChoice => {
                 PendingResolution::Ask(pending.clone(), pending.prompt.clone())
             }
         }
@@ -2065,7 +2278,7 @@ impl ExtensionRuntime {
     }
 }
 
-const BUILTIN_SEED_GENERATION: &str = "builtin-wasm-1";
+const BUILTIN_SEED_GENERATION: &str = "builtin-wasm-2";
 const DELETED_BUILTINS_FILE: &str = ".deleted-builtins";
 
 fn read_deleted_builtins(extensions_dir: &Path) -> BTreeSet<String> {
@@ -2460,6 +2673,60 @@ fn is_cancel_answer(normalized: &str) -> bool {
     )
 }
 
+fn log_approximate_candidate(input: &str, candidate: &RuleMatch) {
+    let preview: String = input.chars().take(120).collect();
+    eprintln!(
+        "approximate command match ({:.0}%): `{}` -> {}.{}",
+        candidate.confidence * 100.0,
+        preview,
+        candidate.extension_id,
+        candidate.action
+    );
+}
+
+fn candidate_intent(candidate: &RuleMatch) -> Option<PendingIntent> {
+    if candidate.action.is_empty() && candidate.reply.is_none() {
+        return None;
+    }
+    let arguments = render_arguments(&candidate.arguments, &candidate.captures).ok()?;
+    let arg_text = arguments
+        .iter()
+        .filter(|(_, value)| !matches!(value, Value::Null))
+        .map(|(key, value)| format!("{key}={}", compact_arg_value(value)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let command = candidate.command.replace('_', " ");
+    let label = if arg_text.is_empty() {
+        command
+    } else {
+        format!("{command} ({arg_text})")
+    };
+    Some(PendingIntent {
+        label,
+        action: candidate.action.clone(),
+        arguments,
+        reply: candidate.reply.clone(),
+    })
+}
+
+fn compact_arg_value(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.chars().take(80).collect(),
+        other => other.to_string().chars().take(80).collect(),
+    }
+}
+
+fn parse_intent_choice(answer: &str, count: usize) -> Option<usize> {
+    let lower = strip_answer_fillers(&answer.to_lowercase());
+    let choice = match lower.as_str() {
+        "one" | "first" | "the first" | "the first one" => Some(1),
+        "two" | "second" | "the second" | "the second one" => Some(2),
+        "three" | "third" | "the third" | "the third one" => Some(3),
+        other => other.trim_end_matches(['.', ')']).parse::<usize>().ok(),
+    }?;
+    (choice >= 1 && choice <= count).then_some(choice - 1)
+}
+
 fn strip_answer_fillers(answer: &str) -> String {
     let words: Vec<&str> = answer
         .split_whitespace()
@@ -2760,7 +3027,10 @@ mod tests {
         runtime.remove_extension("time").unwrap();
         assert!(!dir.path().join("extensions/time").exists());
         let missing = runtime.handle_text("what time is it?").unwrap();
-        assert!(missing.reply.contains("don't know"));
+        assert!(
+            !missing.reply.starts_with("It is ") && !missing.reply.contains("failed"),
+            "{missing:?}"
+        );
         let notes = runtime.handle_text("notes").unwrap();
         assert!(!notes.reply.contains("don't know"));
         let reloaded = test_runtime(dir.path());
@@ -2792,7 +3062,7 @@ mod tests {
         );
         assert_eq!(
             fs::read_to_string(extensions.join(".builtin-extensions.seeded")).unwrap(),
-            "builtin-wasm-1"
+            "builtin-wasm-2"
         );
     }
 
@@ -4329,6 +4599,96 @@ mod tests {
         let hit = compiled.find_match("route trash").unwrap();
         assert_eq!(hit.branch, "empty");
         assert_eq!(hit.reply.as_deref(), Some("not a routed folder"));
+    }
+
+    #[test]
+    fn approximate_matches_confirm_or_suggest_by_confidence_band() {
+        let dir = tempdir().unwrap();
+        let mut runtime = test_runtime(dir.path());
+        let source = json!({
+            "language_version": 1,
+            "commands": [{
+                "name": "alpha_cmd",
+                "action": "notes_list",
+                "patterns": ["alpha beta gamma delta"],
+                "reply": "alpha matched"
+            }]
+        })
+        .to_string();
+        inject_compiled_rules(&mut runtime, &source);
+
+        // High confidence (95%) still executes immediately.
+        let auto = runtime.handle_text("alpha beta gamma deltx").unwrap();
+        assert_eq!(auto.reply, "alpha matched");
+        assert!(auto.trace.is_some());
+
+        // Borderline confidence (89%): confirm yes/no before executing.
+        let ask = runtime
+            .handle_text("alpha beta gamma delta extra please")
+            .unwrap();
+        assert!(ask.reply.contains("Did I understand you right?"), "{ask:?}");
+        assert!(ask.trace.is_none());
+        assert_eq!(runtime.handle_text("yes").unwrap().reply, "alpha matched");
+
+        let ask = runtime.handle_text("alpha beta gamma delta extra").unwrap();
+        assert!(ask.reply.contains("Did I understand you right?"), "{ask:?}");
+        assert_eq!(runtime.handle_text("no").unwrap().reply, "Okay, cancelled.");
+
+        // Below threshold but above suggestion threshold: "did you mean" yes/no.
+        let suggestion = runtime.handle_text("alpha beta gamma zzzzz").unwrap();
+        assert!(suggestion.reply.contains("Did you mean"), "{suggestion:?}");
+        assert!(suggestion.reply.contains("alpha cmd"), "{suggestion:?}");
+        let chosen = runtime.handle_text("yes").unwrap();
+        assert_eq!(chosen.reply, "alpha matched");
+
+        // Near-tie between different actions: offer numbered choices.
+        let dir2 = tempdir().unwrap();
+        let mut tie_runtime = test_runtime(dir2.path());
+        let tie_source = json!({
+            "language_version": 1,
+            "commands": [
+                {
+                    "name": "alpha_cmd",
+                    "action": "notes_list",
+                    "patterns": ["alpha beta gamma delta"],
+                    "reply": "alpha matched"
+                },
+                {
+                    "name": "beta_cmd",
+                    "action": "timers_list",
+                    "patterns": ["alpha beta gamma delto"],
+                    "reply": "beta matched"
+                }
+            ]
+        })
+        .to_string();
+        inject_compiled_rules(&mut tie_runtime, &tie_source);
+        let ambiguous = tie_runtime.handle_text("alpha beta gamma delt").unwrap();
+        assert!(
+            ambiguous.reply.contains("Did you mean one of these"),
+            "{ambiguous:?}"
+        );
+        assert!(ambiguous.reply.contains("1)"), "{ambiguous:?}");
+        assert!(ambiguous.reply.contains("2)"), "{ambiguous:?}");
+        let picked = tie_runtime.handle_text("1").unwrap();
+        assert_eq!(picked.reply, "alpha matched");
+    }
+
+    #[test]
+    fn eliminate_this_timer_matches_cancel_group() {
+        let dir = tempdir().unwrap();
+        let mut runtime = test_runtime(dir.path());
+        let created = runtime.handle_text("set a timer for 5 minutes").unwrap();
+        assert!(created.reply.contains("id t1"), "{created:?}");
+        let cancelled = runtime.handle_text("Eliminate this timer.").unwrap();
+        assert!(
+            cancelled.reply.contains("Timer t1 cancelled"),
+            "{cancelled:?}"
+        );
+        assert_eq!(
+            runtime.handle_text("Show me my timer.").unwrap().reply,
+            "No active timers."
+        );
     }
 
     #[test]

@@ -9,6 +9,15 @@
 - [x] Fixed WASM `sailfish.capability` host bridge: notes/timers/system capabilities gated by manifest permissions (`notes.read`/`notes.write`/`timers.read`/`timers.write`/`system.read`); added `system.read` permission; unit test for denial/allow.
 - [x] Updated `rulesc` CLI/tooling and tests to JSON templates + extension package dirs; `rulesc check`/`match`/`grammar`/`generate` support package dirs; workspace 147 tests passing.
 
+## Parser groups, trace debugger and ranked-candidate UX (release 0.1.0-98, D-074)
+
+- [x] Refactor bundled templates away from raw inline word alternatives to semantic groups: add/enrich standard lexicons (`demonstrative_singular`, `recent`, `prep_search`, `copula_singular`, `time_now`, `verb_good`/`verb_bad`/`good_verbs`/`bad_verbs`, `verb_cancel` with `eliminate`, etc.) and compose local named lexicons; `Eliminate this timer.` matches `timer_cancel_current`.
+- [x] Versioned compiler contract documented/implemented: templates ship declarative JSON + `language_version`; compiler dispatcher supports 1..=2 with old-version semantics preserved; `CompiledRule` carries extension/language versions.
+- [x] Add trace-capable compiler structures (`TraceAst`, shared slot options, fuzzy steps, ranked `search_matches*` API with exact/approximate/ambiguous/below-threshold status and ambiguity metadata).
+- [x] Add `rulesc trace [--json]` layer-by-layer parser debugger (tokens, groups, AST nodes, per-node confidence/spans/status, formula, extra tokens, ambiguity, incomplete progress) and `rulesc tui` interactive multi-template/examples debugger with candidate cycling, template overview and live reload.
+- [x] Add runtime confirmation/suggestion UX: high-confidence approximate auto-executes; borderline asks yes/no; ambiguous/below-threshold suggestions offer up to 3 numbered choices; legacy destructive confirmations remain.
+- [x] Bump built-in package seed marker to `builtin-wasm-2`; rebuild bundled WASM packages; add trace/TUI/runtime UX/group tests and docs (`docs/PARSER_DEBUGGER.md`, RULES_LANGUAGE, EXTENSIONS).
+
 ## Semantic features and constraints (merged from `experiment/semantic-features`)
 
 Merged into `master` and released in `0.1.0-95`; templates unified into Rust→WASM extension packages in `0.1.0-97`. Runtime matching stays permissive; grammar checks are optional tooling/diagnostics.

@@ -6,7 +6,10 @@ use assistant_extension_sdk::{
 pub const BUILTIN_NOTES_ID: &str = "notes";
 pub fn notes_template() -> RulePackSpec {
     RulePackBuilder::new(1, "en")
-        .lexicon("create_verb", &["write", "create", "make", "save", "add", "take"])
+        .lexicon(
+            "create_verb",
+            &["write", "create", "make", "save", "add", "take"],
+        )
         .lexicon("down_verb", &["write", "jot"])
         .lexicon("append_verb", &["add", "append"])
         .lexicon("append_only", &["append"])
@@ -14,13 +17,16 @@ pub fn notes_template() -> RulePackSpec {
         .lexicon("read_verb", &["read", "show", "speak", "open", "play"])
         .lexicon("read_id_verb", &["read", "read out", "open"])
         .lexicon("search_verb", &["search", "find"])
-        .lexicon("delete_verb", &["delete", "delay", "remove", "erase", "clear"])
+        .lexicon("delete_verb", &["@verb_remove", "delay", "clear"])
         .lexicon("article", &["a", "an", "the", "my"])
         .lexicon("article_no_my", &["a", "an", "the"])
         .lexicon("last_word", &["last", "latest", "newest"])
         .lexicon("content_word", &["line", "text", "paragraph", "item"])
         .lexicon("edit_word", &["edited", "changed", "updated"])
         .lexicon("note_plural", &["note", "notes"])
+        .lexicon("todo_phrase", &["to do", "todo"])
+        .lexicon("object_ref", &["it", "this", "that"])
+        .lexicon("create_filler", &["that", "this", "there", "it", "down", "in it"])
         .macro_("opt_article", "[@article]")
         .macro_("opt_article_no_my", "[@article_no_my]")
         .macro_("last_note", "@opt_article @last_word note")
@@ -37,19 +43,28 @@ pub fn notes_template() -> RulePackSpec {
         .feature("items", inanimate_number(Number::Plural, true))
         .command(
             CommandBuilder::new("note_create", "notes_create")
-                .patterns(&["@create_verb @opt_article_no_my [new] note [and] [write] [that|this|there|it|down|in it] [to|about|that] {body:rest}", "note new {body:rest}", "new note {body:rest}", "remember [that|about] {body:rest}", "note [that|about] {body:rest}", "@down_verb down {body:rest}", "write to {body:rest}", "write about {body:rest}"])
+                .patterns(&[
+                    "@create_verb @opt_article_no_my [new] note [and] [write] [@create_filler] [@prep_to|@prep_topic|@demonstrative_singular] {body:rest}",
+                    "note new {body:rest}",
+                    "new note {body:rest}",
+                    "remember [@prep_topic|@demonstrative_singular] {body:rest}",
+                    "note [@prep_topic|@demonstrative_singular] {body:rest}",
+                    "@down_verb down {body:rest}",
+                    "@down_verb @prep_to {body:rest}",
+                    "@down_verb @prep_topic {body:rest}",
+                ])
                 .arguments(&[("body", "{body}")])
                 .reply("Note created (id {result.note.id})."),
         )
         .command(
             CommandBuilder::new("note_create_missing", "notes_create")
-                .patterns(&["@create_verb @opt_article_no_my [new] note", "remember", "write down", "jot down", "note"])
+                .patterns(&["@create_verb @opt_article_no_my [new] note", "remember", "@down_verb down", "note"])
                 .arguments(&[("body", "{body|}")])
                 .reply("Note created (id {result.note.id})."),
         )
         .command(
             CommandBuilder::new("note_create_todo", "notes_create")
-                .patterns(&["@create_verb [@article] (to do|todo) list"])
+                .patterns(&["@create_verb [@article] @todo_phrase list"])
                 .arguments(&[("body", "To-do list")])
                 .reply("Note created (id {result.note.id})."),
         )
@@ -60,7 +75,14 @@ pub fn notes_template() -> RulePackSpec {
         )
         .command(
             CommandBuilder::new("note_search", "notes_search")
-                .patterns(&["@search_verb [my] @note_plural [for|about|containing] {query:rest}", "@search_verb [my] @note_plural {query:rest}", "look for [my] @note_plural {query:rest}", "show [my] @note_plural (about|containing) {query:rest}", "@note_plural search {query:rest}", "@note_plural (about|containing) {query:rest}"])
+                .patterns(&[
+                    "@search_verb [@ownership] @note_plural @prep_search {query:rest}",
+                    "@search_verb [@ownership] @note_plural {query:rest}",
+                    "look @prep_search [@ownership] @note_plural {query:rest}",
+                    "show [@ownership] @note_plural @prep_search {query:rest}",
+                    "@note_plural search {query:rest}",
+                    "@note_plural @prep_search {query:rest}",
+                ])
                 .reply("{result.message}")
                 .arguments(&[("query", "{query}")]),
         )
@@ -72,30 +94,60 @@ pub fn notes_template() -> RulePackSpec {
         )
         .command(
             CommandBuilder::new("note_read_latest", "notes_read_latest")
-                .patterns(&["@read_verb [out] [me] [the|my] @last_word note", "@read_verb [out] [me] [the|my] note", "what is [the|my] @last_word note", "what's [the|my] @last_word note"])
+                .patterns(&[
+                    "@read_verb [out] [me] @opt_article @last_word note",
+                    "@read_verb [out] [me] @opt_article note",
+                    "what is @opt_article @last_word note",
+                    "what's @opt_article @last_word note",
+                ])
                 .reply("{result.note.body}"),
         )
         .command(
             CommandBuilder::new("note_append_unspecified", "notes_append")
-                .patterns(&["@append_only @opt_article note (with|by|to) @opt_article_no_my {body:rest}", "@append_only [it|this|that] (to|into) @opt_article note [to|about|that] @opt_article_no_my {body:rest}", "@append_only @opt_article note [and] [write] [that|this|there|it|down|in it] [to|about|that] @opt_article_no_my {body:rest}"])
+                .patterns(&[
+                    "@append_only @opt_article note @prep_with @opt_article_no_my {body:rest}",
+                    "@append_only [@object_ref] @prep_to @opt_article note [@prep_to|@prep_topic|@demonstrative_singular] @opt_article_no_my {body:rest}",
+                    "@append_only @opt_article note [and] [write] [@create_filler] [@prep_to|@prep_topic|@demonstrative_singular] @opt_article_no_my {body:rest}",
+                ])
                 .arguments(&[("id", "{id|}"), ("body", "{body}")])
                 .reply("Note {result.note.id} updated."),
         )
         .command(
             CommandBuilder::new("note_append_by_id", "notes_append")
-                .patterns(&["@append_verb {body:rest} (to|into) @opt_article note {id:rest}", "@extend_verb @opt_article note {id:digits} (with|by) {body:rest}", "@append_verb @opt_article note {id:digits} [to|with] {body:rest}", "@append_verb [to|into] @opt_article note {id:digits} {body:rest}", "@append_verb @content_prefix [to|into] @opt_article note {id:digits} {body:rest}", "@append_verb @content_prefix {body:rest} [to|into] @opt_article note {id:digits}"])
+                .patterns(&[
+                    "@append_verb {body:rest} @prep_to @opt_article note {id:rest}",
+                    "@extend_verb @opt_article note {id:digits} @prep_with {body:rest}",
+                    "@append_verb @opt_article note {id:digits} [@prep_to|@prep_with] {body:rest}",
+                    "@append_verb [@prep_to] @opt_article note {id:digits} {body:rest}",
+                    "@append_verb @content_prefix [@prep_to] @opt_article note {id:digits} {body:rest}",
+                    "@append_verb @content_prefix {body:rest} [@prep_to] @opt_article note {id:digits}",
+                ])
                 .arguments(&[("id", "{id}"), ("body", "{body}")])
                 .reply("Note {result.note.id} updated."),
         )
         .command(
             CommandBuilder::new("note_append_latest", "notes_append_latest")
-                .patterns(&["@append_verb {body:rest} (to|into) @last_note", "@extend_verb @last_note (with|by) {body:rest}", "@append_verb @last_note [to|with] {body:rest}", "@append_verb [to|into] @last_note {body:rest}", "@append_verb @content_prefix [to|into] @last_note {body:rest}", "@append_verb @content_prefix {body:rest} [to|into] @last_note"])
+                .patterns(&[
+                    "@append_verb {body:rest} @prep_to @last_note",
+                    "@extend_verb @last_note @prep_with {body:rest}",
+                    "@append_verb @last_note [@prep_to|@prep_with] {body:rest}",
+                    "@append_verb [@prep_to] @last_note {body:rest}",
+                    "@append_verb @content_prefix [@prep_to] @last_note {body:rest}",
+                    "@append_verb @content_prefix {body:rest} [@prep_to] @last_note",
+                ])
                 .arguments(&[("body", "{body}")])
                 .reply("Note {result.note.id} updated."),
         )
         .command(
             CommandBuilder::new("note_append_context", "notes_append")
-                .patterns(&["@append_verb (this|that) note [to|with|by] {body:rest}", "@extend_verb (this|that) note (with|by) {body:rest}", "@append_verb [to|into] (this|that) note [to|with] {body:rest}", "@append_verb @content_prefix [to|into] (this|that) note {body:rest}", "@append_verb @opt_article (current|recent) note [to|with|by] {body:rest}", "@append_verb [to|into] [the] (current|recent) note [to|with] {body:rest}"])
+                .patterns(&[
+                    "@append_verb @demonstrative_singular note [@prep_to|@prep_with] {body:rest}",
+                    "@extend_verb @demonstrative_singular note @prep_with {body:rest}",
+                    "@append_verb [@prep_to] @demonstrative_singular note [@prep_to|@prep_with] {body:rest}",
+                    "@append_verb @content_prefix [@prep_to] @demonstrative_singular note {body:rest}",
+                    "@append_verb @opt_article @recent note [@prep_to|@prep_with] {body:rest}",
+                    "@append_verb [@prep_to] [the] @recent note [@prep_to|@prep_with] {body:rest}",
+                ])
                 .arguments(&[("id", "this"), ("body", "{body}")])
                 .reply("Note {result.note.id} updated."),
         )
@@ -113,13 +165,22 @@ pub fn notes_template() -> RulePackSpec {
         )
         .command(
             CommandBuilder::new("note_remove_text_context", "notes_remove_text")
-                .patterns(&["@delete_verb {text:rest} from (this|that) note", "@delete_verb [the] @content_word {text:rest} from (this|that) note", "@delete_verb {text:rest} from [the] (current|recent) note", "@delete_verb [the] @content_word {text:rest} from [the] (current|recent) note"])
+                .patterns(&[
+                    "@delete_verb {text:rest} from @demonstrative_singular note",
+                    "@delete_verb [the] @content_word {text:rest} from @demonstrative_singular note",
+                    "@delete_verb {text:rest} from [the] @recent note",
+                    "@delete_verb [the] @content_word {text:rest} from [the] @recent note",
+                ])
                 .arguments(&[("id", "this"), ("text", "{text}")])
                 .reply("Removed text from note {result.note.id}."),
         )
         .command(
             CommandBuilder::new("note_delete_this", "notes_delete")
-                .patterns(&["@delete_verb this note", "@delete_verb that note", "@delete_verb [the] current note", "@delete_verb [the] recent note", "@delete_verb it"])
+                .patterns(&[
+                    "@delete_verb @demonstrative_singular note",
+                    "@delete_verb [@article] @recent note",
+                    "@delete_verb it",
+                ])
                 .arguments(&[("id", "this")])
                 .reply("Note {result.note.id} deleted."),
         )
