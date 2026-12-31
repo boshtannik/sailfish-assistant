@@ -10,10 +10,14 @@ use std::io::{self, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use assistant_extensions::trace::{trace_input, CandidateTrace, DebugReport, NodeTrace};
+use assistant_extensions::trace::{
+    display_width, render_candidate_chart, slice_display, trace_input, truncate_display,
+    CandidateTrace, DebugReport,
+};
 use assistant_extensions::{compiled_extension_dir, CompiledRule, CompiledRules, MatchStatus};
 use serde_json::Value;
 use std::collections::BTreeMap;
+use unicode_width::UnicodeWidthChar;
 
 const DEFAULT_EXAMPLES: &[&str] = &[
     "what time is it",
@@ -29,6 +33,9 @@ const DEFAULT_EXAMPLES: &[&str] = &[
 ];
 
 const SUGGESTION_THRESHOLD: f64 = 0.50;
+const CHART_MARKER: char = '\u{1}';
+const CHART_SEPARATOR: char = '\u{2}';
+const CHART_TAG_WIDTH: usize = 8;
 
 struct Options {
     examples: Option<PathBuf>,
@@ -44,8 +51,10 @@ USAGE:\n  \
 KEYS:\n  \
   ↑/↓ or k/j      select example sentence\n  \
   Tab/→ or ←      cycle parsed candidates (exact/fuzzy/incomplete)\n  \
-  PgUp/PgDn/u/d   scroll AST trace\n  \
-  g/G             top/bottom of AST trace\n  \
+  PgUp/PgDn/u/d   scroll trace vertically\n  \
+  h/l             pan chart horizontally\n  \
+  g/G             top/bottom of trace\n  \
+  v               toggle template/pattern overview\n  \
   r               reload templates and examples from disk (live edit)\n  \
   q / Ctrl-C      quit\n\n\
 Templates may be standalone template JSON exports or extension package directories.\n\
@@ -221,6 +230,7 @@ struct TuiState {
     selected_example: usize,
     candidate_index: usize,
     trace_scroll: usize,
+    chart_hscroll: usize,
     show_templates: bool,
     status: String,
 }
@@ -249,6 +259,7 @@ impl TuiState {
             selected_example,
             candidate_index,
             trace_scroll: 0,
+            chart_hscroll: 0,
             show_templates: false,
             status,
         })
@@ -277,6 +288,7 @@ impl TuiState {
                     .map(default_candidate_index)
                     .unwrap_or(0);
                 self.trace_scroll = 0;
+                self.chart_hscroll = 0;
                 self.status = format!(
                     "reloaded {} template(s), {} example(s)",
                     self.templates.len(),
@@ -307,6 +319,7 @@ impl TuiState {
             .map(default_candidate_index)
             .unwrap_or(0);
         self.trace_scroll = 0;
+        self.chart_hscroll = 0;
     }
 
     fn next_candidate(&mut self, delta: isize) {
@@ -317,6 +330,22 @@ impl TuiState {
         let next = (self.candidate_index as isize + delta).rem_euclid(count as isize) as usize;
         self.candidate_index = next;
         self.trace_scroll = 0;
+        self.chart_hscroll = 0;
+    }
+
+    fn current_chart_width(&self) -> usize {
+        if self.show_templates {
+            return 0;
+        }
+        let Some(report) = self.current_report() else {
+            return 0;
+        };
+        let refs = candidate_refs(report);
+        let Some(candidate) = refs.get(self.candidate_index.min(refs.len().saturating_sub(1)))
+        else {
+            return 0;
+        };
+        render_candidate_chart(report, candidate).width
     }
 }
 
@@ -324,8 +353,8 @@ fn candidate_refs(report: &DebugReport) -> Vec<&CandidateTrace> {
     report
         .exact_candidates
         .iter()
-        .chain(report.fuzzy_candidates.iter())
         .chain(report.incomplete_candidates.iter())
+        .chain(report.fuzzy_candidates.iter())
         .collect()
 }
 
@@ -345,6 +374,10 @@ fn default_candidate_index(report: &DebugReport) -> usize {
         .or_else(|| {
             refs.iter()
                 .position(|candidate| candidate.qualifies && candidate.kind != "partial")
+        })
+        .or_else(|| {
+            refs.iter()
+                .position(|candidate| candidate.kind == "partial")
         })
         .unwrap_or(0)
 }
@@ -400,6 +433,8 @@ enum Key {
     PageDown,
     Home,
     End,
+    PanLeft,
+    PanRight,
     Reload,
     ToggleView,
     Quit,
@@ -431,6 +466,8 @@ fn read_key(stdin: &mut impl Read) -> io::Result<Option<Key>> {
         b'd' => Key::PageDown,
         b'g' => Key::Home,
         b'G' => Key::End,
+        b'h' => Key::PanLeft,
+        b'l' => Key::PanRight,
         27 => {
             let Some(second) = read_byte(stdin)? else {
                 return Ok(Some(Key::Other));
@@ -492,6 +529,12 @@ fn terminal_size() -> (usize, usize) {
     (rows, cols)
 }
 
+fn layout_widths(cols: usize) -> (usize, usize) {
+    let left_width = (cols / 3).clamp(26, 46).min(cols.saturating_sub(20));
+    let right_width = cols.saturating_sub(left_width + 3);
+    (left_width, right_width)
+}
+
 fn paint(text: &str, code: &str, color: bool) -> String {
     if color && !code.is_empty() {
         format!("\x1b[{code}m{text}\x1b[0m")
@@ -501,24 +544,12 @@ fn paint(text: &str, code: &str, color: bool) -> String {
 }
 
 fn truncate_chars(text: &str, width: usize) -> String {
-    if width == 0 {
-        return String::new();
-    }
-    let count = text.chars().count();
-    if count <= width {
-        return text.to_string();
-    }
-    if width == 1 {
-        return "…".to_string();
-    }
-    let mut out: String = text.chars().take(width - 1).collect();
-    out.push('…');
-    out
+    truncate_display(text, width)
 }
 
 fn pad_or_truncate(text: &str, width: usize) -> String {
-    let truncated = truncate_chars(text, width);
-    let len = truncated.chars().count();
+    let truncated = truncate_display(text, width);
+    let len = display_width(&truncated);
     let mut out = truncated;
     if len < width {
         out.push_str(&" ".repeat(width - len));
@@ -532,15 +563,20 @@ fn wrap_text(text: &str, width: usize) -> Vec<String> {
     }
     let mut lines = Vec::new();
     let mut current = String::new();
+    let mut current_width = 0usize;
     for ch in text.chars() {
         if ch == '\n' {
             lines.push(std::mem::take(&mut current));
+            current_width = 0;
             continue;
         }
-        if current.chars().count() >= width {
+        let ch_width = ch.width().unwrap_or(0);
+        if current_width > 0 && current_width + ch_width > width {
             lines.push(std::mem::take(&mut current));
+            current_width = 0;
         }
         current.push(ch);
+        current_width += ch_width;
     }
     lines.push(current);
     if lines.is_empty() {
@@ -550,7 +586,7 @@ fn wrap_text(text: &str, width: usize) -> Vec<String> {
 }
 
 fn push_wrapped(lines: &mut Vec<String>, text: &str, width: usize, indent: &str) {
-    let body_width = width.saturating_sub(indent.chars().count()).max(8);
+    let body_width = width.saturating_sub(display_width(indent)).max(8);
     for (index, chunk) in wrap_text(text, body_width).into_iter().enumerate() {
         if index == 0 {
             lines.push(format!("{indent}{chunk}"));
@@ -628,9 +664,9 @@ fn outcome_text(report: &DebugReport) -> String {
 }
 
 fn render_frame(state: &TuiState, rows: usize, cols: usize) -> String {
-    let left_width = (cols / 3).clamp(26, 46).min(cols.saturating_sub(20));
-    let right_width = cols.saturating_sub(left_width + 3);
+    let (left_width, right_width) = layout_widths(cols);
     let body_rows = rows.saturating_sub(3);
+    let mut active_chart_width = 0usize;
 
     let mut left_plain: Vec<String> = Vec::new();
     let report = state.current_report();
@@ -710,19 +746,6 @@ fn render_frame(state: &TuiState, rows: usize, cols: usize) -> String {
             }
         }
     } else if let Some(report) = report {
-        right_all.push(format!("INPUT: {}", report.input));
-        let tokens = report
-            .tokens
-            .iter()
-            .map(|token| format!("[{}:{}]", token.index, token.raw))
-            .collect::<Vec<_>>()
-            .join(" ");
-        push_wrapped(
-            &mut right_all,
-            &format!("TOKENS: {tokens}"),
-            right_width,
-            "",
-        );
         push_wrapped(
             &mut right_all,
             &format!("OUTCOME: {}", outcome_text(report)),
@@ -800,6 +823,18 @@ fn render_frame(state: &TuiState, rows: usize, cols: usize) -> String {
                 candidate.pattern
             );
             push_wrapped(&mut right_all, &header, right_width, "");
+            let chart = render_candidate_chart(report, candidate);
+            active_chart_width = chart.width;
+            for line in chart.lines {
+                right_all.push(format!(
+                    "{CHART_MARKER}{}{CHART_SEPARATOR}{}",
+                    line.tag, line.text
+                ));
+            }
+            for note in chart.notes {
+                push_wrapped(&mut right_all, &format!("note: {note}"), right_width, "");
+            }
+            right_all.push(String::new());
             push_wrapped(
                 &mut right_all,
                 &format!(
@@ -846,20 +881,6 @@ fn render_frame(state: &TuiState, rows: usize, cols: usize) -> String {
                     "",
                 );
             }
-            if !candidate.extra_tokens.is_empty() {
-                let extras = candidate
-                    .extra_tokens
-                    .iter()
-                    .map(|item| format!("`{}`(-{:.2})", item.raw, item.penalty))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                push_wrapped(
-                    &mut right_all,
-                    &format!("extra tokens: {extras}"),
-                    right_width,
-                    "",
-                );
-            }
             if candidate.parse_variants > 1 {
                 push_wrapped(
                     &mut right_all,
@@ -870,10 +891,6 @@ fn render_frame(state: &TuiState, rows: usize, cols: usize) -> String {
                     right_width,
                     "",
                 );
-            }
-            right_all.push(String::new());
-            for node in &candidate.nodes {
-                render_node_lines(&mut right_all, node, 0, right_width);
             }
         } else {
             push_wrapped(
@@ -920,32 +937,58 @@ fn render_frame(state: &TuiState, rows: usize, cols: usize) -> String {
         };
         let right_index = scroll + row;
         let right = right_all.get(right_index).map(String::as_str).unwrap_or("");
-        let right_text = pad_or_truncate(right, right_width);
-        let right_colored = if right.starts_with('>') {
-            paint(&right_text, "1;33", state.options.color)
-        } else if right.starts_with("AST TRACE")
-            || right.starts_with("CANDIDATES")
-            || right.starts_with("OUTCOME")
-            || right.starts_with("INPUT")
-            || right.starts_with("TOKENS")
-            || right.starts_with("INCOMPLETE")
-        {
-            paint(&right_text, "1", state.options.color)
+        let right_colored = if let Some(chart_line) = right.strip_prefix(CHART_MARKER) {
+            let (tag, body) = chart_line
+                .split_once(CHART_SEPARATOR)
+                .unwrap_or((chart_line, ""));
+            let visible_width = right_width.saturating_sub(CHART_TAG_WIDTH + 1);
+            let tag_text = paint(
+                &pad_or_truncate(tag, CHART_TAG_WIDTH),
+                "1;36",
+                state.options.color,
+            );
+            let body_text = pad_or_truncate(
+                &slice_display(body, state.chart_hscroll, visible_width),
+                visible_width,
+            );
+            format!("{tag_text} {body_text}")
         } else {
-            right_text
+            let right_text = pad_or_truncate(right, right_width);
+            if right.starts_with('>') {
+                paint(&right_text, "1;33", state.options.color)
+            } else if right.starts_with("AST TRACE")
+                || right.starts_with("CANDIDATES")
+                || right.starts_with("OUTCOME")
+                || right.starts_with("INPUT")
+                || right.starts_with("TOKENS")
+                || right.starts_with("INCOMPLETE")
+            {
+                paint(&right_text, "1", state.options.color)
+            } else {
+                right_text
+            }
         };
         output.push_str(&left_colored);
         output.push_str(&paint(" │ ", "2", state.options.color));
         output.push_str(&right_colored);
         output.push('\n');
     }
-    let scroll_note = if right_all.len() > body_rows {
+    let mut scroll_note = if right_all.len() > body_rows {
         format!("  [trace {}/{}]", scroll + 1, max_scroll + body_rows)
     } else {
         String::new()
     };
+    let chart_visible = right_width.saturating_sub(CHART_TAG_WIDTH + 1);
+    if !state.show_templates && active_chart_width > chart_visible {
+        let max_pan = active_chart_width.saturating_sub(chart_visible);
+        scroll_note.push_str(&format!(
+            " [chart pan {}/{}]",
+            state.chart_hscroll.min(max_pan),
+            max_pan
+        ));
+    }
     let footer = format!(
-        " ↑/↓ sentence · Tab/←/→ candidate · PgUp/PgDn scroll · v templates · r reload · q quit{} · {} ",
+        " ↑/↓ sentence · Tab/←/→ candidate · PgUp/PgDn · h/l pan · v templates · r reload · q quit{} · {} ",
         scroll_note, state.status
     );
     output.push_str(&paint(
@@ -954,37 +997,6 @@ fn render_frame(state: &TuiState, rows: usize, cols: usize) -> String {
         state.options.color,
     ));
     output
-}
-
-fn render_node_lines(lines: &mut Vec<String>, node: &NodeTrace, depth: usize, width: usize) {
-    let indent = "  ".repeat(depth);
-    let span = match (node.start, node.end) {
-        (Some(start), Some(end)) if start != end => format!("[{start}..{end}]"),
-        _ => "[-]".to_string(),
-    };
-    let input = node
-        .input
-        .as_deref()
-        .map(|text| format!(" `{text}`"))
-        .unwrap_or_default();
-    let flag = if node.local_ambiguity {
-        format!(" ⚠ AMBIGUOUS at this node ({} variants)", node.variants)
-    } else if node.subtree_ambiguity {
-        format!(" (ambiguity below, {} variants)", node.variants)
-    } else {
-        String::new()
-    };
-    let line = format!(
-        "{indent}- {} `{}` {} conf={:.2} status={}{}{}",
-        node.kind, node.label, span, node.confidence, node.status, input, flag
-    );
-    push_wrapped(lines, &line, width, "");
-    if let Some(detail) = &node.detail {
-        push_wrapped(lines, &format!("{indent}    detail: {detail}"), width, "");
-    }
-    for child in &node.children {
-        render_node_lines(lines, child, depth + 1, width);
-    }
 }
 
 fn compact_captures(captures: &BTreeMap<String, Value>) -> String {
@@ -1048,10 +1060,19 @@ fn run_loop(mut state: TuiState, guard: &TerminalGuard) -> Result<(), String> {
             Key::PageDown => state.trace_scroll = state.trace_scroll.saturating_add(10),
             Key::Home => state.trace_scroll = 0,
             Key::End => state.trace_scroll = usize::MAX / 2,
+            Key::PanLeft => state.chart_hscroll = state.chart_hscroll.saturating_sub(8),
+            Key::PanRight => {
+                let (_, cols) = terminal_size();
+                let (_, right_width) = layout_widths(cols);
+                let visible = right_width.saturating_sub(CHART_TAG_WIDTH + 1);
+                let max_pan = state.current_chart_width().saturating_sub(visible);
+                state.chart_hscroll = (state.chart_hscroll + 8).min(max_pan);
+            }
             Key::Reload => state.reload(),
             Key::ToggleView => {
                 state.show_templates = !state.show_templates;
                 state.trace_scroll = 0;
+                state.chart_hscroll = 0;
             }
             Key::Other => {}
         }
@@ -1100,19 +1121,25 @@ mod tests {
         let options = parse_args(&args).unwrap();
         let mut state = TuiState::load(options).unwrap();
         let frame = render_frame(&state, 36, 120);
-        assert!(frame.contains("INPUT: hello Alice"), "{frame}");
+        assert!(frame.contains("hello Alice"), "{frame}");
         assert!(frame.contains("AST TRACE"), "{frame}");
-        assert!(frame.contains("@greeting"), "{frame}");
-        assert!(frame.contains("literal `hello`"), "{frame}");
-        assert!(frame.contains("conf=1.00"), "{frame}");
+        assert!(frame.contains("ast 0"), "{frame}");
+        assert!(frame.contains("@greeting 100%"), "{frame}");
+        assert!(frame.contains("\"hello\" 100%"), "{frame}");
+        assert!(frame.contains("{name:rest} 100%"), "{frame}");
+        assert!(frame.contains("hello → hello_greet"), "{frame}");
         assert!(frame.contains("formula: matched="), "{frame}");
         assert!(frame.contains("hello_greet"), "{frame}");
 
         state.select_example(1);
         let frame = render_frame(&state, 36, 120);
         assert!(frame.contains("INCOMPLETE:"), "{frame}");
-        assert!(frame.contains("hello"), "{frame}");
-        assert!(frame.contains("slot `{name:rest}`"), "{frame}");
+        assert!(
+            frame.contains("hello → hello_greet · incomplete"),
+            "{frame}"
+        );
+        assert!(frame.contains("{name:rest}"), "{frame}");
+        assert!(frame.contains("missing at token 1"), "{frame}");
     }
 
     #[test]

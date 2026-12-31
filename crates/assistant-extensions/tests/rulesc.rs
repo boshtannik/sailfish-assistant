@@ -343,9 +343,16 @@ fn rulesc_trace_shows_groups_nodes_confidence_ambiguity_and_incomplete_progress(
         .unwrap();
     assert!(output.status.success());
     let stdout = String::from_utf8(output.stdout).unwrap();
-    assert!(stdout.contains("TOKENS: [0:set] [1:a] [2:timer] [3:for] [4:5] [5:minutes]"));
-    assert!(stdout.contains("group `@verb_schedule`"), "{stdout}");
-    assert!(stdout.contains("slot `{duration:duration}`"), "{stdout}");
+    assert!(stdout.contains("tokens"), "{stdout}");
+    assert!(stdout.contains("ast 0"), "{stdout}");
+    assert!(stdout.contains("ast 1"), "{stdout}");
+    assert!(stdout.contains("@verb_schedule 100%"), "{stdout}");
+    assert!(stdout.contains("\"timer\" 100%"), "{stdout}");
+    assert!(stdout.contains("{duration} 100%"), "{stdout}");
+    assert!(
+        stdout.contains("timer_create → timers_create · 100% · score 386"),
+        "{stdout}"
+    );
     assert!(stdout.contains("confidence=1.0000"), "{stdout}");
     assert!(stdout.contains("matched=4.0000"), "{stdout}");
 
@@ -396,9 +403,16 @@ fn rulesc_trace_shows_groups_nodes_confidence_ambiguity_and_incomplete_progress(
     assert!(output.status.success());
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(stdout.contains("[partial]"), "{stdout}");
-    assert!(stdout.contains("incomplete"), "{stdout}");
+    assert!(
+        stdout.contains("timer_create → timers_create · incomplete"),
+        "{stdout}"
+    );
     assert!(stdout.contains("progress: 4/4 tokens consumed"), "{stdout}");
-    assert!(stdout.contains("slot `{duration:duration}`"), "{stdout}");
+    assert!(
+        stdout.contains("missing at token 4: {duration:duration}"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("@verb_schedule 100%"), "{stdout}");
 }
 
 #[test]

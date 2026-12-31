@@ -18,6 +18,12 @@
 - [x] Add runtime confirmation/suggestion UX: high-confidence approximate auto-executes; borderline asks yes/no; ambiguous/below-threshold suggestions offer up to 3 numbered choices; legacy destructive confirmations remain.
 - [x] Bump built-in package seed marker to `builtin-wasm-2`; rebuild bundled WASM packages; add trace/TUI/runtime UX/group tests and docs (`docs/PARSER_DEBUGGER.md`, RULES_LANGUAGE, EXTENSIONS).
 
+## Aligned layered chart visualization (release 0.1.0-99, D-075)
+
+- [x] Replace indented AST trace rendering with aligned layer chart shared by `rulesc trace` and `rulesc tui`: input → tokens → bottom AST leaves/slots → higher groups/optionals/alternatives → template, centered over token spans with per-node confidence/ambiguity.
+- [x] Use `unicode-width` display widths for token columns, labels, wrapping, padding and horizontal slicing; add `h/l` chart panning in TUI; keep skipped/missing/extra details as compact notes.
+- [x] Update trace/TUI tests and `docs/PARSER_DEBUGGER.md`; relaunch terminal debugger window with the aligned chart.
+
 ## Semantic features and constraints (merged from `experiment/semantic-features`)
 
 Merged into `master` and released in `0.1.0-95`; templates unified into Rust→WASM extension packages in `0.1.0-97`. Runtime matching stays permissive; grammar checks are optional tooling/diagnostics.

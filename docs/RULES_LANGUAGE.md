@@ -560,8 +560,8 @@ printf 'append milk to the last note\nnonsense\n' | rulesc match path/to/templat
 
 ### Parser debugger: `rulesc trace` and `rulesc tui`
 
-`rulesc trace [--json] [--fact name=value]... <template.json | extension-dir> [sentence...]` prints the layer-by-layer parse:
-tokenization, candidate ranking, exact/fuzzy confidence formula, per-node AST/group spans with `confidence`/`status`, extra-token penalties, ambiguity markers, guard branch and incomplete-sentence failure node. `rulesc tui [--examples FILE] [--template SOURCE]...` is the interactive version: it loads multiple templates and an examples text file, shows which sentence matched which template, lets you cycle candidate parse attempts and inspect per-node confidence, and reloads edited template files with `r`. Both tools consume the compiler's own `CompiledRule`/`TraceAst` structures. See [`PARSER_DEBUGGER.md`](PARSER_DEBUGGER.md) for worked examples, confidence arithmetic, ambiguity propagation and the versioned-compiler compatibility policy.
+`rulesc trace [--json] [--fact name=value]... <template.json | extension-dir> [sentence...]` prints the aligned layer chart: raw input words, parsed tokens, bottom AST leaves/slots, higher AST group/optional layers and the template layer, plus detailed metadata:
+tokenization, candidate ranking, exact/fuzzy confidence formula, per-node AST/group spans with `confidence`/`status`, extra-token penalties, ambiguity markers, guard branch and incomplete-sentence failure node. `rulesc tui [--examples FILE] [--template SOURCE]...` is the interactive version: it loads multiple templates and an examples text file, shows the same aligned layer chart with per-node confidence, lets you cycle candidate parse attempts, pan wide charts with `h/l`, and reload edited template files with `r`. Both tools consume the compiler's own `CompiledRule`/`TraceAst` structures. See [`PARSER_DEBUGGER.md`](PARSER_DEBUGGER.md) for worked examples, confidence arithmetic, ambiguity propagation and the versioned-compiler compatibility policy.
 
 ---
 

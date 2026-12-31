@@ -946,6 +946,7 @@ pub(crate) enum FuzzyStepKind {
     },
     Literal {
         origin: usize,
+        position: usize,
         token: Option<usize>,
         similarity: f64,
     },
@@ -1170,6 +1171,7 @@ pub(crate) fn fuzzy_match_program(
                                 matched.steps.push(FuzzyStep {
                                     kind: FuzzyStepKind::Literal {
                                         origin: *origin,
+                                        position: i,
                                         token: Some(i),
                                         similarity,
                                     },
@@ -1184,6 +1186,7 @@ pub(crate) fn fuzzy_match_program(
                     missing.steps.push(FuzzyStep {
                         kind: FuzzyStepKind::Literal {
                             origin: *origin,
+                            position: i,
                             token: None,
                             similarity: 0.0,
                         },

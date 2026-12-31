@@ -1,7 +1,7 @@
 Name:       sailfish-assistant
 Summary:    Local assistant app and CLI for Sailfish OS
 Version:    0.1.0
-Release:    98
+Release:    99
 Group:      Applications/System
 License:    MIT
 URL:        https://github.com/boshtannik/sailfish-assistant
@@ -107,7 +107,7 @@ fi
 %{_datadir}/doc/%{name}/LANGUAGE_NOTEBOOK.md
 
 %changelog
-* Thu Dec 31 2026 boshtannik <boshtannik@gmail.com> - 0.1.0-98
+* Thu Dec 31 2026 boshtannik <boshtannik@gmail.com> - 0.1.0-99
 - Sailfish Silica GUI app, launcher icon and desktop entry; Jolla Notes backend
 * Tue Dec 29 2026 boshtannik <boshtannik@gmail.com> - 0.1.0-1
 - Initial headless CLI package for Sailfish OS

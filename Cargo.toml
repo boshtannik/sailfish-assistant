@@ -45,6 +45,7 @@ syn = { version = "2", features = ["full"] }
 tempfile = "3"
 thiserror = "2"
 toml = "1"
+unicode-width = "0.2"
 ureq = { version = "2.12", default-features = false, features = ["json"] }
 wasmi = "2"
 

@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 use serde_json::Value;
+use unicode_width::UnicodeWidthStr;
 
 use crate::predicate::PredicateProvider;
 use crate::rules::{
@@ -100,6 +101,95 @@ pub struct CandidateTrace {
     pub progress: Option<TraceProgress>,
 }
 
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ChartLineKind {
+    Input,
+    Tokens,
+    Ast,
+    Template,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ChartLine {
+    pub tag: String,
+    pub text: String,
+    pub kind: ChartLineKind,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CandidateChart {
+    pub width: usize,
+    pub lines: Vec<ChartLine>,
+    pub notes: Vec<String>,
+}
+
+/// Display width in terminal cells (wide CJK/emoji characters count as 2,
+/// combining characters as 0) using the same Unicode rules as the TUI padding.
+pub fn display_width(text: &str) -> usize {
+    UnicodeWidthStr::width(text)
+}
+
+/// Truncate to at most `width` terminal cells, appending `…` when truncated.
+pub fn truncate_display(text: &str, width: usize) -> String {
+    if width == 0 {
+        return String::new();
+    }
+    if display_width(text) <= width {
+        return text.to_string();
+    }
+    if width == 1 {
+        return "…".to_string();
+    }
+    let target = width - 1;
+    let mut out = String::new();
+    let mut used = 0;
+    for ch in text.chars() {
+        let ch_width = ch.to_string().width();
+        if used + ch_width > target {
+            break;
+        }
+        out.push(ch);
+        used += ch_width;
+    }
+    out.push('…');
+    out
+}
+
+/// Slice a string by terminal display columns, preserving alignment for wide
+/// characters. Partial wide characters at either boundary become spaces.
+pub fn slice_display(text: &str, start_col: usize, width: usize) -> String {
+    if width == 0 {
+        return String::new();
+    }
+    let end_col = start_col.saturating_add(width);
+    let mut out = String::new();
+    let mut col = 0usize;
+    for ch in text.chars() {
+        let ch_width = ch.to_string().width();
+        if ch_width == 0 {
+            continue;
+        }
+        let ch_end = col + ch_width;
+        if ch_end <= start_col {
+            col = ch_end;
+            continue;
+        }
+        if col >= end_col {
+            break;
+        }
+        let visible_start = col.max(start_col);
+        let visible_end = ch_end.min(end_col);
+        if visible_start == col && visible_end == ch_end {
+            out.push(ch);
+        } else if visible_end > visible_start {
+            out.push_str(&" ".repeat(visible_end - visible_start));
+        }
+        col = ch_end;
+    }
+    out
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct DebugReport {
     pub input: String,
@@ -118,8 +208,8 @@ impl DebugReport {
     pub fn candidates(&self) -> impl Iterator<Item = &CandidateTrace> {
         self.exact_candidates
             .iter()
-            .chain(self.fuzzy_candidates.iter())
             .chain(self.incomplete_candidates.iter())
+            .chain(self.fuzzy_candidates.iter())
     }
 }
 
@@ -426,7 +516,7 @@ pub fn trace_input_with_provider(
         b.1.cmp(&a.1)
             .then_with(|| b.0.pattern_score.cmp(&a.0.pattern_score))
     });
-    let incomplete_candidates = if exact_candidates.is_empty() {
+    let incomplete_candidates = if exact_candidates.is_empty() && selected.is_none() {
         incomplete_raw
             .into_iter()
             .take(16)
@@ -1029,8 +1119,8 @@ fn probe_seq(
             let node_trace = literal_node(
                 node_id,
                 word,
-                None,
-                None,
+                Some(pos),
+                Some(pos),
                 tokens,
                 0.0,
                 &status,
@@ -1061,8 +1151,8 @@ fn probe_seq(
                     node_id,
                     name,
                     *kind,
-                    None,
-                    None,
+                    Some(pos),
+                    Some(pos),
                     tokens,
                     0.0,
                     "missing",
@@ -1308,7 +1398,7 @@ fn probe_better(candidate: &PartialProbe, current: &PartialProbe) -> bool {
 #[derive(Default)]
 struct FuzzyStepIndex {
     forks: BTreeMap<usize, usize>,
-    literals: BTreeMap<usize, (Option<usize>, f64)>,
+    literals: BTreeMap<usize, (usize, Option<usize>, f64)>,
     slots: BTreeMap<usize, (usize, usize, Value)>,
     extra_tokens: Vec<usize>,
 }
@@ -1323,11 +1413,13 @@ fn index_fuzzy_steps(path: &FuzzyPath) -> FuzzyStepIndex {
             }
             FuzzyStepKind::Literal {
                 origin,
+                position,
                 token,
                 similarity,
-                ..
             } => {
-                index.literals.insert(*origin, (*token, *similarity));
+                index
+                    .literals
+                    .insert(*origin, (*position, *token, *similarity));
             }
             FuzzyStepKind::Slot {
                 origin,
@@ -1374,7 +1466,11 @@ fn render_fuzzy_node(
     };
     match &node.kind {
         TraceAstKind::Literal { word } => {
-            let (token, similarity) = index.literals.get(&node_id).copied().unwrap_or((None, 0.0));
+            let (position, token, similarity) = index
+                .literals
+                .get(&node_id)
+                .copied()
+                .unwrap_or((0, None, 0.0));
             if let Some(token_index) = token {
                 let status = if similarity >= 0.999 {
                     "matched"
@@ -1402,8 +1498,8 @@ fn render_fuzzy_node(
                 literal_node(
                     node_id,
                     word,
-                    None,
-                    None,
+                    Some(position),
+                    Some(position),
                     tokens,
                     0.0,
                     "missing",
@@ -1649,15 +1745,331 @@ fn ast_node_preview(ast: &TraceAst, id: usize) -> String {
     }
 }
 
+#[derive(Debug, Clone)]
+struct ChartEntry {
+    start: usize,
+    end: usize,
+    layer: usize,
+    label: String,
+}
+
+fn chartable_node(node: &NodeTrace) -> bool {
+    matches!((node.start, node.end), (Some(start), Some(end)) if start < end)
+        && !matches!(
+            node.status.as_str(),
+            "skipped" | "not_taken" | "missing" | "mismatch"
+        )
+}
+
+fn chart_node_height(node: &NodeTrace) -> usize {
+    node.children
+        .iter()
+        .filter(|child| chartable_node(child))
+        .map(chart_node_height)
+        .max()
+        .map(|height| height + 1)
+        .unwrap_or(0)
+}
+
+fn collect_chart_entries(node: &NodeTrace, entries: &mut Vec<ChartEntry>, notes: &mut Vec<String>) {
+    if chartable_node(node) {
+        entries.push(ChartEntry {
+            start: node.start.unwrap_or(0),
+            end: node.end.unwrap_or(0),
+            layer: chart_node_height(node),
+            label: chart_node_label(node),
+        });
+        for child in &node.children {
+            collect_chart_entries(child, entries, notes);
+        }
+        return;
+    }
+    match node.status.as_str() {
+        "skipped" => notes.push(format!(
+            "skipped at token {}: {}",
+            node.start.unwrap_or(0),
+            node.label
+        )),
+        "missing" | "mismatch" => {
+            let detail = node
+                .detail
+                .as_deref()
+                .map(|detail| format!(" ({detail})"))
+                .unwrap_or_default();
+            notes.push(format!(
+                "{} at token {}: {}{}",
+                node.status,
+                node.start.unwrap_or(0),
+                node.label,
+                detail
+            ));
+        }
+        "not_taken" => {}
+        _ => {
+            for child in &node.children {
+                collect_chart_entries(child, entries, notes);
+            }
+        }
+    }
+}
+
+fn compact_slot_label(label: &str) -> String {
+    if let Some(inner) = label.strip_prefix('{').and_then(|s| s.strip_suffix('}')) {
+        if let Some((name, kind)) = inner.split_once(':') {
+            if name == kind {
+                return format!("{{{name}}}");
+            }
+        }
+    }
+    label.to_string()
+}
+
+fn confidence_percent(confidence: f64) -> String {
+    let pct = (confidence.clamp(0.0, 1.0) * 100.0).round();
+    if (pct - (confidence.clamp(0.0, 1.0) * 100.0)).abs() < 0.05 {
+        format!("{pct:.0}%")
+    } else {
+        format!("{:.1}%", confidence.clamp(0.0, 1.0) * 100.0)
+    }
+}
+
+fn chart_node_label(node: &NodeTrace) -> String {
+    let base = match node.kind.as_str() {
+        "literal" => format!("\"{}\"", node.label),
+        "slot" => compact_slot_label(&node.label),
+        "group" => node.label.clone(),
+        "alternative" => "alt".to_string(),
+        "optional" => "[opt]".to_string(),
+        _ => node.label.clone(),
+    };
+    let mut label = match node.status.as_str() {
+        "approximate" => format!("{base} ≈{}", confidence_percent(node.confidence)),
+        "partial" => format!("{base} …{}", confidence_percent(node.confidence)),
+        "missing" | "mismatch" => format!("{base} ✗"),
+        _ => format!("{base} {}", confidence_percent(node.confidence)),
+    };
+    if node.local_ambiguity {
+        label.push_str(&format!(" ⚠{}", node.variants));
+    } else if node.subtree_ambiguity {
+        label.push_str(" ⚠↓");
+    }
+    label
+}
+
+fn chart_template_label(candidate: &CandidateTrace) -> String {
+    if candidate.kind == "partial" {
+        format!("{} → {} · incomplete", candidate.command, candidate.action)
+    } else {
+        let variants = if candidate.parse_variants > 1 {
+            format!(" · {} parse variants", candidate.parse_variants)
+        } else {
+            String::new()
+        };
+        format!(
+            "{} → {} · {} · score {}{}",
+            candidate.command,
+            candidate.action,
+            confidence_percent(candidate.confidence),
+            candidate.pattern_score,
+            variants
+        )
+    }
+}
+
+/// Build the aligned, layer-by-layer chart for one candidate.
+///
+/// Lines run top-down: raw input tokens, normalized tokens, bottom AST layer
+/// (literals/slots), higher AST layers (groups/optionals/alternatives), then
+/// the template/command layer. Every entity is centered over the input span it
+/// covers; spaces are computed with Unicode terminal display widths.
+pub fn render_candidate_chart(report: &DebugReport, candidate: &CandidateTrace) -> CandidateChart {
+    const GAP: usize = 2;
+    let tokens = &report.tokens;
+    let n = tokens.len();
+    if n == 0 {
+        return CandidateChart {
+            width: 0,
+            lines: Vec::new(),
+            notes: Vec::new(),
+        };
+    }
+
+    let mut entries = Vec::new();
+    let mut notes = Vec::new();
+    for node in &candidate.nodes {
+        collect_chart_entries(node, &mut entries, &mut notes);
+    }
+    let max_ast_layer = entries.iter().map(|entry| entry.layer).max();
+    let template_layer = max_ast_layer.map(|layer| layer + 1).unwrap_or(0);
+    let template_label = chart_template_label(candidate);
+    entries.push(ChartEntry {
+        start: 0,
+        end: n,
+        layer: template_layer,
+        label: template_label.clone(),
+    });
+    // Clamp spans defensively; malformed/extending traces still render.
+    for entry in &mut entries {
+        entry.start = entry.start.min(n);
+        entry.end = entry.end.min(n).max(entry.start);
+    }
+
+    let mut widths: Vec<usize> = tokens
+        .iter()
+        .map(|token| {
+            display_width(&token.raw)
+                .max(display_width(&token.text))
+                .max(1)
+        })
+        .collect();
+    let span_width = |widths: &[usize], start: usize, end: usize| -> usize {
+        if start >= end {
+            0
+        } else {
+            widths[start..end].iter().sum::<usize>() + GAP * (end - start - 1)
+        }
+    };
+    // Grow token columns until every AST entity fits within its input span.
+    // The template summary is allowed to extend beyond the token grid and is
+    // centered over the full chart width afterward instead of stretching short
+    // inputs.
+    loop {
+        let mut changed = false;
+        for entry in &entries {
+            if entry.layer == template_layer || entry.start >= entry.end {
+                continue;
+            }
+            let required = display_width(&entry.label);
+            let available = span_width(&widths, entry.start, entry.end);
+            if required > available {
+                let deficit = required - available;
+                let count = entry.end - entry.start;
+                let share = deficit / count;
+                let remainder = deficit % count;
+                for offset in 0..count {
+                    widths[entry.start + offset] += share + usize::from(offset < remainder);
+                }
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    let token_width = widths.iter().sum::<usize>() + GAP * (n - 1);
+    let total_width = token_width.max(display_width(&template_label));
+
+    let column_start = |index: usize| -> usize {
+        widths[..index].iter().sum::<usize>() + GAP * index.min(n.saturating_sub(1))
+    };
+    let centered_tokens = |field: &dyn Fn(&TokenView) -> &str| -> String {
+        let mut out = String::new();
+        for (index, token) in tokens.iter().enumerate() {
+            if index > 0 {
+                out.push_str(&" ".repeat(GAP));
+            }
+            let text = field(token);
+            let field_width = widths[index];
+            let text_width = display_width(text);
+            let left = field_width.saturating_sub(text_width) / 2;
+            let right = field_width.saturating_sub(text_width + left);
+            out.push_str(&" ".repeat(left));
+            out.push_str(text);
+            out.push_str(&" ".repeat(right));
+        }
+        out
+    };
+
+    let mut lines = Vec::new();
+    lines.push(ChartLine {
+        tag: "input".to_string(),
+        text: centered_tokens(&|token| token.raw.as_str()),
+        kind: ChartLineKind::Input,
+    });
+    lines.push(ChartLine {
+        tag: "tokens".to_string(),
+        text: centered_tokens(&|token| token.text.as_str()),
+        kind: ChartLineKind::Tokens,
+    });
+
+    let numeric_layers: Vec<usize> = entries
+        .iter()
+        .map(|entry| entry.layer)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    for layer in numeric_layers {
+        let mut placements: Vec<(usize, &str)> = if layer == template_layer {
+            let label_width = display_width(&template_label);
+            vec![(
+                total_width.saturating_sub(label_width) / 2,
+                template_label.as_str(),
+            )]
+        } else {
+            entries
+                .iter()
+                .filter(|entry| entry.layer == layer && entry.start < entry.end)
+                .map(|entry| {
+                    let span_start = column_start(entry.start);
+                    let span_end = column_start(entry.end - 1) + widths[entry.end - 1];
+                    let span_width = span_end - span_start;
+                    let label_width = display_width(&entry.label);
+                    let offset = span_width.saturating_sub(label_width) / 2;
+                    (span_start + offset, entry.label.as_str())
+                })
+                .collect()
+        };
+        placements.sort_by_key(|(col, _)| *col);
+        let mut out = String::new();
+        let mut cursor = 0usize;
+        for (col, text) in placements {
+            let col = col.max(cursor);
+            if col > cursor {
+                out.push_str(&" ".repeat(col - cursor));
+            }
+            out.push_str(text);
+            cursor = col + display_width(text);
+        }
+        let text = truncate_display(&out, total_width);
+        let kind = if layer == template_layer && max_ast_layer.is_none_or(|max| layer > max) {
+            ChartLineKind::Template
+        } else {
+            ChartLineKind::Ast
+        };
+        let tag = if kind == ChartLineKind::Template {
+            "template".to_string()
+        } else {
+            format!("ast {layer}")
+        };
+        lines.push(ChartLine { tag, text, kind });
+    }
+    if let Some(extra) = notes
+        .iter()
+        .position(|note| note.starts_with("extra tokens:"))
+    {
+        let _ = extra;
+    }
+    if !candidate.extra_tokens.is_empty() {
+        let extras = candidate
+            .extra_tokens
+            .iter()
+            .map(|item| format!("`{}`(-{:.2})", item.raw, item.penalty))
+            .collect::<Vec<_>>()
+            .join(", ");
+        notes.push(format!("extra tokens: {extras}"));
+    }
+
+    CandidateChart {
+        width: total_width,
+        lines,
+        notes,
+    }
+}
+
 /// A compact human-readable summary used by `rulesc trace` and tests.
 pub fn format_report(report: &DebugReport) -> String {
     let mut out = String::new();
     out.push_str(&format!("INPUT: {}\n", report.input));
-    out.push_str("TOKENS:");
-    for token in &report.tokens {
-        out.push_str(&format!(" [{}:{}]", token.index, token.raw));
-    }
-    out.push('\n');
     out.push_str(&format!("OUTCOME: {:?}\n", report.outcome));
     if let Some(ambiguity) = &report.ambiguity {
         out.push_str(&format!(
@@ -1687,6 +2099,13 @@ pub fn format_report(report: &DebugReport) -> String {
                 "below-threshold"
             }
         ));
+        let chart = render_candidate_chart(report, candidate);
+        for line in &chart.lines {
+            out.push_str(&format!("{:<8} {}\n", line.tag, line.text.trim_end()));
+        }
+        for note in &chart.notes {
+            out.push_str(&format!("  note: {note}\n"));
+        }
         out.push_str(&format!(
             "  formula: matched={:.4} / (required={:.4} + extra={:.4}) = confidence {:.4}\n",
             candidate.formula.matched_literal_weight,
@@ -1703,55 +2122,11 @@ pub fn format_report(report: &DebugReport) -> String {
                 progress.failed_node
             ));
         }
-        if !candidate.extra_tokens.is_empty() {
-            out.push_str(&format!(
-                "  extra tokens: {}\n",
-                candidate
-                    .extra_tokens
-                    .iter()
-                    .map(|item| format!("`{}`(-{:.2})", item.raw, item.penalty))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ));
-        }
-        for node in &candidate.nodes {
-            format_node(&mut out, node, 0);
-        }
     }
     for line in &report.notes {
         out.push_str(&format!("NOTE: {line}\n"));
     }
     out
-}
-
-fn format_node(out: &mut String, node: &NodeTrace, depth: usize) {
-    let indent = "  ".repeat(depth);
-    let span = match (node.start, node.end) {
-        (Some(start), Some(end)) if start != end => format!("[{start}..{end}]"),
-        _ => "[-]".to_string(),
-    };
-    let input = node
-        .input
-        .as_deref()
-        .map(|text| format!(" `{text}`"))
-        .unwrap_or_default();
-    let flags = if node.local_ambiguity {
-        format!(" AMBIGUOUS({} variants)", node.variants)
-    } else if node.subtree_ambiguity {
-        " (ambiguity below)".to_string()
-    } else {
-        String::new()
-    };
-    out.push_str(&format!(
-        "{indent}- {} `{}` {} conf={:.2} status={}{}{}\n",
-        node.kind, node.label, span, node.confidence, node.status, input, flags
-    ));
-    if let Some(detail) = &node.detail {
-        out.push_str(&format!("{indent}  detail: {detail}\n"));
-    }
-    for child in &node.children {
-        format_node(out, child, depth + 1);
-    }
 }
 
 #[cfg(test)]
@@ -1771,6 +2146,13 @@ mod tests {
             .unwrap()
             .rules()
             .to_vec()
+    }
+
+    fn find_display_col(line: &str, needle: &str) -> usize {
+        let byte = line
+            .find(needle)
+            .unwrap_or_else(|| panic!("missing `{needle}` in `{line}`"));
+        display_width(&line[..byte])
     }
 
     #[test]
@@ -1847,5 +2229,72 @@ mod tests {
             .iter()
             .flat_map(|candidate| candidate.nodes.iter())
             .any(|node| node.local_ambiguity));
+    }
+
+    #[test]
+    fn chart_layers_align_entities_over_token_columns() {
+        let timers = timer_rules();
+        let report = trace_input(&timers, "set a timer for 5 minutes");
+        let selected = report.selected.as_ref().unwrap();
+        let chart = render_candidate_chart(&report, selected);
+        let tags: Vec<&str> = chart.lines.iter().map(|line| line.tag.as_str()).collect();
+        assert_eq!(
+            tags,
+            vec!["input", "tokens", "ast 0", "ast 1", "ast 2", "template"]
+        );
+        for line in &chart.lines {
+            assert!(
+                display_width(&line.text) <= chart.width,
+                "line exceeds chart width: `{}`",
+                line.text
+            );
+        }
+        // Raw-word line and token line align the same word at the same column.
+        assert_eq!(
+            find_display_col(&chart.lines[0].text, "set"),
+            find_display_col(&chart.lines[1].text, "set")
+        );
+        // The literal AST cell and lexicon group cell are centered over the
+        // same token column as raw `set`.
+        let token_center = find_display_col(&chart.lines[0].text, "set") as f64
+            + display_width("set") as f64 / 2.0;
+        let literal_center = find_display_col(&chart.lines[2].text, "\"set\" 100%") as f64
+            + display_width("\"set\" 100%") as f64 / 2.0;
+        let group_center = find_display_col(&chart.lines[3].text, "@verb_schedule 100%") as f64
+            + display_width("@verb_schedule 100%") as f64 / 2.0;
+        assert!((token_center - literal_center).abs() <= 1.0);
+        assert!((token_center - group_center).abs() <= 1.0);
+        assert!(chart
+            .lines
+            .last()
+            .unwrap()
+            .text
+            .contains("timer_create → timers_create"));
+    }
+
+    #[test]
+    fn chart_uses_unicode_display_widths_and_marks_missing_slots() {
+        assert_eq!(display_width("你好"), 4);
+        assert_eq!(display_width("abc"), 3);
+        assert_eq!(truncate_display("你好世界", 5), "你好…");
+        assert_eq!(slice_display("a你b", 1, 2), "你");
+        assert_eq!(slice_display("a你b", 2, 2), " b");
+
+        let timers = timer_rules();
+        let report = trace_input(&timers, "set a timer for");
+        let partial = report
+            .incomplete_candidates
+            .iter()
+            .find(|candidate| candidate.command == "timer_create")
+            .unwrap();
+        let chart = render_candidate_chart(&report, partial);
+        assert!(chart.lines.iter().any(|line| line.tag == "template"
+            && line
+                .text
+                .contains("timer_create → timers_create · incomplete")));
+        assert!(chart
+            .notes
+            .iter()
+            .any(|note| note.contains("missing at token 4: {duration:duration}")));
     }
 }

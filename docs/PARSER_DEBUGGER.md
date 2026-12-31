@@ -30,31 +30,24 @@ Command:
 rulesc trace extensions/timers/package "set a timer for 5 minutes"
 ```
 
-Trimmed output:
+Chart output (layers top-down: raw tokens, parsed tokens, bottom AST cells, higher AST groups, template):
 
 ```text
 INPUT: set a timer for 5 minutes
-TOKENS: [0:set] [1:a] [2:timer] [3:for] [4:5] [5:minutes]
 OUTCOME: Exact
 
 [exact] timers :: timer_create (...) score=386 confidence=1.0000 selected selected=true qualifies
+input            set                a           timer         for       5     minutes
+tokens           set                a           timer         for       5     minutes
+ast 0        "set" 100%         "a" 100%     "timer" 100%  "for" 100%  {duration} 100%
+ast 1    @verb_schedule 100%  @article 100%
+ast 2                          [opt] 100%
+template                timer_create → timers_create · 100% · score 386
+  note: skipped at token 6: [(@prep_to | for | @prep_topic) [@article] {title:rest}]
   formula: matched=4.0000 / (required=4.0000 + extra=0.0000) = confidence 1.0000
-- group `@verb_schedule` [0..1] conf=1.00 status=matched `set`
-  detail: branch 1/7: set
-  - literal `set` [0..1] conf=1.00 status=matched `set`
-- optional `[@article]` [1..2] conf=1.00 status=matched `a`
-  detail: included
-  - group `@article` [1..2] conf=1.00 status=matched `a`
-    detail: branch 1/3: a
-    - literal `a` [1..2] conf=1.00 status=matched `a`
-- literal `timer` [2..3] conf=1.00 status=matched `timer`
-- literal `for` [3..4] conf=1.00 status=matched `for`
-- slot `{duration:duration}` [4..6] conf=1.00 status=matched `5 minutes`
-  detail: capture = {"seconds":300}
-- optional `[(@prep_to | for | @prep_topic) [@article] {title:rest}]` [-] conf=1.00 status=skipped
-  detail: skipped
-  - optional ... [-] conf=1.00 status=not_taken
 ```
+
+Every cell is centered over the input tokens it covers, with column widths growing to fit the longest entity at any layer. Terminal display widths are Unicode-aware (wide characters count as 2 cells, combining marks as 0), so alignment stays stable even for non-ASCII text. Skipped/missing nodes are listed in compact notes below the chart instead of being squeezed into zero-width positions.
 
 What this shows:
 
@@ -78,15 +71,13 @@ Selected result:
 OUTCOME: Approximate { confidence: 0.95 }
 
 [approximate] notes :: note_append_latest (@extend_verb @last_note @prep_with {body:rest}) score=456 confidence=0.9500 selected
+input         extend             an             last           node           with             butter
+tokens        extend             an             last           node           with             butter
+ast 0      "extend" 100%      "an" 100%      "last" 100%    "note" ≈75%    "with" 100%    {body:rest} 100%
+ast 1    @extend_verb 100%  @article 100%  @last_word 100%               @prep_with 100%
+ast 2                        [opt] 100%
+template                    note_append_latest → notes_append_latest · 95% · score 456
   formula: matched=4.7500 / (required=5.0000 + extra=0.0000) = confidence 0.9500
-- group `@extend_verb` [0..1] ... `extend` conf=1.00 matched
-- optional `[@article]` [1..2] ... `an` conf=1.00 matched
-- group `@last_word` [2..3] ... `last` conf=1.00 matched
-- literal `note` [3..4] ... `node` conf=0.75 status=approximate
-  detail: similarity 0.75 (required weight 1.0)
-- group `@prep_with` [4..5] ... `with` conf=1.00 matched
-- slot `{body:rest}` [5..6] ... `butter` conf=1.00 matched
-  detail: capture = "butter"
 ```
 
 Calculation:
@@ -116,17 +107,18 @@ The selected trace is not a runtime candidate but an incomplete partial probe:
 
 ```text
 INPUT: set a timer for
-TOKENS: [0:set] [1:a] [2:timer] [3:for]
+OUTCOME: BelowThreshold { best_confidence: 0.6666666666666666 }
 
 [partial] timers :: timer_create (@verb_schedule [@article] timer for {duration:duration} [@timer_title]) confidence=0.0000 incomplete
+input            set                a           timer         for
+tokens           set                a           timer         for
+ast 0        "set" 100%         "a" 100%     "timer" 100%  "for" 100%
+ast 1    @verb_schedule 100%  @article 100%
+ast 2                          [opt] 100%
+template          timer_create → timers_create · incomplete
+  note: missing at token 4: {duration:duration} (slot {duration:duration} requires more input (input ended at token 4))
   formula: matched=0.0000 / (required=0.0000 + extra=0.0000) = confidence 0.0000
   progress: 4/4 tokens consumed; remaining=[]; failed=Some("slot {duration:duration} requires more input (input ended at token 4)")
-- group `@verb_schedule` [0..1] ... matched `set`
-- optional `[@article]` [1..2] ... matched `a`
-- literal `timer` [2..3] ... matched `timer`
-- literal `for` [3..4] ... matched `for`
-- slot `{duration:duration}` [-] conf=0.00 status=missing
-  detail: slot {duration:duration} requires more input (input ended at token 4)
 ```
 
 Partial probes are diagnostics only: they have confidence `0` and are never executed. They show which token positions were consumed and which AST node could not match. The same output also shows fuzzy candidates from other patterns (below threshold) if any aligned approximately.
@@ -155,7 +147,9 @@ The input `note` has two exact parse variants:
 1. take the first optional `[note]`, skip the second;
 2. skip the first, take the second.
 
-Both have confidence `1.0`. The trace marks the diverging optional nodes with `AMBIGUOUS(2 variants)` and propagates `subtree_ambiguity` / `variants` upward. At the template layer there are two exact candidates with different capture paths; the runtime exact selector chooses the highest-specificity pattern (first on a tie) so exact matching remains deterministic. `rulesc trace` shows all variants rather than hiding the choice.
+Both have confidence `1.0`. The trace marks the diverging optional nodes with `⚠2` and propagates `subtree_ambiguity` / `variants` upward (JSON still exposes `local_ambiguity`/`subtree_ambiguity`/`variants`). At the template layer there are two exact candidates with different capture paths; the runtime exact selector chooses the highest-specificity pattern (first on a tie) so exact matching remains deterministic. `rulesc trace` shows all variants rather than hiding the choice.
+
+The chart labels show confidence percentages per cell (`"note" ≈75%`) and ambiguity flags (`⚠2` at the diverging node, `⚠↓` on ancestors containing ambiguity below). In TUI the aligned chart can be panned with `h`/`l` and preserves alignment while panning.
 
 Ambiguity can appear at several layers:
 
@@ -222,8 +216,8 @@ rulesc tui \
 ```
 
 - Left pane: loaded example sentences with a quick status glyph: `✓` exact, `≈` approximate, `?` ambiguous/suggestion, `~` incomplete, `✗` no match; the matched command is shown in the example compact tag when one exists.
-- Right pane trace: tokens, outcome, ranked candidates (all templates), formula breakdown, extra tokens, progress for incomplete input, and the selected candidate's AST tree with per-node span, input text, confidence, status, details, and ambiguity markers.
-- Keys: `↑/↓` or `j/k` select an example; `Tab` / `←/→` cycle candidates; `PgUp/PgDn` or `u/d` scroll; `g/G` top/bottom; `v` toggle template/pattern overview; `r` reload template files and examples from disk; `q` quit.
+- Right pane trace: outcome, ranked candidates (all templates), then the selected candidate's aligned layer chart: `input` raw tokens, `tokens` normalized tokens, `ast 0` bottom AST cells (literals/slots with confidence), higher `ast N` group/optional/alternative layers aligned over their token spans, and `template` final command layer; compact notes below list skipped/missing nodes, extra tokens and ambiguity markers. Formula/progress/result details follow below the chart.
+- Keys: `↑/↓` or `j/k` select an example; `Tab` / `←/→` cycle candidates; `PgUp/PgDn` or `u/d` scroll vertically; `h/l` pan the chart horizontally when it is wider than the pane; `g/G` top/bottom; `v` toggle template/pattern overview; `r` reload template files and examples from disk; `q` quit.
 - Multiple `--template` sources can be mixed (standalone JSON exports and extension package directories). Components are tagged by extension/template label.
 - Live editing flow: keep the template JSON file open in your editor, save, press `r` in the TUI to recompile/reload and immediately see which sentences match and which AST nodes/groups matched or failed. For extension crates, rebuild via `tools/build-extension-packages.sh` and point `--template` at the exported JSON (or the package directory after rebuild).
 
