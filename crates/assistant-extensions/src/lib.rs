@@ -5175,13 +5175,19 @@ mod tests {
     }
 
     #[test]
-    fn usage_log_titled_timer_before_duration() {
+    fn usage_log_titled_timer_before_duration_creates_titled_timer() {
         let dir = tempdir().unwrap();
         let mut runtime = test_runtime(dir.path());
         let pizza = runtime
             .handle_text("set the timer pizza for 5 minutes,")
             .unwrap();
         assert_eq!(pizza.reply, "Timer set: \"pizza\" (5 minutes).");
+    }
+
+    #[test]
+    fn title_before_timer_noun_creates_titled_timer() {
+        let dir = tempdir().unwrap();
+        let mut runtime = test_runtime(dir.path());
         let natural = runtime
             .handle_text("set the pasta timer for 5 minutes.")
             .unwrap();

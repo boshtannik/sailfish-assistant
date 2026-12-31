@@ -502,5 +502,5 @@ Chronological decision log for the new Sailfish Assistant project. Status values
      - `@verb_schedule [@article] timer {title:rest} for {duration:duration}`
      - `@verb_schedule [@article] {title:rest} timer for {duration:duration}`
   2. `set the timer pizza for 5 minutes,` now matches `timer_create` exactly (100% confidence, no clarification) with `duration_seconds=300` and title `pizza`; `set the pasta timer for 5 minutes.` also captures title `pasta`.
-  3. Add parser corpus test and runtime test for the usage-log sentence and natural title-before-timer variant; bump timers package to v0.9.1 and seed marker to `builtin-wasm-6`; rebuild WASM packages. Workspace 185 tests passing, clippy/fmt clean.
+  3. Add separate parser and runtime test functions for each new example (the usage-log sentence and natural title-before-timer variant); bump timers package to v0.9.1 and seed marker to `builtin-wasm-6`; rebuild WASM packages. Workspace 187 tests passing, clippy/fmt clean.
 - **Why:** Titles are a core timer identifier and users naturally place the name before the duration; the existing suffix-only title grammar forced a misleading confirmation and lost the user's title.

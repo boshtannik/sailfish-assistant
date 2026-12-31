@@ -84,27 +84,31 @@ fn timer_grammar_regression_corpus() {
     assert!(compiled.find_match("show me all the timers").is_some());
 }
 
-#[test]
-fn timer_title_between_timer_and_duration_parses_exactly() {
+fn assert_exact_titled_timer(sentence: &str, expected_title: &str) {
     let compiled = CompiledRules::from_source(&timers_source()).unwrap();
-    for (sentence, expected_title) in [
-        ("set the timer pizza for 5 minutes,", "pizza"),
-        ("set a tea timer for 5 minutes.", "tea"),
-    ] {
-        let matched = compiled
-            .find_match(sentence)
-            .unwrap_or_else(|| panic!("expected match for `{sentence}`"));
-        assert!(!matched.approximate, "`{sentence}` should match exactly");
-        assert_eq!(matched.command, "timer_create");
-        assert_eq!(
-            matched.captures.get("title"),
-            Some(&serde_json::json!(expected_title))
-        );
-        assert_eq!(
-            matched.captures.get("duration"),
-            Some(&serde_json::json!({"seconds": 300}))
-        );
-    }
+    let matched = compiled
+        .find_match(sentence)
+        .unwrap_or_else(|| panic!("expected match for `{sentence}`"));
+    assert!(!matched.approximate, "`{sentence}` should match exactly");
+    assert_eq!(matched.command, "timer_create");
+    assert_eq!(
+        matched.captures.get("title"),
+        Some(&serde_json::json!(expected_title))
+    );
+    assert_eq!(
+        matched.captures.get("duration"),
+        Some(&serde_json::json!({"seconds": 300}))
+    );
+}
+
+#[test]
+fn usage_log_titled_timer_before_duration_parses_exactly() {
+    assert_exact_titled_timer("set the timer pizza for 5 minutes,", "pizza");
+}
+
+#[test]
+fn title_before_timer_noun_parses_exactly() {
+    assert_exact_titled_timer("set the pasta timer for 5 minutes.", "pasta");
 }
 
 #[test]

@@ -464,4 +464,4 @@ Reviewed the docs as a new project member and adjusted:
 
 - Phone usage log’s last failed attempt: `set the timer pizza for 5 minutes,` asked an 89% yes/no confirmation with `title=Timer` because timer title patterns only accepted a trailing `to/for/about` suffix after the duration.
 - Added timer-create patterns `@verb_schedule [@article] timer {title:rest} for {duration:duration}` and `@verb_schedule [@article] {title:rest} timer for {duration:duration}`. The log sentence now matches `timer_create` exactly (100%, score 376) with title `pizza` and 300 seconds; natural `set the pasta timer for 5 minutes` also works.
-- Added grammar corpus parser test and runtime test; bumped timers package v0.9.1 and seed marker `builtin-wasm-6`; rebuilt WASM packages. Workspace 185 tests passing, clippy/fmt clean. Updated EXTENSIONS/DECISIONS (D-083)/TODO/SAILFISH/README.
+- Added separate parser/runtime test functions for each new example; bumped timers package v0.9.1 and seed marker `builtin-wasm-6`; rebuilt WASM packages. Workspace 187 tests passing, clippy/fmt clean. Updated EXTENSIONS/DECISIONS (D-083)/TODO/SAILFISH/README.
