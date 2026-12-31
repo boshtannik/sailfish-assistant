@@ -85,6 +85,29 @@ fn timer_grammar_regression_corpus() {
 }
 
 #[test]
+fn timer_title_between_timer_and_duration_parses_exactly() {
+    let compiled = CompiledRules::from_source(&timers_source()).unwrap();
+    for (sentence, expected_title) in [
+        ("set the timer pizza for 5 minutes,", "pizza"),
+        ("set a tea timer for 5 minutes.", "tea"),
+    ] {
+        let matched = compiled
+            .find_match(sentence)
+            .unwrap_or_else(|| panic!("expected match for `{sentence}`"));
+        assert!(!matched.approximate, "`{sentence}` should match exactly");
+        assert_eq!(matched.command, "timer_create");
+        assert_eq!(
+            matched.captures.get("title"),
+            Some(&serde_json::json!(expected_title))
+        );
+        assert_eq!(
+            matched.captures.get("duration"),
+            Some(&serde_json::json!({"seconds": 300}))
+        );
+    }
+}
+
+#[test]
 fn alarm_grammar_regression_corpus() {
     let alarms = extension_alarms::template_json();
     let generated = generate_constrained_sentences(&alarms).unwrap();

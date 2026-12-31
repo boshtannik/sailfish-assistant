@@ -69,6 +69,11 @@
 - [x] Add fake canonicalizer unit tests + usage-log harness integration test; default workspace 183 tests passing, clippy/fmt clean.
 - [x] Add optional `qwen-canonicalizer` feature with `QwenCanonicalizer` using existing Candle GGUF loader, `CandleModel::generate_text`, and `canonicalizer-probe --model PATH`; document prototype, safety flow and initial PC benchmark (Qwen 0.5B ~18–24 s/turn, numeric mistakes; GUI wiring deferred).
 
+## Timer title between “timer” and duration (release 0.1.0-107, D-083)
+
+- [x] Add `timer_create` patterns accepting `{title:rest}` between `timer` and `for {duration}` and before `timer`; `set the timer pizza for 5 minutes,` now matches exactly with title `pizza` and duration 300s instead of asking an 89% clarification with title `Timer`.
+- [x] Add parser/runtime tests for the usage-log sentence and title-before-timer variant; bump timers v0.9.1 and seed marker `builtin-wasm-6`; rebuild packages and docs.
+
 ## Semantic features and constraints (merged from `experiment/semantic-features`)
 
 Merged into `master` and released in `0.1.0-95`; templates unified into Rust→WASM extension packages in `0.1.0-97`. Runtime matching stays permissive; grammar checks are optional tooling/diagnostics.

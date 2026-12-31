@@ -2738,7 +2738,7 @@ impl ExtensionRuntime {
     }
 }
 
-const BUILTIN_SEED_GENERATION: &str = "builtin-wasm-5";
+const BUILTIN_SEED_GENERATION: &str = "builtin-wasm-6";
 const DELETED_BUILTINS_FILE: &str = ".deleted-builtins";
 
 fn read_deleted_builtins(extensions_dir: &Path) -> BTreeSet<String> {
@@ -3921,7 +3921,7 @@ mod tests {
         );
         assert_eq!(
             fs::read_to_string(extensions.join(".builtin-extensions.seeded")).unwrap(),
-            "builtin-wasm-5"
+            "builtin-wasm-6"
         );
     }
 
@@ -5172,6 +5172,20 @@ mod tests {
             .unwrap()
             .reply
             .contains("keep me"));
+    }
+
+    #[test]
+    fn usage_log_titled_timer_before_duration() {
+        let dir = tempdir().unwrap();
+        let mut runtime = test_runtime(dir.path());
+        let pizza = runtime
+            .handle_text("set the timer pizza for 5 minutes,")
+            .unwrap();
+        assert_eq!(pizza.reply, "Timer set: \"pizza\" (5 minutes).");
+        let natural = runtime
+            .handle_text("set the pasta timer for 5 minutes.")
+            .unwrap();
+        assert_eq!(natural.reply, "Timer set: \"pasta\" (5 minutes).");
     }
 
     #[test]

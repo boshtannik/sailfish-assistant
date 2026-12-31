@@ -26,6 +26,8 @@ const MACRO_TIMER_TITLE: &str = "(@prep_to|@prep_for|@prep_topic) [@article] {ti
 
 const PATTERNS_TIMER_CREATE: &[&str] = &[
     "@verb_schedule [@article] timer for {duration:duration} [@timer_title]",
+    "@verb_schedule [@article] timer {title:rest} for {duration:duration}",
+    "@verb_schedule [@article] {title:rest} timer for {duration:duration}",
     "@remind_phrase in {duration:duration} [@timer_title]",
     "timer for {duration:duration} [@timer_title]",
 ];

@@ -493,3 +493,14 @@ Chronological decision log for the new Sailfish Assistant project. Status values
   4. Add optional `qwen-canonicalizer` Cargo feature on `assistant-extensions` using existing `assistant-llm` Candle GGUF support; add `CandleModel::generate_text` for single-turn free-text generation and `QwenCanonicalizer` wrapper (`n_ctx=1024`, `max_tokens=24`, canonicalizer system prompt). Add feature-required `canonicalizer-probe` binary with `--model PATH` (optional model flag, plus `--extensions`, `--n-ctx`, `--max-tokens`, stdin) and debug env `SAILFISH_ASSISTANT_DEBUG_CANONICALIZER`. Probe runs bundled packages in a temporary directory with the runtime canonicalizer attached.
   5. Initial PC benchmark with Qwen2.5-0.5B-Instruct Q4_K_M: model loads/runs via Candle, but turns took ~18–24 s on the PC CPU and the 0.5B model sometimes substituted wrong numeric values from examples (`wake me up in 15 minutes` for “half an hour”). Not phone-ready and not wired into GUI defaults; next step is better prompt/constrained slot handling or a different small model, plus on-device latency/memory measurement. See `docs/CANONICALIZER_PROTOTYPE.md`.
 - **Why:** Provides the agreed seam, safety properties and benchmark harness without risking the proven parser-first app behavior; makes the next model/prompt decision data-driven rather than speculative.
+
+## D-083 — Timer titles between “timer” and “for <duration>”
+- **Status:** Accepted (implemented; release `0.1.0-107`; timers v0.9.1, seed marker `builtin-wasm-6`)
+- **Context:** The latest phone usage log ended with `set the timer pizza for 5 minutes,` showing `Did I understand you right? ... timer create (duration_seconds=300, title=Timer) (89% confident)` because the timer template only accepted a title after the duration (`... for 5 minutes to/for/about tea`) and treated `pizza` as an extra token. The request was to update the timer template according to that failed attempt.
+- **Decision:**
+  1. Add timer-create patterns that accept a title between `timer` and `for {duration}` (`{title:rest}` capture before the duration) and before `timer` for natural phrasing:
+     - `@verb_schedule [@article] timer {title:rest} for {duration:duration}`
+     - `@verb_schedule [@article] {title:rest} timer for {duration:duration}`
+  2. `set the timer pizza for 5 minutes,` now matches `timer_create` exactly (100% confidence, no clarification) with `duration_seconds=300` and title `pizza`; `set the pasta timer for 5 minutes.` also captures title `pasta`.
+  3. Add parser corpus test and runtime test for the usage-log sentence and natural title-before-timer variant; bump timers package to v0.9.1 and seed marker to `builtin-wasm-6`; rebuild WASM packages. Workspace 185 tests passing, clippy/fmt clean.
+- **Why:** Titles are a core timer identifier and users naturally place the name before the duration; the existing suffix-only title grammar forced a misleading confirmation and lost the user's title.
